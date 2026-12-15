@@ -7,6 +7,7 @@ pub mod expand;
 pub mod ics;
 pub mod model;
 mod recur;
+pub mod store;
 pub mod time;
 pub mod zone;
 
