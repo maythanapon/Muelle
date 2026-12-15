@@ -147,7 +147,7 @@ impl MenuBar {
             surface,
             dimmer,
             dimmed: false,
-            appbar: AppBar::register(hwnd, APPBAR_CALLBACK),
+            appbar: AppBar::register_background(hwnd, APPBAR_CALLBACK),
             app_name: String::new(),
             window_source: 0,
             window_color: None,

@@ -32,7 +32,8 @@ use super::{
     BIN_CHANGED, BIN_DELAY_MS, BIN_STATE, BIN_TIMER, BREAK_TIMER, CONFIG_CHANGED, DOCK_MOVED,
     DRAG_CANCELLED, DRAG_TIMER, DROP_RUN, EDGE_TIMER, FULLSCREEN_TIMER, HEALTH_CHECK, HIDE_TIMER,
     HSHELL_FLASH, HSHELL_LANGUAGE, HSHELL_REDRAW, HSHELL_RUDEAPPACTIVATED, HSHELL_WINDOWACTIVATED,
-    HSHELL_WINDOWCREATED, HSHELL_WINDOWDESTROYED, LAST_FRONT, LEAVE_TIMER, MASCOT_TIMER,
+    HSHELL_WINDOWCREATED, HSHELL_WINDOWDESTROYED, LAST_FRONT, LATE_STARTUP_TIMER, LEAVE_TIMER,
+    MASCOT_TIMER,
     MENU_BAR_START, Outside, PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMEAUTOMATIC,
     PBT_POWERSETTINGCHANGE, PINS_CHANGED, PINS_DELAY_MS, PINS_TIMER, PREVIEW_TIMER,
     REFRESH_DELAY_MS, REFRESH_TIMER, SHELL_HOOK, SPI_SETWORKAREA, SPRING_TIMER, START_FROM_KEY,
@@ -806,6 +807,46 @@ pub(super) unsafe extern "system" fn wndproc(
     w: WPARAM,
     l: LPARAM,
 ) -> LRESULT {
+    // Probe: how late input and the heartbeat reach the dock.
+    {
+        use windows::Win32::System::SystemInformation::GetTickCount;
+        use windows::Win32::UI::WindowsAndMessaging::GetMessageTime;
+        if (0x200..=0x20E).contains(&msg) {
+            // SAFETY: Plain queries of the current message's time.
+            let lag = unsafe { GetTickCount().wrapping_sub(GetMessageTime() as u32) };
+            if lag >= 30 && lag < 60_000 {
+                super::lifecycle::probe(&format!("INPUT LAG {lag} ms msg=0x{msg:X}"));
+            }
+        }
+        if msg == super::lifecycle::HEARTBEAT {
+            // SAFETY: Plain tick query.
+            let lag = unsafe { GetTickCount() }.wrapping_sub(l.0 as u32);
+            super::lifecycle::ANSWERED.store(unsafe { GetTickCount() }, std::sync::atomic::Ordering::Relaxed);
+            if lag >= 50 && lag < 60_000 {
+                super::lifecycle::probe(&format!("LOOP LAG {lag} ms"));
+            }
+            return LRESULT(0);
+        }
+    }
+    let t = std::time::Instant::now();
+    // SAFETY: same contract as this function.
+    let r = unsafe { wndproc_inner(hwnd, msg, w, l) };
+    let ms = t.elapsed().as_millis();
+    if ms >= 30 {
+        super::lifecycle::probe(&format!(
+            "STALL {ms} ms in wndproc msg=0x{msg:X} w={} (hwnd={:?})",
+            w.0, hwnd.0
+        ));
+    }
+    r
+}
+
+unsafe extern "system" fn wndproc_inner(
+    hwnd: HWND,
+    msg: u32,
+    w: WPARAM,
+    l: LPARAM,
+) -> LRESULT {
     match msg {
         WM_TIMER if w.0 == super::backdrops::STARTUP_TIMER => {
             with_app(
@@ -847,7 +888,7 @@ pub(super) unsafe extern "system" fn wndproc(
         }
         WM_MOUSEMOVE => with_app("movimiento del ratón", App::on_mouse_move),
         WM_MOUSELEAVE => with_app("salida del ratón", App::on_tracked_mouse_leave),
-        MENU_BAR_START => with_app("barra superior", App::start_menu_bar),
+        MENU_BAR_START => with_app("barra superior", |app| app.start_menu_bar(w.0)),
         START_FROM_KEY => with_app_then("tecla Windows", |app| {
             Ok(Some(Outside::OpenStart(app.pointer_start_anchor())))
         }),
@@ -883,7 +924,9 @@ pub(super) unsafe extern "system" fn wndproc(
             // SAFETY: `hwnd` is this live window on its owning UI thread.
             unsafe { SetTimer(Some(hwnd), BIN_TIMER, BIN_DELAY_MS, None) };
         }
-        WM_SETTINGCHANGE if w.0 == SPI_SETWORKAREA => {}
+        WM_SETTINGCHANGE if w.0 == SPI_SETWORKAREA => {
+            super::lifecycle::note_work_area_change();
+        }
         WM_SETTINGCHANGE if w.0 == SPI_SETDESKWALLPAPER.0 as usize => {
             // FindWindow can return either dock HWND. Both must accept Settings'
             // notification; broadcast duplicates share one queued brush update.
@@ -997,7 +1040,10 @@ pub(super) unsafe extern "system" fn wndproc(
         }
         WM_TIMER if w.0 == MASCOT_TIMER => with_app("mascota", App::mascot_tick),
         super::weather::READY => with_app("datos del clima", App::weather_ready),
-        super::weather::NETWORK => with_app("red del clima", App::weather_network),
+        super::weather::NETWORK if l.0 == 0 => with_app("red del clima", App::weather_network),
+        super::weather::NETWORK => with_app("red del clima", |app| {
+            app.weather_network_known(l.0 == super::weather::NETWORK_ONLINE)
+        }),
         super::weather::POPUP_EVENT => with_app_then("popup del clima", |app| {
             app.weather_popup_event(HWND(w.0 as *mut _), l.0)
         }),
@@ -1037,6 +1083,21 @@ pub(super) unsafe extern "system" fn wndproc(
             unsafe { SetTimer(Some(hwnd), REFRESH_TIMER, REFRESH_DELAY_MS, None) };
         }
         edge_watch::CHANGED => with_app("borde de pantalla", App::edge_changed),
+        WM_TIMER if w.0 == super::REVEAL_TIMER => {
+            with_app("aparición tras el inicio", App::reveal_when_settled);
+        }
+        WM_TIMER if w.0 == LATE_STARTUP_TIMER => {
+            // SAFETY: `hwnd` is this live window on its owning UI thread.
+            unsafe {
+                let _ = KillTimer(Some(hwnd), w.0);
+            }
+            with_app("inicio diferido", |app| {
+                crate::search_worker::launch(app.config.search.enabled);
+                app.sync_break_timer();
+                app.sync_taskband();
+                Ok(())
+            });
+        }
         WM_TIMER if w.0 == EDGE_TIMER => with_app("mostrar al llegar al borde", App::edge_rested),
         WM_TIMER if w.0 == PREVIEW_TIMER => with_app("selector de ventanas", App::preview_tick),
         WM_TIMER if w.0 == LEAVE_TIMER => {

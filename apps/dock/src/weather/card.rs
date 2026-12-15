@@ -141,6 +141,8 @@ impl Card {
         view.target.SetRoot(&root)?;
         view.crop(key)?;
         view.caption(key, model)?;
+        // Appears with the Dock while startup keeps it out of view.
+        crate::app::startup_cloak(hwnd);
         unsafe {
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         }

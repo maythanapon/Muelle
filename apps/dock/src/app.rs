@@ -264,6 +264,74 @@ const WEATHER_TIMER: usize = 21;
 const CLOCK_TIMER: usize = 23;
 const BACKDROP_STARTUP_TIMER: usize = 22;
 const TINT_TIMER: usize = 24;
+/// Startup work that does not have to delay the Dock's first frame.
+const LATE_STARTUP_TIMER: usize = 25;
+/// Checks whether the work-area changes of startup have settled (see
+/// `App::reveal_when_settled`).
+const REVEAL_TIMER: usize = 26;
+/// While true, the Dock, the menu bar and their copies and cards are shown
+/// cloaked: startup reserves their screen edges, and while Windows makes every
+/// app resize its windows for that (3-5 s with many apps open) no window call
+/// answers promptly. They appear once that has settled, and then answer the
+/// pointer at once. (Hidden instead of cloaked, Explorer took seconds to apply
+/// the reservations and kept changing the work area for 13 s.) Set in `run`,
+/// cleared by the reveal.
+pub(crate) static STARTUP_HIDDEN: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+/// The windows cloaked by `startup_cloak`.
+static STARTUP_CLOAKED: std::sync::Mutex<Vec<isize>> = std::sync::Mutex::new(Vec::new());
+
+pub(crate) fn startup_hidden() -> bool {
+    STARTUP_HIDDEN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Cloaks `hwnd` until `startup_uncloak` while startup keeps windows out of
+/// view; call before showing it, so that it never flashes.
+pub(crate) fn startup_cloak(hwnd: HWND) {
+    if !startup_hidden() {
+        return;
+    }
+    let Ok(mut cloaked) = STARTUP_CLOAKED.lock() else {
+        return;
+    };
+    if cloaked.contains(&(hwnd.0 as isize)) {
+        return;
+    }
+    cloaked.push(hwnd.0 as isize);
+    set_cloak(hwnd, true);
+}
+
+/// Ends `startup_cloak` for every window it cloaked.
+pub(crate) fn startup_uncloak() {
+    STARTUP_HIDDEN.store(false, std::sync::atomic::Ordering::Relaxed);
+    let cloaked = STARTUP_CLOAKED
+        .lock()
+        .map(|mut list| std::mem::take(&mut *list))
+        .unwrap_or_default();
+    for hwnd in cloaked {
+        let hwnd = HWND(hwnd as *mut _);
+        // SAFETY: Only queries whether the handle is still a window.
+        if unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(hwnd)) }.as_bool() {
+            set_cloak(hwnd, false);
+        }
+    }
+}
+
+fn set_cloak(hwnd: HWND, cloak: bool) {
+    use windows::Win32::Graphics::Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute};
+    let value = windows::core::BOOL::from(cloak);
+    // SAFETY: One of our own windows; the value outlives the call.
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAK,
+            (&raw const value).cast(),
+            size_of::<windows::core::BOOL>() as u32,
+        );
+    }
+}
+/// How long after the message loop starts before that work begins.
+const LATE_STARTUP_DELAY_MS: u32 = 500;
 const EDGE_TIMER: usize = 15;
 /// The charger act at most this often, however many times it is plugged.
 const CHARGING_AGAIN: std::time::Duration = std::time::Duration::from_secs(10 * 60);
@@ -980,6 +1048,12 @@ fn shorten(text: &str, max: usize) -> String {
 }
 
 fn place(hwnd: HWND, zone: &RECT, visible: bool) -> Result<()> {
+    if visible {
+        startup_cloak(hwnd);
+    }
+    if already_placed(hwnd, *zone, visible) {
+        return Ok(());
+    }
     let show = if visible {
         SWP_SHOWWINDOW
     } else {
@@ -998,6 +1072,52 @@ fn place(hwnd: HWND, zone: &RECT, visible: bool) -> Result<()> {
         )?;
     }
     Ok(())
+}
+
+/// Whether `hwnd` already is where `SetWindowPos(HWND_TOPMOST, zone, show or
+/// hide)` would put it: shown topmost at `zone` with no visible window of
+/// another process above it, or hidden when `visible` is false. While
+/// Explorer resizes the work areas at startup, each of those calls blocked the
+/// UI thread for 0.1-1.4 s even when nothing moved, and the bars and docks
+/// make dozens of them; skipping the no-op ones keeps the dock responsive.
+pub(crate) fn already_placed(hwnd: HWND, zone: RECT, visible: bool) -> bool {
+    use windows::Win32::{
+        System::Threading::GetCurrentProcessId,
+        UI::WindowsAndMessaging::{
+            GW_HWNDPREV, GWL_EXSTYLE, GetWindow, GetWindowLongPtrW, GetWindowRect,
+            GetWindowThreadProcessId, IsWindowVisible, WS_EX_TOPMOST,
+        },
+    };
+    // SAFETY: Read-only queries on window handles; a stale handle only fails.
+    unsafe {
+        let shown = IsWindowVisible(hwnd).as_bool();
+        if !visible || !shown {
+            return !visible && !shown;
+        }
+        if GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 == 0 {
+            return false;
+        }
+        let mut rect = RECT::default();
+        if GetWindowRect(hwnd, &mut rect).is_err() || rect != zone {
+            return false;
+        }
+        let me = GetCurrentProcessId();
+        let mut above = GetWindow(hwnd, GW_HWNDPREV);
+        while let Ok(window) = above {
+            if window.is_invalid() {
+                break;
+            }
+            if IsWindowVisible(window).as_bool() {
+                let mut owner = 0;
+                GetWindowThreadProcessId(window, Some(&mut owner));
+                if owner != me {
+                    return false;
+                }
+            }
+            above = GetWindow(window, GW_HWNDPREV);
+        }
+        true
+    }
 }
 
 /// Whether the app is in the middle of handling another message: a message

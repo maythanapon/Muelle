@@ -51,7 +51,7 @@ use windows::{
 use crate::{assets::Visuals, drop::DropTarget, gfx::Gfx, strings, thumbnails::Thumbnails};
 
 use super::{
-    APP, APPBAR_CALLBACK, ASSETS_READY, App, BIN_CHANGED, CLOAK_HOOK, CONFIG_CHANGED, DROP_WINDOW,
+    APP, APPBAR_CALLBACK, ASSETS_READY, LATE_STARTUP_DELAY_MS, LATE_STARTUP_TIMER, App, BIN_CHANGED, CLOAK_HOOK, CONFIG_CHANGED, DROP_WINDOW,
     FOREGROUND_HOOK, GUARD_READY_WAIT, HOVER_OMEGA, LAST_FRONT, LAUNCH_BOUNCE_LIMIT, LOCATION_HOOK,
     MAIN_WINDOW, MAX_SNAPSHOTS, MENU_BAR_START, MINIMIZE_HOOK, MOVESIZE_HOOK, Outside,
     PINS_CHANGED, PreviewOrder, SHELL_HOOK, SHOW_HOOK, SYNC_DELAY_MS, SYNC_TIMER, TASKBAR_CREATED,
@@ -206,12 +206,23 @@ pub(super) fn message_loop() {
                         return;
                     }
                     let _ = TranslateMessage(&msg);
+                    let t = Instant::now();
+                    set_activity(2, msg.message);
                     DispatchMessageW(&msg);
+                    slow_probe("dispatch(anim)", t, Some(&msg));
                 }
+                let t = Instant::now();
+                set_activity(3, 0);
                 with_app_then("animación", App::tick);
+                slow_probe("tick", t, None);
                 // Wait for the next refresh to pace animation without timers.
+                let t = Instant::now();
+                set_activity(4, 0);
                 let _ = DwmFlush();
+                slow_probe("DwmFlush", t, None);
+                set_activity(0, 0);
             } else {
+                set_activity(1, 0);
                 let status = GetMessageW(&mut msg, None, 0, 0);
                 if status.0 <= 0 {
                     if status.0 < 0 {
@@ -220,23 +231,210 @@ pub(super) fn message_loop() {
                     return;
                 }
                 let _ = TranslateMessage(&msg);
+                let t = Instant::now();
+                set_activity(2, msg.message);
                 DispatchMessageW(&msg);
+                slow_probe("dispatch", t, Some(&msg));
+                set_activity(0, 0);
             }
         }
     }
 }
 
+/// Probe: what the UI thread is doing, for the heartbeat thread: kind << 32 | message.
+/// Kinds: 0 between steps, 1 waiting in GetMessage, 2 dispatching, 3 animation
+/// tick, 4 DwmFlush, 5 a sent message.
+pub(super) static ACTIVITY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Tick of the last heartbeat the UI thread answered.
+pub(super) static ANSWERED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+fn set_activity(kind: u64, message: u32) {
+    ACTIVITY.store(kind << 32 | u64::from(message), Ordering::Relaxed);
+}
+
+fn describe_activity() -> String {
+    let value = ACTIVITY.load(Ordering::Relaxed);
+    let kind = match value >> 32 {
+        0 => "between",
+        1 => "GetMessage",
+        2 => "dispatch",
+        3 => "tick",
+        4 => "DwmFlush",
+        5 => "sent",
+        _ => "?",
+    };
+    format!("{kind} 0x{:X}", value & 0xFFFF_FFFF)
+}
+
+/// Probe: logs `what` if it took 50 ms or more, with the message's window class.
+fn slow_probe(what: &str, started: Instant, msg: Option<&MSG>) {
+    let ms = started.elapsed().as_millis();
+    if ms < 50 {
+        return;
+    }
+    let detail = msg.map_or_else(String::new, |m| {
+        format!(" msg=0x{:X} w={} class={}", m.message, m.wParam.0, class_of(m.hwnd))
+    });
+    probe(&format!("SLOW {what} {ms} ms{detail}"));
+}
+
+fn class_of(hwnd: HWND) -> String {
+    let mut name = [0u16; 64];
+    // SAFETY: Reads a window's class name into a local buffer.
+    let n = unsafe { windows::Win32::UI::WindowsAndMessaging::GetClassNameW(hwnd, &mut name) };
+    String::from_utf16_lossy(&name[..n.max(0) as usize])
+}
+
+thread_local! {
+    static SENT: std::cell::RefCell<Vec<Instant>> = const { std::cell::RefCell::new(Vec::new()) };
+    static PREVIOUS: std::cell::RefCell<Vec<u64>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Probe: times messages sent to this thread's windows (including those
+/// another thread or process sends, which never pass through the loop).
+pub(super) fn install_sent_probe() {
+    use windows::Win32::{
+        System::Threading::GetCurrentThreadId,
+        UI::WindowsAndMessaging::{
+            CWPRETSTRUCT, CallNextHookEx, SetWindowsHookExW, WH_CALLWNDPROC, WH_CALLWNDPROCRET,
+        },
+    };
+    unsafe extern "system" fn before(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+        SENT.with(|s| s.borrow_mut().push(Instant::now()));
+        PREVIOUS.with(|p| p.borrow_mut().push(ACTIVITY.load(Ordering::Relaxed)));
+        // SAFETY: lParam of WH_CALLWNDPROC is a CWPSTRUCT.
+        let info = unsafe { &*(l.0 as *const windows::Win32::UI::WindowsAndMessaging::CWPSTRUCT) };
+        set_activity(5, info.message);
+        unsafe { CallNextHookEx(None, code, w, l) }
+    }
+    unsafe extern "system" fn after(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+        if let Some(previous) = PREVIOUS.with(|p| p.borrow_mut().pop()) {
+            ACTIVITY.store(previous, Ordering::Relaxed);
+        }
+        if let Some(t) = SENT.with(|s| s.borrow_mut().pop()) {
+            let ms = t.elapsed().as_millis();
+            if ms >= 50 {
+                // SAFETY: lParam of WH_CALLWNDPROCRET is a CWPRETSTRUCT.
+                let info = unsafe { &*(l.0 as *const CWPRETSTRUCT) };
+                probe(&format!(
+                    "SLOW sent {ms} ms msg=0x{:X} w={} class={}",
+                    info.message,
+                    info.wParam.0,
+                    class_of(info.hwnd)
+                ));
+            }
+        }
+        unsafe { CallNextHookEx(None, code, w, l) }
+    }
+    // SAFETY: Thread-local hooks on this thread with procedures in this module.
+    unsafe {
+        let thread = GetCurrentThreadId();
+        let _ = SetWindowsHookExW(WH_CALLWNDPROC, Some(before), None, thread);
+        let _ = SetWindowsHookExW(WH_CALLWNDPROCRET, Some(after), None, thread);
+    }
+}
+
+static GATE_OPENED: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+/// When the last work-area change reached the Dock, in ms since `PROBE_T0`.
+static LAST_WORK_AREA_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+const REVEAL_CHECK_MS: u32 = 100;
+/// The reveal waits at least this long after the gate opens: the first
+/// work-area change can take that long to reach the Dock.
+const REVEAL_MIN_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
+/// ...until no work-area change has arrived for this long...
+const REVEAL_QUIET: std::time::Duration = std::time::Duration::from_millis(500);
+/// Without the gate ever opening, the reveal comes this long after startup.
+const REVEAL_WITHOUT_GATE: std::time::Duration = std::time::Duration::from_secs(12);
+/// ...but never longer than this.
+const REVEAL_MAX_WAIT: std::time::Duration = std::time::Duration::from_secs(6);
+
+pub(super) fn note_work_area_change() {
+    if let Some(t0) = PROBE_T0.get() {
+        LAST_WORK_AREA_MS.store(t0.elapsed().as_millis() as u64, Ordering::Relaxed);
+    }
+}
+
+impl App {
+    /// See `STARTUP_HIDDEN`: shows the Dock, the menu bar, their copies and
+    /// cards once the work-area changes of startup have settled.
+    pub(super) fn reveal_when_settled(&mut self) -> Result<()> {
+        let Some(t0) = PROBE_T0.get() else {
+            return Ok(());
+        };
+        // Armed at startup too, in case the menu bar never finishes starting.
+        let Some(opened) = GATE_OPENED.get() else {
+            if t0.elapsed() >= REVEAL_WITHOUT_GATE {
+                return self.reveal(t0.elapsed(), std::time::Duration::ZERO);
+            }
+            return Ok(());
+        };
+        let waited = opened.elapsed();
+        let since_change = t0.elapsed().saturating_sub(std::time::Duration::from_millis(
+            LAST_WORK_AREA_MS.load(Ordering::Relaxed),
+        ));
+        let settled = waited >= REVEAL_MIN_WAIT && since_change >= REVEAL_QUIET;
+        if !settled && waited < REVEAL_MAX_WAIT {
+            return Ok(());
+        }
+        self.reveal(waited, since_change)
+    }
+
+    fn reveal(&mut self, waited: std::time::Duration, since_change: std::time::Duration) -> Result<()> {
+        // SAFETY: Our own timer on our own window.
+        unsafe {
+            let _ = KillTimer(Some(self.input), super::REVEAL_TIMER);
+        }
+        super::startup_uncloak();
+        probe(&format!(
+            "REVEAL after {} ms (last work-area change {} ms ago)",
+            waited.as_millis(),
+            since_change.as_millis()
+        ));
+        probe("REVEAL done");
+        Ok(())
+    }
+}
+
+static PROBE_T0: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+static MENU_BAR_STARTED: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+/// Probe message: see the heartbeat thread in `run`.
+pub(super) const HEARTBEAT: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 250;
+/// Set while startup's first menu bar step runs, so that the copies on the
+/// other displays wait for the following steps.
+pub(super) static MENU_BAR_STAGED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+const MENU_BAR_LAST_STEP: usize = usize::MAX;
+
+/// Timing probe usable from anywhere in the crate: logs ms since `run` began.
+pub(crate) fn probe(label: &str) {
+    if let Some(t0) = PROBE_T0.get() {
+        muelle_shell::log::line(&format!("[t] +{} ms   . {label}", t0.elapsed().as_millis()));
+    }
+}
+
 pub fn run() -> Result<()> {
     let startup = Instant::now();
+    let _ = PROBE_T0.set(startup);
+    super::STARTUP_HIDDEN.store(true, Ordering::Relaxed);
+    install_sent_probe();
+    // Timing probe: logs elapsed ms since startup at each labelled step.
+    let lap = |label: &str| {
+        muelle_shell::log::line(&format!(
+            "[t] +{} ms {label}",
+            startup.elapsed().as_millis()
+        ));
+    };
     muelle_shell::log::line(concat!("inicio, versión ", env!("CARGO_PKG_VERSION")));
     // Coarse, asynchronous checkpoints run only at startup. Native failures
     // need a last-known phase; Rust error handling cannot catch an access violation.
     muelle_shell::log::line("inicio: gráficos y compositor");
     let gfx = Gfx::new()?.with_error_handler(crate::recovery::graphics_error);
+    lap("Gfx::new done");
     muelle_shell::log::line("inicio: ventanas y destino de composición");
     // SAFETY: The thread is already a single-threaded COM apartment (see
     // `main`); OLE adds drag and drop on top of it and is released at the end.
     unsafe { OleInitialize(None).context("inicio: inicializar OLE")? };
+    lap("OleInitialize done");
 
     unsafe {
         let instance = GetModuleHandleW(None)?;
@@ -250,6 +448,7 @@ pub fn run() -> Result<()> {
         });
 
         let base = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+        lap("RegisterClassW done");
         let input = CreateWindowExW(
             base | WINDOW_EX_STYLE::default(),
             class,
@@ -264,15 +463,19 @@ pub fn run() -> Result<()> {
             Some(instance.into()),
             None,
         )?;
+        lap("input window created");
         let (visual, target) = create_visual_surface(&gfx, false)?;
+        lap("create_visual_surface done");
 
         muelle_shell::log::line("inicio: configuración y servicios de Windows");
         muelle_config::migrate_legacy_folder();
         let config = load_config();
+        lap("config loaded");
         strings::set_language(config.language);
         crate::appearance::set(config.appearance);
         crate::appearance::set_menu_bar(config.menu_bar_appearance);
         let roster = roster_from(&config);
+        lap("roster_from done");
         let auto_hide = config.auto_hide;
         let slide_omega = config.dock_auto_hide_speed.omega();
         // Resolve before the first composition, so a fixed secondary display
@@ -286,13 +489,32 @@ pub fn run() -> Result<()> {
                     .or_else(muelle_shell::system::primary_monitor)
             })
             .map(|monitor| monitor.screen);
+        lap("dock_display resolved");
+        let probe_appbar = AppBar::register_background(input, APPBAR_CALLBACK);
+        lap("AppBar::register done");
+        let probe_icons = Visuals::new(input, ASSETS_READY)?;
+        lap("Visuals::new done");
+        let probe_bin = BinWatch::register(input, BIN_CHANGED);
+        lap("BinWatch::register done");
+        let probe_saver = power::SaverWatch::new(input.0 as isize);
+        lap("SaverWatch::new done");
+        let probe_pin = muelle_shell::pins::watch(input.0 as isize, PINS_CHANGED);
+        lap("pins::watch done");
+        let probe_badge = status::watch_taskbar_settings(input.0 as isize, TASKBAR_PREFS_CHANGED);
+        lap("watch_taskbar_settings done");
+        let probe_att = status::taskbar_badges_enabled();
+        lap("taskbar_badges_enabled done");
+        let probe_dl = downloads_folder();
+        lap("downloads_folder done");
+        let probe_thumbs = Thumbnails::new(visual);
+        lap("Thumbnails::new done");
         let mut app = App {
             visual,
             owns_visual: true,
             input,
             gfx,
             target,
-            appbar: AppBar::register(input, APPBAR_CALLBACK),
+            appbar: probe_appbar,
             taskbar_worker: None,
             taskbar_retry: false,
             taskbar_attempts: 0,
@@ -307,15 +529,15 @@ pub fn run() -> Result<()> {
             preview_order: PreviewOrder::default(),
             last_rects: HashMap::new(),
             entries: Vec::new(),
-            icons: Visuals::new(input, ASSETS_READY)?,
-            downloads: downloads_folder(),
+            icons: probe_icons,
+            downloads: probe_dl,
             bin_full: false,
-            _bin_watch: BinWatch::register(input, BIN_CHANGED),
-            _saver_watch: power::SaverWatch::new(input.0 as isize),
-            pin_watch: muelle_shell::pins::watch(input.0 as isize, PINS_CHANGED),
-            badge_watch: status::watch_taskbar_settings(input.0 as isize, TASKBAR_PREFS_CHANGED),
+            _bin_watch: probe_bin,
+            _saver_watch: probe_saver,
+            pin_watch: probe_pin,
+            badge_watch: probe_badge,
             attention: Attention::default(),
-            attention_enabled: status::taskbar_badges_enabled(),
+            attention_enabled: probe_att,
             app_badges: None,
             badge_counts: HashMap::new(),
             assets: HashMap::new(),
@@ -344,7 +566,7 @@ pub fn run() -> Result<()> {
             pending_created: Vec::new(),
             bounces: HashMap::new(),
             minimized: Vec::new(),
-            thumbnails: Thumbnails::new(visual),
+            thumbnails: probe_thumbs,
             flights: Vec::new(),
             snapshots: Vec::new(),
             menubar: None,
@@ -397,33 +619,40 @@ pub fn run() -> Result<()> {
 
         // Apps uninstalled while Muelle was closed leave the dock.
         muelle_shell::log::line("inicio: aplicaciones y anclajes");
+        lap("App struct built");
         if app.prune_missing_apps() {
             save_settings(&app.roster, &app.config);
         }
+        lap("prune_missing_apps done");
         // Pins and unpins made on the Windows taskbar while Muelle was closed.
         // Already pruned just above: resolving every pin again is slow at sign-in.
         if let Err(error) = app.apply_taskbar_pins(false) {
             eprintln!("muelle: apps fijadas de la barra de Windows: {error:#}");
         }
+        lap("apply_taskbar_pins done");
         muelle_shell::log::line("inicio: composición inicial del Dock");
         app.sync().context("inicio: componer el Dock")?;
+        lap("sync done");
         // `sync` recomposes only when the list changes; run it unconditionally at startup.
         if app.stage.is_none() {
             app.refresh()?;
         }
+        lap("refresh done");
         // Hide the Windows taskbar as soon as the dock exists, in the
         // background: it is a synchronous Explorer call (50-500 ms, longer
         // while Explorer itself starts at sign-in).
         app.request_taskbar(false)
             .context("inicio: ocultar la barra de Windows")?;
+        lap("request_taskbar done");
         // The menu bar waits until the dock's first frame is on screen. It
         // takes ~150 ms warm, but 2-5 s at sign-in while Explorer starts (its
         // strip is reserved through Explorer), and composition cannot show
         // anything until the message loop runs. See `start_menu_bar`.
         if let Err(error) = app.on_commit(MENU_BAR_START) {
             muelle_shell::log::line(&format!("inicio: primer fotograma del Dock: {error:#}"));
-            app.start_menu_bar()?;
+            app.start_menu_bar(0)?;
         }
+        lap("menu bar start scheduled");
 
         // The shell notifies this window when a window is created, closed,
         // activated, or requests attention.
@@ -506,11 +735,37 @@ pub fn run() -> Result<()> {
         RegisterDragDrop(input, &target).context("inicio: registrar arrastrar/soltar")?;
         DROP_WINDOW.store(input.0 as isize, Ordering::Relaxed);
 
+        lap("hooks + drag/drop registered");
         app.schedule_backdrop_recovery();
         app.schedule_update();
-        crate::search_worker::launch(app.config.search.enabled);
-        app.sync_break_timer();
-        app.sync_taskband();
+        lap("schedule_update done");
+        // The search worker, break timer and taskband overlay cost about 2 s
+        // together and nothing on screen depends on them: they run once the
+        // message loop is up and the Dock can already answer the pointer.
+        SetTimer(Some(input), LATE_STARTUP_TIMER, LATE_STARTUP_DELAY_MS, None);
+        SetTimer(Some(input), super::REVEAL_TIMER, REVEAL_CHECK_MS, None);
+        // Probe: pings the message loop every 50 ms for a minute.
+        {
+            let window = input.0 as isize;
+            let _ = thread::Builder::new().name("muelle-heartbeat".into()).spawn(move || {
+                ANSWERED.store(windows::Win32::System::SystemInformation::GetTickCount(), Ordering::Relaxed);
+                for _ in 0..1200 {
+                    thread::sleep(std::time::Duration::from_millis(50));
+                    let tick = windows::Win32::System::SystemInformation::GetTickCount();
+                    let late = tick.wrapping_sub(ANSWERED.load(Ordering::Relaxed));
+                    if late >= 200 && late < 60_000 {
+                        probe(&format!("BUSY {late} ms in {}", describe_activity()));
+                    }
+                    let _ = PostMessageW(
+                        Some(HWND(window as *mut _)),
+                        HEARTBEAT,
+                        WPARAM(0),
+                        LPARAM(tick as isize),
+                    );
+                }
+            });
+        }
+        lap("late startup scheduled");
         // The day's greeting, or a new version's celebration; and again
         // after an unlock (see `on_session_change`).
         app.arm_welcome();
@@ -685,17 +940,36 @@ impl App {
 
     /// Startup's last step, once the dock's first frame is on screen: the
     /// menu bar, which talks to Explorer and can wait on it at sign-in.
-    pub(super) fn start_menu_bar(&mut self) -> Result<()> {
-        let started = Instant::now();
-        self.apply_menu_bar_setting();
-        self.watch_win_key();
-        // A dock that ended without exiting may have left Start's window on
-        // another display.
-        muelle_shell::launcher::restore_start_menu();
+    ///
+    /// It runs in steps, one window per message (`step` is the message's
+    /// wParam): each window's first show can wait 0.5-1.5 s on the window
+    /// manager at startup, and done in one go it kept the Dock from answering
+    /// the pointer for 4-11 s.
+    pub(super) fn start_menu_bar(&mut self, step: usize) -> Result<()> {
+        if step == 0 {
+            let _ = MENU_BAR_STARTED.set(Instant::now());
+            probe("menubar start: begin");
+            MENU_BAR_STAGED.store(true, Ordering::Relaxed);
+            self.apply_menu_bar_setting();
+            MENU_BAR_STAGED.store(false, Ordering::Relaxed);
+            probe("menubar start: primary bar done");
+            self.watch_win_key();
+            // A dock that ended without exiting may have left Start's window on
+            // another display.
+            muelle_shell::launcher::restore_start_menu();
+            return self.next_menu_bar_step(1);
+        }
+        if step != MENU_BAR_LAST_STEP {
+            // One more copy on the other displays.
+            let more = self.sync_menu_bar_displays_up_to(step);
+            probe(&format!("menubar start: copy {step} done"));
+            return self.next_menu_bar_step(if more { step + 1 } else { MENU_BAR_LAST_STEP });
+        }
         // Otherwise the bar shows no app name until the user switches windows.
         if let Err(error) = self.update_menu_bar_app() {
             eprintln!("muelle: barra superior: {error:#}");
         }
+        probe("menubar start: update_menu_bar_app done");
         // Otherwise no bar is dimmed until the user switches windows.
         if self.config.menu_bar_dim_inactive {
             self.follow_focus();
@@ -703,11 +977,26 @@ impl App {
                 eprintln!("muelle: atenuar la barra de otras pantallas: {error:#}");
             }
         }
+        // The work-area changes (every bar's and dock's registration and
+        // reservation and the taskbar's auto-hide) were held back: while
+        // Explorer applies them, each window call here waited 0.1-1.4 s. Now
+        // that every window is created and shown, they land together.
+        muelle_shell::appbar::open_reservation_gate();
+        probe("menubar start: reservation gate opened");
+        let _ = GATE_OPENED.set(Instant::now());
+        // SAFETY: A timer on our own window, on its UI thread.
+        unsafe { SetTimer(Some(self.input), super::REVEAL_TIMER, REVEAL_CHECK_MS, None) };
         muelle_shell::log::line(&format!(
             "inicio: barra superior lista en {} ms, tras el primer fotograma del Dock",
-            started.elapsed().as_millis()
+            MENU_BAR_STARTED.get().map_or(0, |t| t.elapsed().as_millis())
         ));
         Ok(())
+    }
+
+    fn next_menu_bar_step(&self, step: usize) -> Result<()> {
+        // SAFETY: Posting a scalar message to our own window.
+        unsafe { PostMessageW(Some(self.input), MENU_BAR_START, WPARAM(step), LPARAM(0)) }
+            .context("barra superior: siguiente paso")
     }
 
     /// Explorer can block on taking over the taskbar, especially after it
@@ -761,7 +1050,7 @@ impl App {
         self.taskbar_attempts = 0;
         if rebuild {
             self.appbar = None;
-            self.appbar = AppBar::register(self.input, APPBAR_CALLBACK);
+            self.appbar = AppBar::register_background(self.input, APPBAR_CALLBACK);
             self.menubar = None;
             self.apply_menu_bar_setting();
             return self.recover_dock_backdrops();

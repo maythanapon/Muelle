@@ -391,6 +391,7 @@ impl App {
                 self.config.menu_bar && self.config.menu_bar_island_ai_notices,
             );
         }
+        super::lifecycle::probe("menubar apply: claude sync_settings done");
         let widgets = MenuBarWidgets {
             island_style: self.config.menu_bar_island_style,
             island_hover_expand: self.config.menu_bar_island_hover_expand,
@@ -442,14 +443,19 @@ impl App {
             )
             .inspect_err(|error| eprintln!("muelle: barra superior: {error:#}"))
             .ok();
+            super::lifecycle::probe("menubar apply: MenuBar::create done");
         }
         if let Some(bar) = &mut self.menubar {
             bar.set_clock_target(self.config.menu_bar_clock_target.as_deref());
+            let pr = |l: &str| super::lifecycle::probe(&format!("menubar apply: {l}"));
             let applied = bar
                 .set_auto_hide(self.config.menu_bar_auto_hide)
                 .and_then(|()| bar.set_smart_hide(self.config.menu_bar_smart_hide))
+                .inspect(|()| pr("hide set"))
                 .and_then(|()| bar.set_usage_enabled(&self.gfx, self.config.ai_usage))
+                .inspect(|()| pr("usage set"))
                 .and_then(|()| bar.set_media_enabled(&self.gfx, self.config.menu_bar_music))
+                .inspect(|()| pr("media set"))
                 .and_then(|()| {
                     bar.set_local_music(
                         &self.gfx,
@@ -457,7 +463,9 @@ impl App {
                         self.config.menu_bar_music_folder.as_deref(),
                     )
                 })
+                .inspect(|()| pr("local music set"))
                 .and_then(|()| bar.set_widgets(&self.gfx, widgets))
+                .inspect(|()| pr("widgets set"))
                 .and_then(|()| {
                     let picture = self
                         .config
@@ -466,11 +474,13 @@ impl App {
                         .filter(|_| self.config.menu_bar_icon == MenuBarIcon::Custom);
                     bar.set_picture(&self.gfx, picture)
                 })
+                .inspect(|()| pr("picture set"))
                 .and_then(|()| {
                     let covered = primary_monitor()
                         .is_some_and(|monitor| tracker::foreground_is_fullscreen(monitor.screen));
                     bar.set_visible(!covered)
                 })
+                .inspect(|()| pr("visible set"))
                 .and_then(|()| {
                     bar.set_accessories_enabled(&self.gfx, self.config.accessory_battery)
                 });
@@ -478,15 +488,28 @@ impl App {
                 eprintln!("muelle: barra superior: {error:#}");
             }
         }
+        super::lifecycle::probe("menubar apply: setters done");
         self.sync_menu_bar_displays();
+        super::lifecycle::probe("menubar apply: sync_menu_bar_displays done");
         self.apply_edge_settings();
+        super::lifecycle::probe("menubar apply: apply_edge_settings done");
     }
 
     /// Copies of the menu bar on the other displays, when chosen; run again
     /// when the displays change.
     pub(super) fn sync_menu_bar_displays(&mut self) {
-        let Some(bar) = &mut self.menubar else {
+        // Startup adds the copies one per message (`App::start_menu_bar`).
+        if super::lifecycle::MENU_BAR_STAGED.load(std::sync::atomic::Ordering::Relaxed) {
             return;
+        }
+        self.sync_menu_bar_displays_up_to(usize::MAX);
+    }
+
+    /// Like `sync_menu_bar_displays`, but makes at most `limit` copies;
+    /// returns whether displays were left without one.
+    pub(super) fn sync_menu_bar_displays_up_to(&mut self, limit: usize) -> bool {
+        let Some(bar) = &mut self.menubar else {
+            return false;
         };
         let primary = primary_monitor().map(|monitor| monitor.screen);
         let displays: Vec<_> = if self.config.menu_bar_all_displays {
@@ -497,9 +520,12 @@ impl App {
         } else {
             Vec::new()
         };
-        if let Err(error) = bar.set_displays(&self.gfx, &displays) {
+        let more = displays.len() > limit;
+        let displays = &displays[..displays.len().min(limit)];
+        if let Err(error) = bar.set_displays(&self.gfx, displays) {
             muelle_shell::log::line(&format!("barra superior en otras pantallas: {error:#}"));
         }
+        more
     }
 
     /// Shows the name of the app in front, as the macOS menu bar does.
@@ -509,6 +535,7 @@ impl App {
         if self.menubar.is_none() || self.menu_open {
             return Ok(());
         }
+        super::lifecycle::probe("update_menu_bar_app: begin");
         let front = tracker::foreground_window();
         let id = self
             .windows
@@ -539,7 +566,9 @@ impl App {
             .map(|monitor| monitor.screen);
         match &mut self.menubar {
             Some(bar) => {
+                super::lifecycle::probe("update_menu_bar_app: before set_app_name");
                 bar.set_app_name(&self.gfx, name)?;
+                super::lifecycle::probe("update_menu_bar_app: set_app_name done");
                 bar.set_active_display(&self.gfx, display)
             }
             None => Ok(()),

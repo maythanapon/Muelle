@@ -46,6 +46,11 @@ use super::{
 
 const MIRROR_CLASS: windows::core::PCWSTR = w!("MuelleDockMirror");
 
+/// Set once the first (deferred) pass has been scheduled.
+static MIRRORS_STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Delay before the display mirrors are first built.
+const MIRRORS_START_DELAY_MS: u32 = 700;
+
 pub(super) struct DockMirror {
     pub(super) screen: RECT,
     pub(super) visual: HWND,
@@ -87,6 +92,11 @@ impl DockMirror {
                     | WS_EX_TOPMOST
                     | WS_EX_TOOLWINDOW
                     | WS_EX_NOACTIVATE
+                    // Click-through needs LAYERED together with TRANSPARENT
+                    // (as the primary Dock's visual surface has): without it
+                    // this window, larger than the Dock, swallowed clicks on
+                    // the apps around the Dock on secondary displays.
+                    | WS_EX_LAYERED
                     | WS_EX_TRANSPARENT,
                 MIRROR_CLASS,
                 w!("Muelle"),
@@ -100,7 +110,9 @@ impl DockMirror {
                 Some(instance.into()),
                 None,
             )?;
+            super::lifecycle::probe("create: visual window created");
             let _ = system::enable_host_backdrop(visual.0 as isize);
+            super::lifecycle::probe("create: enable_host_backdrop done");
             let input = CreateWindowExW(
                 WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                 MIRROR_CLASS,
@@ -121,6 +133,7 @@ impl DockMirror {
                 1,
                 windows::Win32::UI::WindowsAndMessaging::LWA_ALPHA,
             );
+            super::lifecycle::probe("create: input window created");
             (visual, input)
         };
         let target = unsafe {
@@ -128,8 +141,11 @@ impl DockMirror {
                 .cast::<ICompositorDesktopInterop>()?
                 .CreateDesktopWindowTarget(visual, true)?
         };
+        super::lifecycle::probe("create: CreateDesktopWindowTarget done");
         system::set_window_transitions(visual.0 as isize, false);
-        let appbar = AppBar::register(visual, APPBAR_CALLBACK);
+        super::lifecycle::probe("create: set_window_transitions done");
+        let appbar = AppBar::register_background(visual, APPBAR_CALLBACK);
+        super::lifecycle::probe("create: AppBar::register done");
         Ok(Self {
             screen,
             visual,
@@ -215,6 +231,22 @@ impl App {
             self.dock_mirrors.clear();
             return Ok(());
         }
+        // The first Dock composition at startup would otherwise also create
+        // a dock window on every other display (about 2-4 s with the UI thread
+        // blocked). Build the primary Dock first; a refresh a moment later
+        // creates the mirrors with the message loop already running.
+        if !MIRRORS_STARTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            // SAFETY: A timer on our own live input window on its UI thread.
+            unsafe {
+                windows::Win32::UI::WindowsAndMessaging::SetTimer(
+                    Some(self.input),
+                    super::REFRESH_TIMER,
+                    MIRRORS_START_DELAY_MS,
+                    None,
+                );
+            }
+            return Ok(());
+        }
         // Turning mirrors on need not change the primary scene key. A local
         // primary Dock may never have requested the other displays' icons.
         if self.config.dock_apps == muelle_config::DockApps::Display
@@ -222,7 +254,9 @@ impl App {
         {
             self.prepare_assets(wanted, scale, look, edge);
         }
+        super::lifecycle::probe("mirrors: before displays::connected");
         let connected = system::displays::connected();
+        super::lifecycle::probe("mirrors: displays::connected done");
         self.display_ids = connected
             .iter()
             .map(|d| (d.monitor.screen, d.id.clone()))
@@ -241,6 +275,7 @@ impl App {
                 .any(|mirror| mirror.screen == monitor.screen)
                 && let Ok(mirror) = DockMirror::create(&self.gfx, monitor.screen)
             {
+                super::lifecycle::probe("mirrors: DockMirror::create done");
                 self.dock_mirrors.push(mirror);
             }
         }
@@ -248,6 +283,7 @@ impl App {
             let screen = self.dock_mirrors[index].screen;
             if let Some(monitor) = others.iter().find(|m| m.screen == screen) {
                 self.refresh_dock_mirror(index, *monitor)?;
+                super::lifecycle::probe("mirrors: refresh_dock_mirror done");
             }
         }
         Ok(())
@@ -409,6 +445,10 @@ impl App {
                 })
                 .collect()
         };
+        super::lifecycle::probe(&format!(
+            "mirror: custom_labels done (primary_matches={primary_matches}, entries={})",
+            key.entries.len()
+        ));
         let contents: Vec<SlotContent<'_>> = key
             .entries
             .iter()
@@ -446,6 +486,7 @@ impl App {
                 remove_label: self.remove_label.as_ref(),
             },
         )?;
+        super::lifecycle::probe("mirror: Scene::build done");
         let enter = px(ENTER_HALO);
         let leave = px(LEAVE_HALO);
         let stage = Stage {
@@ -493,10 +534,14 @@ impl App {
         };
         let mirror = &mut self.dock_mirrors[index];
         mirror.target.SetRoot(&stage.scene.root)?;
+        super::lifecycle::probe("mirror: SetRoot done");
         mirror.stage = Some(stage);
         mirror.fullscreen = tracker::foreground_is_fullscreen(screen);
+        super::lifecycle::probe("mirror: foreground_is_fullscreen done");
         mirror.place_windows()?;
+        super::lifecycle::probe("mirror: place_windows done");
         mirror.render()?;
+        super::lifecycle::probe("mirror: render done");
         if let Some(appbar) = &mut mirror.appbar {
             let side = match edge {
                 DockEdge::Bottom => Edge::Bottom,
@@ -505,6 +550,7 @@ impl App {
             };
             appbar.reserve(side, screen, strip);
         }
+        super::lifecycle::probe("mirror: appbar.reserve done");
         Ok(())
     }
 

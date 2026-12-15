@@ -26,6 +26,10 @@ use windows::Win32::{
 pub(super) const READY: u32 = WM_APP + 110;
 pub(super) const EVENT: u32 = WM_APP + 111;
 pub(super) const NETWORK: u32 = WM_APP + 112;
+/// `NETWORK`'s lParam from the query thread (see `weather_network`); a change
+/// notice carries 0.
+pub(super) const NETWORK_ONLINE: isize = 2;
+const NETWORK_OFFLINE: isize = 1;
 pub(super) const POPUP_EVENT: u32 = WM_APP + 113;
 pub(super) const TIMER: usize = super::WEATHER_TIMER;
 const SOURCE: u32 = 1;
@@ -529,16 +533,40 @@ impl App {
             }
         }
     }
+    /// The connection changed: query it on a thread, since the first query of
+    /// the connection profile took 1.5 s on the UI thread at startup.
     pub(super) fn weather_network(&mut self) -> Result<()> {
         if self.config.weather && self.config.weather_coordinates().is_some() {
-            let online = matches!(
-                status::network(),
-                status::Network::Ethernet
-                    | status::Network::Wifi {
-                        has_internet: true,
-                        ..
+            let window = self.input.0 as isize;
+            let _ = thread::Builder::new()
+                .name("muelle-network".into())
+                .spawn(move || {
+                    let online = matches!(
+                        status::network(),
+                        status::Network::Ethernet
+                            | status::Network::Wifi {
+                                has_internet: true,
+                                ..
+                            }
+                    );
+                    let state = if online { NETWORK_ONLINE } else { NETWORK_OFFLINE };
+                    // SAFETY: Only posts scalars; a closed window ignores it.
+                    unsafe {
+                        let _ = PostMessageW(
+                            Some(HWND(window as *mut _)),
+                            NETWORK,
+                            WPARAM(0),
+                            LPARAM(state),
+                        );
                     }
-            );
+                });
+        }
+        Ok(())
+    }
+
+    /// The connection state found by `weather_network`'s thread.
+    pub(super) fn weather_network_known(&mut self, online: bool) -> Result<()> {
+        if self.config.weather && self.config.weather_coordinates().is_some() {
             if !self.weather.network_known || self.weather.online != online {
                 self.weather.online = online;
                 self.weather.network_known = true;
