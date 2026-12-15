@@ -174,6 +174,9 @@ const APP_BADGES_CHANGED: u32 = WM_APP + 14;
 const MENU_BAR_START: u32 = WM_APP + 15;
 /// A tap of the Windows key, taken from Start (see `App::watch_win_key`).
 const START_FROM_KEY: u32 = WM_APP + 16;
+/// The startup checks of saved apps and taskbar pins are done (see
+/// `preferences::check_startup_apps`).
+const STARTUP_CHECKED: u32 = WM_APP + 17;
 /// Shows the dock's window anyway if that word never comes.
 const DOCK_MOVED_LIMIT: std::time::Duration = std::time::Duration::from_millis(400);
 const TASKBAR_PREFS_CHANGED: u32 = WM_APP + 10;

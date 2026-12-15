@@ -37,6 +37,7 @@ use super::{
     MENU_BAR_START, Outside, PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMEAUTOMATIC,
     PBT_POWERSETTINGCHANGE, PINS_CHANGED, PINS_DELAY_MS, PINS_TIMER, PREVIEW_TIMER,
     REFRESH_DELAY_MS, REFRESH_TIMER, SHELL_HOOK, SPI_SETWORKAREA, SPRING_TIMER, START_FROM_KEY,
+    STARTUP_CHECKED,
     SWITCHER_TIMER, SYNC_DELAY_MS, SYNC_TIMER, TASKBAR_CREATED, TASKBAR_DELAY_MS,
     TASKBAR_PREFS_CHANGED, TASKBAR_TAKEN, TASKBAR_TIMER, TRIM_TIMER, UPDATE_TIMER, WELCOME_TIMER,
     WM_MOUSELEAVE, WM_POWERBROADCAST, app_busy,
@@ -917,6 +918,7 @@ unsafe extern "system" fn wndproc_inner(
         DROP_RUN => with_app_then("soltar archivos", |app| Ok(app.pending_drop.take())),
         WM_RBUTTONUP => with_app_then("menú", App::on_right_click),
         BIN_STATE => with_app("papelera", |app| app.set_bin_full(w.0 != 0)),
+        STARTUP_CHECKED => with_app("aplicaciones y anclajes", App::apply_startup_checks),
         TASKBAR_PREFS_CHANGED => {
             with_app("preferencias de badges", App::taskbar_preferences_changed)
         }
@@ -1092,6 +1094,11 @@ unsafe extern "system" fn wndproc_inner(
                 let _ = KillTimer(Some(hwnd), w.0);
             }
             with_app("inicio diferido", |app| {
+                // Startup checks that finished before the app was installed,
+                // when STARTUP_CHECKED found no app to apply them to.
+                if let Err(error) = app.apply_startup_checks() {
+                    muelle_shell::log::line(&format!("aplicaciones y anclajes: {error:#}"));
+                }
                 crate::search_worker::launch(app.config.search.enabled);
                 app.sync_break_timer();
                 app.sync_taskband();

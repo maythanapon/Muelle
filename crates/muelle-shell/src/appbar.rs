@@ -106,25 +106,122 @@ pub fn wait_reservation_gate() {
     }
 }
 
-/// Work for the background thread of an AppBar made with [`AppBar::register_background`].
-enum Job {
-    Reserve {
-        edge: Edge,
-        wanted: RECT,
-        thickness: i32,
-    },
+/// A reservation waiting for the background thread.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Reservation {
+    edge: Edge,
+    wanted: RECT,
+    thickness: i32,
+}
+
+/// What the UI thread hands the background thread of an AppBar made with
+/// [`AppBar::register_background`]. Only the latest reservation is kept: a
+/// burst of display changes would otherwise make the thread call Explorer, and
+/// resize every maximized window, once per strip that is already out of date.
+#[derive(Debug, Default)]
+struct Pending {
+    reservation: Option<Reservation>,
+    remove: bool,
+    /// Set by the thread when the system did not grant the latest reservation,
+    /// so the next `reserve` retries it.
+    failed: bool,
+}
+
+/// The next step for the background thread.
+#[derive(Debug, PartialEq)]
+enum Step {
+    Reserve(Reservation),
     Remove,
+}
+
+impl Pending {
+    /// Replaces any reservation not yet sent.
+    fn push(&mut self, reservation: Reservation) {
+        self.reservation = Some(reservation);
+    }
+
+    /// The next step, if there is one. Removal wins: a strip about to be
+    /// released is not worth reserving.
+    fn take(&mut self) -> Option<Step> {
+        if self.remove {
+            self.reservation = None;
+            return Some(Step::Remove);
+        }
+        self.reservation.take().map(Step::Reserve)
+    }
+
+    /// Records the result of a reservation. A failure only counts when no newer
+    /// reservation is waiting, since that one supersedes it.
+    fn finish(&mut self, granted: bool) {
+        if !granted && self.reservation.is_none() && !self.remove {
+            self.failed = true;
+        }
+    }
 }
 
 /// Background mode: `SHAppBarMessage` is a synchronous call into Explorer,
 /// which also broadcasts the work-area change to every window, and on a
 /// secondary display it has been measured blocking the UI thread for 1-2 s per
-/// call. This thread makes the calls in order, off the UI thread.
+/// call. This thread makes the calls off the UI thread.
+type Shared = std::sync::Arc<(std::sync::Mutex<Pending>, std::sync::Condvar)>;
+
 struct Worker {
-    jobs: std::sync::mpsc::Sender<Job>,
-    /// Set by the thread when the system did not grant a reservation, so the
-    /// next `reserve` retries it.
-    failed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    shared: Shared,
+}
+
+impl Worker {
+    /// Changes the pending work and wakes the thread. Does nothing if the
+    /// thread panicked while holding the lock.
+    fn update(&self, change: impl FnOnce(&mut Pending)) {
+        let (lock, signal) = &*self.shared;
+        if let Ok(mut pending) = lock.lock() {
+            change(&mut pending);
+            signal.notify_one();
+        }
+    }
+}
+
+/// The background thread's loop: registers, sends the latest reservation each
+/// time one arrives, and removes the AppBar when asked.
+fn run_worker(hwnd: HWND, callback: u32, shared: &Shared) {
+    // Registering also waits for the gate: Explorer answers ABM_NEW slowly at
+    // startup (0.6-1.2 s) and meanwhile the window being registered was slow to
+    // show on the UI thread.
+    wait_reservation_gate();
+    send_new(hwnd, callback);
+    let (lock, signal) = &**shared;
+    loop {
+        let step = {
+            let Ok(mut pending) = lock.lock() else {
+                break;
+            };
+            loop {
+                if let Some(step) = pending.take() {
+                    break step;
+                }
+                match signal.wait(pending) {
+                    Ok(next) => pending = next,
+                    Err(_) => return send_remove(hwnd),
+                }
+            }
+        };
+        match step {
+            Step::Remove => break,
+            Step::Reserve(reservation) => {
+                wait_reservation_gate();
+                let granted = send_reserve(
+                    hwnd,
+                    reservation.edge,
+                    reservation.wanted,
+                    reservation.thickness,
+                );
+                if let Ok(mut pending) = lock.lock() {
+                    pending.finish(granted);
+                }
+            }
+        }
+    }
+    send_remove(hwnd);
 }
 
 fn send_new(hwnd: HWND, callback: u32) -> bool {
@@ -200,51 +297,33 @@ impl AppBar {
         })
     }
 
-    /// Like [`AppBar::register`], but registration, every later reservation
-    /// and the removal run in order on a background thread, so none of them
-    /// blocks the caller. Always returns an AppBar: whether the system accepted
-    /// it is not known yet.
+    /// Like [`AppBar::register`], but registration, reservations and the
+    /// removal run on a background thread, so none of them blocks the caller.
+    /// Whether the system accepted the AppBar is not known yet. Returns `None`
+    /// only if the thread cannot start: falling back to the synchronous calls
+    /// would block the UI thread on Explorer, so the window goes without a
+    /// reserved strip instead.
     #[must_use]
     pub fn register_background(hwnd: HWND, callback: u32) -> Option<Self> {
-        let (jobs, queue) = std::sync::mpsc::channel::<Job>();
-        let failed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let thread_failed = std::sync::Arc::clone(&failed);
+        let shared: Shared = std::sync::Arc::default();
+        let thread_shared = std::sync::Arc::clone(&shared);
         // The thread only passes the handle value to the system; it does not
         // touch the window itself.
         let raw = hwnd.0 as isize;
         let spawned = std::thread::Builder::new()
             .name("muelle-appbar".into())
-            .spawn(move || {
-                let hwnd = HWND(raw as *mut _);
-                // Registering also waits for the gate: Explorer answers ABM_NEW
-                // slowly at startup (0.6-1.2 s) and meanwhile the window being
-                // registered was slow to show on the UI thread.
-                wait_reservation_gate();
-                send_new(hwnd, callback);
-                while let Ok(job) = queue.recv() {
-                    match job {
-                        Job::Reserve {
-                            edge,
-                            wanted,
-                            thickness,
-                        } => {
-                            wait_reservation_gate();
-                            if !send_reserve(hwnd, edge, wanted, thickness) {
-                                thread_failed.store(true, std::sync::atomic::Ordering::Relaxed);
-                            }
-                        }
-                        Job::Remove => break,
-                    }
-                }
-                send_remove(hwnd);
-            });
-        if spawned.is_err() {
-            return Self::register(hwnd, callback);
+            .spawn(move || run_worker(HWND(raw as *mut _), callback, &thread_shared));
+        if let Err(error) = spawned {
+            crate::log::line(&format!(
+                "[appbar] no background thread for hwnd={:?}: {error}",
+                hwnd.0
+            ));
+            return None;
         }
         Some(Self {
             hwnd,
             reserved: None,
-            worker: Some(Worker { jobs, failed }),
+            worker: Some(Worker { shared }),
         })
     }
 
@@ -255,27 +334,22 @@ impl AppBar {
     pub fn reserve(&mut self, edge: Edge, screen: RECT, thickness: i32) {
         let wanted = strip(edge, screen, thickness);
         if let Some(worker) = &self.worker {
-            // Retry what the system did not grant the last time.
-            if worker
-                .failed
-                .swap(false, std::sync::atomic::Ordering::Relaxed)
-            {
-                self.reserved = None;
-            }
-            if self.reserved == Some(wanted) {
-                return;
-            }
-            if worker
-                .jobs
-                .send(Job::Reserve {
-                    edge,
-                    wanted,
-                    thickness,
-                })
-                .is_ok()
-            {
-                self.reserved = Some(wanted);
-            }
+            let mut reserved = self.reserved;
+            worker.update(|pending| {
+                // Retry what the system did not grant the last time.
+                if std::mem::take(&mut pending.failed) {
+                    reserved = None;
+                }
+                if reserved != Some(wanted) {
+                    pending.push(Reservation {
+                        edge,
+                        wanted,
+                        thickness,
+                    });
+                    reserved = Some(wanted);
+                }
+            });
+            self.reserved = reserved;
             return;
         }
         if self.reserved == Some(wanted) {
@@ -290,10 +364,8 @@ impl AppBar {
 impl Drop for AppBar {
     fn drop(&mut self) {
         match &self.worker {
-            // The thread removes the AppBar after its pending work.
-            Some(worker) => {
-                let _ = worker.jobs.send(Job::Remove);
-            }
+            // The thread removes the AppBar once its current call returns.
+            Some(worker) => worker.update(|pending| pending.remove = true),
             None => send_remove(self.hwnd),
         }
     }
@@ -336,5 +408,46 @@ mod tests {
         assert!(!granted(Edge::Left, pushed, wanted));
         assert_eq!(keep_thickness(Edge::Left, pushed, 90).right, 138);
         assert_eq!(keep_thickness(Edge::Right, wanted, 60).left, 30);
+    }
+
+    fn reservation(thickness: i32) -> Reservation {
+        Reservation {
+            edge: Edge::Bottom,
+            wanted: strip(Edge::Bottom, SCREEN, thickness),
+            thickness,
+        }
+    }
+
+    #[test]
+    fn only_the_latest_reservation_is_sent() {
+        let mut pending = Pending::default();
+        pending.push(reservation(60));
+        pending.push(reservation(70));
+        pending.push(reservation(90));
+        assert_eq!(pending.take(), Some(Step::Reserve(reservation(90))));
+        assert_eq!(pending.take(), None);
+    }
+
+    #[test]
+    fn removal_drops_a_reservation_not_yet_sent() {
+        let mut pending = Pending::default();
+        pending.push(reservation(90));
+        pending.remove = true;
+        assert_eq!(pending.take(), Some(Step::Remove));
+        assert_eq!(pending.reservation, None);
+    }
+
+    #[test]
+    fn a_failure_superseded_by_a_newer_reservation_is_not_retried() {
+        let mut pending = Pending::default();
+        pending.push(reservation(60));
+        let _ = pending.take();
+        pending.push(reservation(90));
+        pending.finish(false);
+        assert!(!pending.failed);
+
+        let _ = pending.take();
+        pending.finish(false);
+        assert!(pending.failed);
     }
 }

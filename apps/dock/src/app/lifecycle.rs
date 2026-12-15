@@ -54,14 +54,14 @@ use super::{
     APP, APPBAR_CALLBACK, ASSETS_READY, LATE_STARTUP_DELAY_MS, LATE_STARTUP_TIMER, App, BIN_CHANGED, CLOAK_HOOK, CONFIG_CHANGED, DROP_WINDOW,
     FOREGROUND_HOOK, GUARD_READY_WAIT, HOVER_OMEGA, LAST_FRONT, LAUNCH_BOUNCE_LIMIT, LOCATION_HOOK,
     MAIN_WINDOW, MAX_SNAPSHOTS, MENU_BAR_START, MINIMIZE_HOOK, MOVESIZE_HOOK, Outside,
-    PINS_CHANGED, PreviewOrder, SHELL_HOOK, SHOW_HOOK, SYNC_DELAY_MS, SYNC_TIMER, TASKBAR_CREATED,
+    PINS_CHANGED, PreviewOrder, SHELL_HOOK, SHOW_HOOK, STARTUP_CHECKED, SYNC_DELAY_MS, SYNC_TIMER, TASKBAR_CREATED,
     TASKBAR_DELAY_MS, TASKBAR_MAX_ATTEMPTS, TASKBAR_PREFS_CHANGED, TASKBAR_TAKEN, TASKBAR_TIMER,
     UPDATE_AFTER_START, UPDATE_EVERY, UPDATE_RETRY, UPDATE_TIMER, VISUAL_WINDOW_CLASS,
     WINDOW_CLASS,
     events::{on_win_event, wndproc},
     feedback::query_bin_in_background,
     millis,
-    preferences::{load_config, roster_from, save_settings},
+    preferences::{check_startup_apps, load_settings},
     with_app, with_app_then,
 };
 
@@ -425,6 +425,11 @@ pub fn run() -> Result<()> {
         ));
     };
     muelle_shell::log::line(concat!("inicio, versión ", env!("CARGO_PKG_VERSION")));
+    // Reading the settings (0.8 s from a cold disk at sign-in) overlaps with
+    // starting the graphics (2 s cold), which does not need them.
+    let settings = thread::Builder::new()
+        .name("muelle-settings".into())
+        .spawn(load_settings);
     // Coarse, asynchronous checkpoints run only at startup. Native failures
     // need a last-known phase; Rust error handling cannot catch an access violation.
     muelle_shell::log::line("inicio: gráficos y compositor");
@@ -468,13 +473,14 @@ pub fn run() -> Result<()> {
         lap("create_visual_surface done");
 
         muelle_shell::log::line("inicio: configuración y servicios de Windows");
-        muelle_config::migrate_legacy_folder();
-        let config = load_config();
+        let (config, roster) = match settings.map(thread::JoinHandle::join) {
+            Ok(Ok(loaded)) => loaded,
+            _ => load_settings(),
+        };
         lap("config loaded");
         strings::set_language(config.language);
         crate::appearance::set(config.appearance);
         crate::appearance::set_menu_bar(config.menu_bar_appearance);
-        let roster = roster_from(&config);
         lap("roster_from done");
         let auto_hide = config.auto_hide;
         let slide_omega = config.dock_auto_hide_speed.omega();
@@ -617,19 +623,19 @@ pub fn run() -> Result<()> {
         let _ = SetConsoleCtrlHandler(None, false);
         let _ = SetConsoleCtrlHandler(Some(on_console_ctrl), true);
 
-        // Apps uninstalled while Muelle was closed leave the dock.
+        // Apps uninstalled, and pins changed on the Windows taskbar, while
+        // Muelle was closed. Checking them reads the disk and the shell, so
+        // the dock first shows as saved and `App::apply_startup_checks`
+        // updates it when the background thread is done.
         muelle_shell::log::line("inicio: aplicaciones y anclajes");
         lap("App struct built");
-        if app.prune_missing_apps() {
-            save_settings(&app.roster, &app.config);
-        }
-        lap("prune_missing_apps done");
-        // Pins and unpins made on the Windows taskbar while Muelle was closed.
-        // Already pruned just above: resolving every pin again is slow at sign-in.
-        if let Err(error) = app.apply_taskbar_pins(false) {
-            eprintln!("muelle: apps fijadas de la barra de Windows: {error:#}");
-        }
-        lap("apply_taskbar_pins done");
+        check_startup_apps(
+            input,
+            STARTUP_CHECKED,
+            app.roster.pinned_apps(),
+            app.roster.recent().to_vec(),
+        );
+        lap("startup checks started");
         muelle_shell::log::line("inicio: composición inicial del Dock");
         app.sync().context("inicio: componer el Dock")?;
         lap("sync done");
