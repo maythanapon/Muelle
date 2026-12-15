@@ -57,13 +57,13 @@ use windows::{
 use crate::{assets::Visuals, drop::DropTarget, gfx::Gfx, strings, thumbnails::Thumbnails};
 
 use super::{
-    APP, APPBAR_CALLBACK, ASSETS_READY, LATE_STARTUP_DELAY_MS, LATE_STARTUP_TIMER, App, BIN_CHANGED, CLOAK_HOOK, CONFIG_CHANGED, DROP_WINDOW,
-    FOREGROUND_HOOK, GUARD_READY_WAIT, HOVER_OMEGA, LAST_FRONT, LAUNCH_BOUNCE_LIMIT, LOCATION_HOOK,
-    MAIN_WINDOW, MAX_SNAPSHOTS, MENU_BAR_START, MINIMIZE_HOOK, MOVESIZE_HOOK, Outside,
-    PINS_CHANGED, PreviewOrder, SHELL_HOOK, SHOW_HOOK, STARTUP_CHECKED, SYNC_DELAY_MS, SYNC_TIMER, TASKBAR_CREATED,
-    TASKBAR_DELAY_MS, TASKBAR_MAX_ATTEMPTS, TASKBAR_PREFS_CHANGED, TASKBAR_TAKEN, TASKBAR_TIMER,
-    UPDATE_AFTER_START, UPDATE_EVERY, UPDATE_RETRY, UPDATE_TIMER, VISUAL_WINDOW_CLASS,
-    WINDOW_CLASS,
+    APP, APPBAR_CALLBACK, ASSETS_READY, App, BIN_CHANGED, CLOAK_HOOK, CONFIG_CHANGED, DROP_WINDOW,
+    FOREGROUND_HOOK, GUARD_READY_WAIT, HOVER_OMEGA, LAST_FRONT, LATE_STARTUP_DELAY_MS,
+    LATE_STARTUP_TIMER, LAUNCH_BOUNCE_LIMIT, LOCATION_HOOK, MAIN_WINDOW, MAX_SNAPSHOTS,
+    MENU_BAR_START, MINIMIZE_HOOK, MOVESIZE_HOOK, Outside, PINS_CHANGED, PreviewOrder, SHELL_HOOK,
+    SHOW_HOOK, STARTUP_CHECKED, SYNC_DELAY_MS, SYNC_TIMER, TASKBAR_CREATED, TASKBAR_DELAY_MS,
+    TASKBAR_MAX_ATTEMPTS, TASKBAR_PREFS_CHANGED, TASKBAR_TAKEN, TASKBAR_TIMER, UPDATE_AFTER_START,
+    UPDATE_EVERY, UPDATE_RETRY, UPDATE_TIMER, VISUAL_WINDOW_CLASS, WINDOW_CLASS,
     events::{on_win_event, wndproc},
     feedback::query_bin_in_background,
     millis,
@@ -359,7 +359,12 @@ fn slow_probe(what: &str, started: Instant, msg: Option<&MSG>) {
         return;
     }
     let detail = msg.map_or_else(String::new, |m| {
-        format!(" msg=0x{:X} w={} class={}", m.message, m.wParam.0, class_of(m.hwnd))
+        format!(
+            " msg=0x{:X} w={} class={}",
+            m.message,
+            m.wParam.0,
+            class_of(m.hwnd)
+        )
     });
     probe(&format!("SLOW {what} {ms} ms{detail}"));
 }
@@ -455,9 +460,11 @@ impl App {
             return Ok(());
         };
         let waited = opened.elapsed();
-        let since_change = t0.elapsed().saturating_sub(std::time::Duration::from_millis(
-            LAST_WORK_AREA_MS.load(Ordering::Relaxed),
-        ));
+        let since_change = t0
+            .elapsed()
+            .saturating_sub(std::time::Duration::from_millis(
+                LAST_WORK_AREA_MS.load(Ordering::Relaxed),
+            ));
         let settled = waited >= REVEAL_MIN_WAIT && since_change >= REVEAL_QUIET;
         if !settled && waited < REVEAL_MAX_WAIT {
             return Ok(());
@@ -465,7 +472,11 @@ impl App {
         self.reveal(waited, since_change)
     }
 
-    fn reveal(&mut self, waited: std::time::Duration, since_change: std::time::Duration) -> Result<()> {
+    fn reveal(
+        &mut self,
+        waited: std::time::Duration,
+        since_change: std::time::Duration,
+    ) -> Result<()> {
         // SAFETY: Our own timer on our own window.
         unsafe {
             let _ = KillTimer(Some(self.input), super::REVEAL_TIMER);
@@ -842,23 +853,28 @@ pub fn run() -> Result<()> {
         // Probe: pings the message loop every 50 ms for a minute.
         {
             let window = input.0 as isize;
-            let _ = thread::Builder::new().name("muelle-heartbeat".into()).spawn(move || {
-                ANSWERED.store(windows::Win32::System::SystemInformation::GetTickCount(), Ordering::Relaxed);
-                for _ in 0..1200 {
-                    thread::sleep(std::time::Duration::from_millis(50));
-                    let tick = windows::Win32::System::SystemInformation::GetTickCount();
-                    let late = tick.wrapping_sub(ANSWERED.load(Ordering::Relaxed));
-                    if late >= 200 && late < 60_000 {
-                        probe(&format!("BUSY {late} ms in {}", describe_activity()));
-                    }
-                    let _ = PostMessageW(
-                        Some(HWND(window as *mut _)),
-                        HEARTBEAT,
-                        WPARAM(0),
-                        LPARAM(tick as isize),
+            let _ = thread::Builder::new()
+                .name("muelle-heartbeat".into())
+                .spawn(move || {
+                    ANSWERED.store(
+                        windows::Win32::System::SystemInformation::GetTickCount(),
+                        Ordering::Relaxed,
                     );
-                }
-            });
+                    for _ in 0..1200 {
+                        thread::sleep(std::time::Duration::from_millis(50));
+                        let tick = windows::Win32::System::SystemInformation::GetTickCount();
+                        let late = tick.wrapping_sub(ANSWERED.load(Ordering::Relaxed));
+                        if (200..60_000).contains(&late) {
+                            probe(&format!("BUSY {late} ms in {}", describe_activity()));
+                        }
+                        let _ = PostMessageW(
+                            Some(HWND(window as *mut _)),
+                            HEARTBEAT,
+                            WPARAM(0),
+                            LPARAM(tick as isize),
+                        );
+                    }
+                });
         }
         lap("late startup scheduled");
         // The day's greeting, or a new version's celebration; and again
@@ -1079,7 +1095,9 @@ impl App {
         unsafe { SetTimer(Some(self.input), super::REVEAL_TIMER, REVEAL_CHECK_MS, None) };
         muelle_shell::log::line(&format!(
             "inicio: barra superior lista en {} ms, tras el primer fotograma del Dock",
-            MENU_BAR_STARTED.get().map_or(0, |t| t.elapsed().as_millis())
+            MENU_BAR_STARTED
+                .get()
+                .map_or(0, |t| t.elapsed().as_millis())
         ));
         Ok(())
     }

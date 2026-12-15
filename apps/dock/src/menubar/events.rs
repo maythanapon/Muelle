@@ -695,8 +695,7 @@ impl MenuBar {
             held: self.held,
             picture: self.picture.as_ref().map(|(file, _)| file.clone()),
         };
-        let r = self.apply_look(gfx, look);
-        r
+        self.apply_look(gfx, look)
     }
 
     /// Samples only while the monitor is on and the bar shows; a hidden or

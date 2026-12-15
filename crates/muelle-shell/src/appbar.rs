@@ -298,8 +298,15 @@ fn send_reserve(hwnd: HWND, edge: Edge, wanted: RECT, thickness: i32) -> bool {
     let ok = granted(edge, data.rc, wanted);
     crate::log::line(&format!(
         "[appbar] RESERVE hwnd={:?} edge={edge:?} wanted=({},{})-({},{}) got=({},{})-({},{}) granted={ok}",
-        hwnd.0, wanted.left, wanted.top, wanted.right, wanted.bottom,
-        data.rc.left, data.rc.top, data.rc.right, data.rc.bottom
+        hwnd.0,
+        wanted.left,
+        wanted.top,
+        wanted.right,
+        wanted.bottom,
+        data.rc.left,
+        data.rc.top,
+        data.rc.right,
+        data.rc.bottom
     ));
     ok
 }

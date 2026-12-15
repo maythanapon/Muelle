@@ -218,7 +218,11 @@ fn claude_expired_session_asks_to_sign_in_without_contacting_quota_service() -> 
     assert!(
         matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock)
     );
-    assert_eq!(fs::read(&auth.0)?, before, "Muelle must not rewrite credentials");
+    assert_eq!(
+        fs::read(&auth.0)?,
+        before,
+        "Muelle must not rewrite credentials"
+    );
     Ok(())
 }
 
