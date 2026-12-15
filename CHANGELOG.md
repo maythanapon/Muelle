@@ -8,21 +8,81 @@ copia la sección de la versión que se publica a la release de GitHub.
 
 ## [Unreleased]
 
+## [0.1.40]
+
 ### English
 
+- A new install starts with Spotlight only. Updating keeps your chosen style;
+  settings saved before there was a choice stay with Spotlight, so the Windows
+  key keeps opening Start until you choose Both or Launchpad under Search style.
+  The "Search and Launchpad" switch turns search off.
+- Launchpad uses less memory: only the icons of its first page are read at
+  startup, the rest when it opens, and they are released after it closes.
 - Start opens on the display whose dock it was clicked on, centred above the
   dock, instead of always on the main display. An auto-hiding dock comes out
   with Start on Start's display, whatever opened it, and stays out while it is
   open. An option in Settings → Dock has a tap of the Windows key open Start
   on the display with the pointer too.
+- The weather card can be drawn on the Dock's glass, like the clock card,
+  instead of its blue sky: Settings → Dock → Weather → Style (#201). The
+  weather settings show the card as it will look, on your wallpaper.
+- Weather can use Windows location automatically or a city you choose. The
+  detected city appears in Settings, the Dock and the forecast.
+- With "All displays" selected, the Dock appears on each display. Secondary
+  Docks now hide around full-screen apps and reveal from their own screen edge.
+- A small target in the bottom-right corner shows the desktop while Muelle hides
+  the Windows taskbar (#211).
+- The Windows taskbar no longer stays on screen beside the Dock after a cold
+  start, which happened now and then on slower Windows 10 sign-ins until
+  Muelle was restarted (#230). As soon as it shows, by taking the focus or
+  sliding in, the Dock hides it again, with no timers or polling.
+- With the Dock on "All displays" and automatic or intelligent hiding, the
+  Docks on the other displays hide as the main one does and come out at their edge.
+  They stayed out and covered the windows under them, which could not be
+  reached (#235).
+- Quitting or uninstalling Muelle gives the Windows taskbar back as you had
+  it. If the Dock had to hide it again while running, its own auto-hide could
+  be kept as yours, and the taskbar stayed set to hide on its own after Muelle
+  was gone.
 
 ### Español
 
+- Una instalación nueva inicia solo con Spotlight. Al actualizar se conserva el
+  estilo elegido; la configuración guardada antes de que hubiera opciones sigue
+  en Spotlight, así que la tecla Windows abre Inicio hasta que elijas Ambos o
+  Launchpad en el estilo de búsqueda. El interruptor «Búsqueda y Launchpad»
+  desactiva la búsqueda.
+- Launchpad usa menos memoria: al iniciar solo se leen los iconos de su primera
+  página, el resto al abrirlo, y se liberan al cerrarlo.
 - Inicio se abre en la pantalla del dock donde se pulsó, centrado sobre el
   dock, en vez de siempre en la pantalla principal. Un dock que se oculta solo
   aparece con Inicio en su pantalla, lo abra lo que lo abra, y se queda a la
   vista mientras está abierto. Una opción en Ajustes → Dock hace que la tecla
   Windows abra Inicio también en la pantalla del puntero.
+- La tarjeta del clima puede dibujarse sobre el vidrio del Dock, como la del
+  reloj, en vez de su cielo azul: Ajustes → Dock → Clima → Estilo (#201). Los
+  ajustes del clima muestran la tarjeta tal como se verá, sobre tu fondo de
+  pantalla.
+- El clima puede usar automáticamente la ubicación de Windows o una ciudad
+  elegida. La ciudad detectada aparece en Ajustes, el Dock y el pronóstico.
+- Al elegir «Todas las pantallas», el Dock aparece en cada monitor. Los docks
+  secundarios ahora se ocultan ante aplicaciones a pantalla completa y vuelven
+  a aparecer desde el borde de su propia pantalla.
+- Una pequeña zona en la esquina inferior derecha muestra el escritorio cuando
+  Muelle oculta la barra de tareas de Windows (#211).
+- La barra de tareas de Windows ya no se queda a la vista junto al Dock tras un
+  arranque en frío, lo que pasaba de vez en cuando en inicios de sesión lentos
+  de Windows 10 hasta reiniciar Muelle (#230). En cuanto aparece, porque toma
+  el foco o se desliza, el Dock la vuelve a ocultar, sin temporizadores ni
+  sondeos.
+- Con el Dock en «Todas las pantallas» y la ocultación automática o
+  inteligente, los Docks de las otras pantallas se ocultan como el principal y salen en su
+  borde. Se quedaban a la vista y tapaban las ventanas de debajo, que no se
+  podían usar (#235).
+- Al salir de Muelle o desinstalarlo, la barra de tareas de Windows vuelve
+  como la tenías. Si el Dock tenía que volver a ocultarla mientras funcionaba,
+  su propia ocultación automática podía guardarse como la tuya, y la barra
+  seguía ocultándose sola cuando Muelle ya no estaba.
 
 ## [0.1.39]
 

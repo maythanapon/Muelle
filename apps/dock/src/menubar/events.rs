@@ -434,8 +434,8 @@ impl MenuBar {
             Some(Action::Power) => {
                 let _ = launcher::open_from("ms-settings:powersleep", origin);
             }
-            // Windows' own list of networks, where Windows shows it.
-            Some(Action::Network) => launcher::open_network_list(),
+            // Windows' own list of networks, anchored under the clicked icon.
+            Some(Action::Network) => launcher::open_network_list_from(origin),
             // Without an output device there is nothing to slide: Windows'
             // own sound page says why.
             Some(Action::Sound) if self.status.volume.is_none() => {
@@ -556,7 +556,7 @@ impl MenuBar {
             })
             .map(|(left, right, _)| POINT {
                 x: self.bounds.left + ((left + right) * 0.5) as i32,
-                y: self.bounds.bottom + 6,
+                y: self.bounds.bottom + (6.0 * self.scale).round() as i32,
             })
     }
 
@@ -578,7 +578,7 @@ impl MenuBar {
                     section,
                     POINT {
                         x: self.bounds.left + ((left + right) * 0.5) as i32,
-                        y: self.bounds.bottom + 6,
+                        y: self.bounds.bottom + (6.0 * self.scale).round() as i32,
                     },
                 )
             })

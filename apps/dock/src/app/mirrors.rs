@@ -24,10 +24,10 @@ use windows::{
             Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent},
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, IDC_ARROW,
-                LoadCursorW, MA_NOACTIVATE, RegisterClassW, WM_LBUTTONUP, WM_MBUTTONUP,
-                WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_RBUTTONUP, WNDCLASSW, WS_EX_LAYERED,
-                WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-                WS_EX_TRANSPARENT, WS_POPUP,
+                LoadCursorW, MA_NOACTIVATE, RegisterClassW, SetTimer, WINDOW_EX_STYLE,
+                WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_RBUTTONUP,
+                WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
+                WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
             },
         },
     },
@@ -37,14 +37,25 @@ use windows::{
 use crate::scene::{Frame, Scene, SceneInput, SlotContent, Theme};
 
 use super::{
-    APPBAR_CALLBACK, App, ENTER_HALO, Entry, FLOAT_MARGIN, HOVER_OMEGA, LABEL_ROOM, LEAVE_HALO,
-    Outside, RANGE_IN_ICONS, REVEAL_STRIP, Role, SHADOW_ROOM, SIDE_LABEL_MAX, Stage, StageKey,
-    WM_MOUSELEAVE, place,
+    APPBAR_CALLBACK, App, ENTER_HALO, Entry, FLOAT_MARGIN, HIDE_DELAY_MS, HIDE_TIMER, HOVER_OMEGA,
+    LABEL_ROOM, LEAVE_HALO, Outside, RANGE_IN_ICONS, REVEAL_STRIP, Role, SHADOW_ROOM,
+    SIDE_LABEL_MAX, Stage, StageKey, WM_MOUSELEAVE, place,
     rendering::{dock_origin, indicator_edge_padding},
     window_of, with_app, with_app_then,
 };
 
 const MIRROR_CLASS: windows::core::PCWSTR = w!("MuelleDockMirror");
+/// Extended style for a secondary display's visual surface. `WS_EX_TRANSPARENT`
+/// only passes clicks through to other processes when paired with `WS_EX_LAYERED`
+/// (issue #205).
+const VISUAL_EX_STYLE: WINDOW_EX_STYLE = WINDOW_EX_STYLE(
+    WS_EX_NOREDIRECTIONBITMAP.0
+        | WS_EX_TOPMOST.0
+        | WS_EX_TOOLWINDOW.0
+        | WS_EX_NOACTIVATE.0
+        | WS_EX_LAYERED.0
+        | WS_EX_TRANSPARENT.0,
+);
 
 /// Set once the first (deferred) pass has been scheduled.
 static MIRRORS_STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -62,6 +73,8 @@ pub(super) struct DockMirror {
     pub(super) hovering: bool,
     pub(super) cursor: f32,
     pub(super) amount: Spring,
+    /// 0 out, 1 away: it hides as the main Dock does (issue #235).
+    pub(super) slide: Spring,
     pub(super) hovered: Option<usize>,
 }
 
@@ -77,7 +90,7 @@ impl Drop for DockMirror {
 }
 
 impl DockMirror {
-    fn create(gfx: &crate::gfx::Gfx, screen: RECT) -> Result<Self> {
+    fn create(gfx: &crate::gfx::Gfx, screen: RECT, slide_omega: f32) -> Result<Self> {
         let (visual, input) = unsafe {
             let instance = GetModuleHandleW(None)?;
             RegisterClassW(&WNDCLASSW {
@@ -88,16 +101,7 @@ impl DockMirror {
                 ..Default::default()
             });
             let visual = CreateWindowExW(
-                WS_EX_NOREDIRECTIONBITMAP
-                    | WS_EX_TOPMOST
-                    | WS_EX_TOOLWINDOW
-                    | WS_EX_NOACTIVATE
-                    // Click-through needs LAYERED together with TRANSPARENT
-                    // (as the primary Dock's visual surface has): without it
-                    // this window, larger than the Dock, swallowed clicks on
-                    // the apps around the Dock on secondary displays.
-                    | WS_EX_LAYERED
-                    | WS_EX_TRANSPARENT,
+                VISUAL_EX_STYLE,
                 MIRROR_CLASS,
                 w!("Muelle"),
                 WS_POPUP,
@@ -157,6 +161,7 @@ impl DockMirror {
             hovering: false,
             cursor: 0.0,
             amount: Spring::at(0.0, HOVER_OMEGA),
+            slide: Spring::at(0.0, slide_omega),
             hovered: None,
         })
     }
@@ -167,8 +172,12 @@ impl DockMirror {
         };
         let visible = !self.fullscreen;
         place(self.visual, &stage.window_zone, visible)?;
+        // Away, only the strip at the screen edge brings it out, as the main
+        // Dock's: windows under it take every other click.
         let input_zone = if self.hovering {
             &stage.hover_zone
+        } else if self.slide.target == 1.0 {
+            &stage.edge_zone
         } else {
             &stage.rest_zone
         };
@@ -199,7 +208,7 @@ impl DockMirror {
             lifts: &lifts,
             drag: None,
             target: None,
-            slide: 0.0,
+            slide: self.slide.value,
             snap: at_rest,
         })
     }
@@ -273,7 +282,11 @@ impl App {
                 .dock_mirrors
                 .iter()
                 .any(|mirror| mirror.screen == monitor.screen)
-                && let Ok(mirror) = DockMirror::create(&self.gfx, monitor.screen)
+                && let Ok(mirror) = DockMirror::create(
+                    &self.gfx,
+                    monitor.screen,
+                    self.config.dock_auto_hide_speed.omega(),
+                )
             {
                 super::lifecycle::probe("mirrors: DockMirror::create done");
                 self.dock_mirrors.push(mirror);
@@ -286,6 +299,8 @@ impl App {
                 super::lifecycle::probe("mirrors: refresh_dock_mirror done");
             }
         }
+        // A new display's Dock hides at once if the main one would.
+        self.hide_unused_dock_mirrors();
         Ok(())
     }
 
@@ -300,8 +315,9 @@ impl App {
             scale: monitor.scale,
             look: crate::appearance::current(),
             bin_full: self.bin_full,
-            auto_hide: false,
-            smart_hide: false,
+            // Its reserved strip follows hiding: rebuilt when that changes.
+            auto_hide: self.config.auto_hide,
+            smart_hide: self.config.smart_hide,
             icon_size: self.config.icon_size,
             density: self.config.dock_density,
             max_scale: self.config.max_scale(),
@@ -564,11 +580,14 @@ impl App {
     pub(super) fn step_dock_mirrors(&mut self, dt: f32) {
         for mirror in &mut self.dock_mirrors {
             mirror.amount.step(dt);
+            mirror.slide.step(dt);
         }
     }
 
     pub(super) fn dock_mirrors_animating(&self) -> bool {
-        self.dock_mirrors.iter().any(|m| !m.amount.is_settled())
+        self.dock_mirrors
+            .iter()
+            .any(|m| !m.amount.is_settled() || !m.slide.is_settled())
     }
 
     pub(super) fn refresh_dock_mirror_backdrops(&self) -> Result<()> {
@@ -620,6 +639,8 @@ impl App {
         let was_hovering = mirror.hovering;
         mirror.hovering = true;
         mirror.amount.target = 1.0;
+        // Its edge strip brings it out, as the main Dock's.
+        mirror.slide.target = 0.0;
         let mut track = TRACKMOUSEEVENT {
             cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
             dwFlags: TME_LEAVE,
@@ -650,6 +671,11 @@ impl App {
         mirror.place_windows()?;
         mirror.render()?;
         self.last_frame = Instant::now();
+        if self.config.hides_automatically() {
+            // SAFETY: Timer on the main Dock's window, whose expiry decides
+            // every Dock's hiding (`hide_if_unused`).
+            unsafe { SetTimer(Some(self.input), HIDE_TIMER, HIDE_DELAY_MS, None) };
+        }
         Ok(())
     }
 
@@ -730,5 +756,47 @@ impl App {
         };
         let _ = point;
         Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mirror_visual_window_is_click_through_across_processes() -> Result<()> {
+        use windows::Win32::UI::WindowsAndMessaging::{GWL_EXSTYLE, GetWindowLongPtrW};
+        // SAFETY: Registers a test-local class and creates/destroys a hidden 0x0 HWND.
+        let ex_style = unsafe {
+            let instance = GetModuleHandleW(None)?;
+            RegisterClassW(&WNDCLASSW {
+                lpfnWndProc: Some(mirror_dock_wndproc),
+                hInstance: instance.into(),
+                lpszClassName: MIRROR_CLASS,
+                ..Default::default()
+            });
+            let hwnd = CreateWindowExW(
+                VISUAL_EX_STYLE,
+                MIRROR_CLASS,
+                w!("Muelle mirror visual test"),
+                WS_POPUP,
+                0,
+                0,
+                0,
+                0,
+                None,
+                None,
+                Some(instance.into()),
+                None,
+            )?;
+            let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+            let _ = DestroyWindow(hwnd);
+            style
+        };
+        assert_ne!(ex_style & WS_EX_NOREDIRECTIONBITMAP.0, 0);
+        assert_ne!(ex_style & WS_EX_LAYERED.0, 0);
+        assert_ne!(ex_style & WS_EX_TRANSPARENT.0, 0);
+        assert_ne!(ex_style & WS_EX_NOACTIVATE.0, 0);
+        Ok(())
     }
 }

@@ -36,7 +36,7 @@ const base = {
   menuBarIslandStyle: "notch", checkUpdates: false, appearance: "auto",
   pinned: [], recent: [], shortcutsFolder: null,
   search: {
-    enabled: true, hotkey: "Alt+Space", monitor: "mouse", keepQuery: true, closeOnBlur: true,
+    enabled: true, hotkey: "Win+S", monitor: "mouse", keepQuery: true, closeOnBlur: true,
     width: 680, position: 17, maxRows: 10, compact: false, headers: false, style: "spotlight", launchBlur: true, launchDim: 30, theme: "dock", glass: true, opacity: 80, corners: 20,
     showApps: true, showSystemSettings: true, showFolders: true, showFiles: true, showContents: true,
     showDefinitions: true, showCalculator: true, showAddresses: true, showWebSearch: true,

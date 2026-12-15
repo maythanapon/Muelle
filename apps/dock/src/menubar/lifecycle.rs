@@ -163,6 +163,7 @@ impl MenuBar {
             animation_epoch: 0,
             exit_animation: None,
             bounds: RECT::default(),
+            scale: 1.0,
             status: Status {
                 bluetooth_on: false,
                 network: Network::Offline,

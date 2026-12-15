@@ -588,22 +588,54 @@ fn style_window(window: HWND, look: Look, host_backdrop: bool, auto_theme: bool)
 }
 
 impl App {
-    /// Takes the Windows key for the launcher while it is on, as Start's
-    /// replacement, or gives it back.
-    fn watch_win_key(&mut self) {
-        if !self.config.launchpad() {
+    /// Takes the Windows key (for Launchpad) and/or `Win+S` (for Spotlight),
+    /// or gives them back.
+    fn watch_win_key(&mut self, search: bool) {
+        let tap = self
+            .config
+            .launchpad()
+            .then_some(search_link::SHOW_LAUNCHPAD);
+        let search_msg = search.then_some(search_link::HOTKEY);
+        if tap.is_none() && search_msg.is_none() {
             self.win_key = None;
-        } else if self.win_key.is_none() {
-            self.win_key = WinKey::watch(self.window, search_link::SHOW_LAUNCHPAD);
+            return;
+        }
+        if self
+            .win_key
+            .as_ref()
+            .is_some_and(|hook| !hook.watches(tap, search_msg))
+        {
+            self.win_key = None;
+        }
+        if self.win_key.is_none() {
+            self.win_key = WinKey::watch_with_search(self.window, tap, search_msg);
         }
     }
 
     /// Claims the shortcut, or releases it while Settings records a new one.
     fn sync_hotkey(&mut self) {
-        self.watch_win_key();
+        let shortcut = self.config.shortcut();
+        let search =
+            !self.hotkey_suspended && self.config.spotlight() && shortcut == Hotkey::WINDOWS_SEARCH;
+        self.watch_win_key(search);
         if self.hotkey_suspended {
             hotkey::unregister(self.window);
             self.hotkey = None;
+        } else if search {
+            hotkey::unregister(self.window);
+            let tap = self
+                .config
+                .launchpad()
+                .then_some(search_link::SHOW_LAUNCHPAD);
+            self.hotkey = if self
+                .win_key
+                .as_ref()
+                .is_some_and(|hook| hook.watches(tap, Some(search_link::HOTKEY)))
+            {
+                Some(shortcut)
+            } else {
+                hotkey::fallback(self.window)
+            };
         } else {
             self.hotkey = hotkey::claim(self.window, &self.config);
         }
@@ -1490,6 +1522,7 @@ fn rest(window: HWND) {
         && with_app(|app| {
             app.narrowing.clear();
             app.renderer.release();
+            app.forget_launcher_icons();
         })
         .is_some();
     if released {

@@ -8,7 +8,7 @@ pub const MOD_CONTROL: u32 = 0x2;
 pub const MOD_SHIFT: u32 = 0x4;
 pub const MOD_WIN: u32 = 0x8;
 
-/// A global shortcut, written in the file as text such as `Alt+Space`.
+/// A global shortcut, written in the file as text such as `Win+S`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Hotkey {
     /// `MOD_*` bits, as `RegisterHotKey` takes them.
@@ -18,12 +18,14 @@ pub struct Hotkey {
 }
 
 impl Hotkey {
-    pub const DEFAULT: Self = Self {
-        modifiers: MOD_ALT,
-        key: 0x20,
+    /// Windows Search, handled by Muelle's keyboard hook instead of `RegisterHotKey`.
+    pub const WINDOWS_SEARCH: Self = Self {
+        modifiers: MOD_WIN,
+        key: 'S' as u32,
     };
+    pub const DEFAULT: Self = Self::WINDOWS_SEARCH;
 
-    /// Accepts a combination that is safe to claim from every other program.
+    /// Accepts a shortcut with a supported modifier and key.
     #[must_use]
     pub fn new(modifiers: u32, key: u32) -> Option<Self> {
         let known_key = matches!(key, 0x20 | 0x30..=0x39 | 0x41..=0x5A | 0x70..=0x7B);
@@ -260,8 +262,8 @@ const REFRESH_RANGE: (u32, u32) = (1, 120);
 #[serde(default)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchConfig {
-    /// Off, no search process runs, the shortcut is free and the menu bar's
-    /// search button opens Windows Search.
+    /// Search and Launchpad together. Off, no search process runs, the
+    /// shortcut is free and the menu bar's search button opens Windows Search.
     pub enabled: bool,
     pub hotkey: String,
     pub monitor: SearchMonitor,
@@ -269,6 +271,10 @@ pub struct SearchConfig {
     pub keep_query: bool,
     pub close_on_blur: bool,
 
+    /// Spotlight on a new install. A file saved before there was a choice
+    /// also stays with the search window, so an update does not take Start's
+    /// place.
+    #[serde(default)]
     pub style: SearchStyle,
     /// Whether the wallpaper behind the launcher is blurred.
     pub launch_blur: bool,
@@ -457,7 +463,19 @@ mod tests {
     }
 
     #[test]
+    fn a_new_install_starts_with_spotlight_only() -> Result<(), serde_json::Error> {
+        let fresh = SearchConfig::default();
+        assert_eq!(fresh.style, SearchStyle::Spotlight);
+        assert!(fresh.spotlight());
+        assert!(!fresh.launchpad());
+        let updated: SearchConfig = serde_json::from_str(r#"{"enabled":true}"#)?;
+        assert_eq!(updated.style, SearchStyle::Spotlight);
+        Ok(())
+    }
+
+    #[test]
     fn parses_hotkeys() {
+        assert_eq!(Hotkey::parse("Win+S"), Some(Hotkey::WINDOWS_SEARCH));
         let hotkey = Hotkey::parse("ctrl + Shift+k");
         assert_eq!(
             hotkey,
@@ -486,7 +504,14 @@ mod tests {
     #[test]
     fn an_older_file_gets_the_defaults_and_choices_round_trip() -> Result<(), serde_json::Error> {
         let legacy: SearchConfig = serde_json::from_str("{}")?;
-        assert_eq!(legacy, SearchConfig::default());
+        assert_eq!(
+            legacy,
+            SearchConfig {
+                style: SearchStyle::Spotlight,
+                ..SearchConfig::default()
+            }
+        );
+        assert_eq!(legacy.hotkey, "Win+S");
         let mut changed = SearchConfig {
             enabled: false,
             engine: SearchEngine::DuckDuckGo,
@@ -532,7 +557,7 @@ mod tests {
             ..SearchConfig::default()
         }
         .sanitized();
-        assert_eq!(config.hotkey, "Alt+Space");
+        assert_eq!(config.hotkey, "Win+S");
         assert_eq!(config.custom_search, "");
         assert_eq!((config.width, config.max_rows), (520, 12));
         assert_eq!(config.folders, ["D:\\Work"]);

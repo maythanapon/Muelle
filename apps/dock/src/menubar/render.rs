@@ -611,6 +611,7 @@ impl MenuBar {
             bottom: screen.top + height as i32,
             ..screen
         };
+        self.scale = scale;
         let clickable_height = if self.panel_span.width() > 0.0 {
             panel_bottom
         } else {

@@ -62,6 +62,8 @@ export interface LocatedWeather extends WeatherLocation {
 }
 export type WeatherLocationMode = "auto" | "city";
 export type WeatherTemperatureUnit = "celsius" | "fahrenheit";
+/** What the weather card is drawn on: its blue sky or the Dock's glass (#201). */
+export type WeatherStyle = "sky" | "glass";
 export interface WeatherCity { label: string; latitudeE2: number; longitudeE2: number; timezone?: string | null }
 
 export type SearchMonitor = "mouse" | "active" | "primary";
@@ -194,6 +196,7 @@ export interface Config {
   weather?: boolean;
   /** A shorter weather card: the degrees and the sky only (issue #198). */
   weatherCompact?: boolean;
+  weatherStyle?: WeatherStyle;
   /** The time and date in the Dock, beside the weather (issue #159). */
   dockClock?: boolean;
   /** The cards' order, as dragged in the Dock. */

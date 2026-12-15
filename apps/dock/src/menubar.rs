@@ -877,6 +877,8 @@ pub struct MenuBar {
     exit_animation: Option<ExitAnimation>,
     /// Where the full bar goes on screen.
     bounds: RECT,
+    /// Current display scale (updated during `build` before `place` runs).
+    scale: f32,
     status: Status,
     widgets: MenuBarWidgets,
     /// What the clock opens (`Config::menu_bar_clock_target`). Not drawn, so
@@ -1032,4 +1034,6 @@ pub enum MirrorEvent {
     VolumeFlush,
     ProgressTick,
     Dismiss,
+    /// The secondary display's DPI changed; refresh this copy at its new scale.
+    DpiChanged,
 }

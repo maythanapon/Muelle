@@ -727,7 +727,7 @@ impl MenuBar {
         } else {
             SWP_HIDEWINDOW
         };
-        let scale = self.look.as_ref().map_or(1.0, |look| look.scale);
+        let scale = self.scale;
         let window_height = self.visual_height.max((WINDOW_HEIGHT * scale) as i32);
         let zone = RECT {
             bottom: bounds.top + window_height,

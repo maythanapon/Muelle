@@ -1,6 +1,12 @@
 //! Startup, shutdown, taskbar takeover, updates and the message loop.
 
-use std::{collections::HashMap, env, sync::atomic::Ordering, thread, time::Instant};
+use std::{
+    collections::HashMap,
+    env,
+    sync::atomic::Ordering,
+    thread,
+    time::{Duration, Instant},
+};
 
 use anyhow::{Context, Result};
 use muelle_core::{attention::Attention, spring::Spring};
@@ -524,6 +530,7 @@ pub fn run() -> Result<()> {
             taskbar_worker: None,
             taskbar_retry: false,
             taskbar_attempts: 0,
+            taskbar_repaired: None,
             fullscreen: false,
             smart_hidden: false,
             peek_until: None,
@@ -577,6 +584,7 @@ pub fn run() -> Result<()> {
             snapshots: Vec::new(),
             menubar: None,
             dock_mirrors: Vec::new(),
+            desktop_corner: None,
             edge_watch: None,
             dock_display,
             display_ids: Vec::new(),
@@ -1033,6 +1041,24 @@ impl App {
         Ok(())
     }
 
+    /// A taskbar shows although the dock hides them all (issue #230): Explorer
+    /// drew it again, or finished starting after the retries ran out, as on a
+    /// slow Windows 10 sign-in. Hides it at once, with a new set of retries.
+    /// A taskbar sliding in reports many moves: one request per retry delay.
+    pub(super) fn repair_taskbar(&mut self) -> Result<()> {
+        let now = Instant::now();
+        let recent = self.taskbar_repaired.is_some_and(|at| {
+            now.duration_since(at) < Duration::from_millis(TASKBAR_DELAY_MS.into())
+        });
+        if self.taskbar_worker.is_some() || recent {
+            return Ok(());
+        }
+        self.taskbar_repaired = Some(now);
+        self.taskbar_attempts = 0;
+        muelle_shell::log::line("barra de Windows visible de nuevo; se vuelve a ocultar");
+        self.request_taskbar(false)
+    }
+
     pub(super) fn taskbar_taken(&mut self, rebuild: bool, hidden: bool) -> Result<()> {
         // The worker has finished its Explorer call and posted this reply.
         self.taskbar_worker = None;
@@ -1048,12 +1074,15 @@ impl App {
                 }
             } else {
                 muelle_shell::log::line(
-                    "barra de Windows pendiente tras 50 intentos; se reintentará al reiniciarse Explorer o reanudar Windows",
+                    "barra de Windows pendiente tras 50 intentos; se reintentará en cuanto se muestre, al reiniciarse Explorer o al reanudar Windows",
                 );
             }
             return Ok(());
         }
         self.taskbar_attempts = 0;
+        // The taskbar may have had the focus while it showed, as Windows gives
+        // it at sign-in: it is invisible now, so the focus leaves it (#48).
+        self.leave_hidden_taskbar()?;
         if rebuild {
             self.appbar = None;
             self.appbar = AppBar::register_background(self.input, APPBAR_CALLBACK);

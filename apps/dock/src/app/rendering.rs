@@ -599,6 +599,7 @@ impl App {
         super::lifecycle::probe("refresh_dock: appbar.reserve done");
         self.sync_dock_mirrors(screen)?;
         super::lifecycle::probe("refresh_dock: sync_dock_mirrors done");
+        self.sync_desktop_corner();
         Ok(())
     }
 
@@ -619,6 +620,9 @@ impl App {
         };
         place(self.input, input_zone, visible)?;
         self.raise_cards();
+        if let Some(corner) = &self.desktop_corner {
+            corner.raise();
+        }
         Ok(())
     }
 

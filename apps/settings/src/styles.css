@@ -1001,9 +1001,17 @@ input:focus-visible {
 .clock-dock > i:nth-child(5) { background: #d68093; }
 .clock-cards { display: flex; gap: 6px; margin-left: 3px; }
 .mini-weather, .mini-clock { position: relative; height: 34px; border-radius: 9px; color: #fff; }
-.mini-weather { display: flex; align-items: center; justify-content: space-between; width: 136px; padding: 0 0 0 9px; overflow: hidden; background: linear-gradient(135deg, #51aee9, #2770d3); }
-.mini-weather b { font-size: 17px; font-weight: 500; }
-.mini-weather i { width: 30px; height: 30px; margin-right: -6px; border-radius: 50%; background: radial-gradient(circle, #ffe680 0 45%, #ffd23f66 46% 60%, transparent 62%); }
+.mini-weather { display: flex; align-items: center; gap: 8px; width: 136px; padding: 0 0 0 9px; overflow: hidden; background: linear-gradient(135deg, #51aee9, #2770d3); transition: opacity .2s ease, filter .2s ease, width .2s ease; }
+/* On the Dock's glass, as the clock card: a quiet tint over its blur. */
+.mini-weather[data-style="glass"] { background: rgba(0, 0, 0, .28); }
+.mini-weather[data-compact] { width: 64px; gap: 0; }
+.mini-weather b { flex: none; font-size: 17px; font-weight: 500; }
+.mini-weather-lines { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; }
+.mini-weather-lines i { height: 4px; border-radius: 2px; background: #fff; opacity: .9; }
+.mini-weather-lines i + i { width: 70%; opacity: .6; }
+.mini-weather-sun { flex: none; width: 30px; height: 30px; margin: 0 -6px 0 auto; border-radius: 50%; background: radial-gradient(circle, #ffe680 0 45%, #ffd23f66 46% 60%, transparent 62%); }
+.preview-weather:not([data-on]) .mini-weather { opacity: .35; filter: grayscale(1); }
+.preview-weather-style { height: 64px; }
 .mini-clock { display: flex; flex-direction: column; align-items: center; justify-content: center; width: 66px; background: rgba(0, 0, 0, .28); transition: opacity .2s ease, filter .2s ease; }
 .mini-time { font-size: 14px; font-weight: 700; line-height: 1.05; letter-spacing: -.2px; }
 .mini-time small { margin-left: 2px; font-size: 7px; font-weight: 400; opacity: .8; }

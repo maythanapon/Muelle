@@ -90,6 +90,11 @@ pub(super) unsafe extern "system" fn on_win_event(
         // its thumbnail and skipped the genie on its next minimize.
         with_app("restaurar", App::sync);
     } else if event == EVENT_SYSTEM_FOREGROUND {
+        if taskbar::is_exposed(hwnd) {
+            // Windows gives the taskbar the focus at sign-in, which raises an
+            // auto-hidden one: the dock had not hidden it (issue #230).
+            with_app("barra de Windows visible", App::repair_taskbar);
+        }
         launcher::follow_panel(hwnd);
         launcher::hidden_icons_lost_focus();
         if tracker::is_task_switcher(hwnd) {
@@ -109,6 +114,10 @@ pub(super) unsafe extern "system" fn on_win_event(
             launcher::follow_panel(hwnd);
             launcher::hide_hidden_icons_tooltip(hwnd);
             taskbar::hide_ghost_popup(hwnd);
+            // An auto-hidden taskbar sliding in under the pointer (#230).
+            if taskbar::is_exposed(hwnd) && !app_busy() {
+                with_app("barra de Windows visible", App::repair_taskbar);
+            }
             if app_busy() {
                 // Delivered during one of the app's own calls: keep the move
                 // for the timer's flush rather than drop it.
@@ -319,11 +328,16 @@ pub fn menu_bar_mirror_event(hwnd: HWND, event: crate::menubar::MirrorEvent) -> 
         let Some(primary) = app.menubar.as_mut() else {
             return Ok(None);
         };
+        if matches!(event, MirrorEvent::DpiChanged) {
+            primary.refresh(&gfx)?;
+            return Ok(None);
+        }
         // A click is handled as on the primary bar, once the gesture is over.
         let mut click = None;
         let mut context = None;
         primary.with_bar(&gfx, hwnd.0 as isize, |bar| {
             match event {
+                MirrorEvent::DpiChanged => {}
                 MirrorEvent::Context(x, y) => context = Some((x, y)),
                 MirrorEvent::Press(x, y) => {
                     if !bar.press_progress(&gfx, x, y)?
@@ -1042,6 +1056,7 @@ unsafe extern "system" fn wndproc_inner(
         }
         WM_TIMER if w.0 == MASCOT_TIMER => with_app("mascota", App::mascot_tick),
         super::weather::READY => with_app("datos del clima", App::weather_ready),
+        super::weather::LOCATED => with_app("ubicación del clima", App::weather_located),
         super::weather::NETWORK if l.0 == 0 => with_app("red del clima", App::weather_network),
         super::weather::NETWORK => with_app("red del clima", |app| {
             app.weather_network_known(l.0 == super::weather::NETWORK_ONLINE)
@@ -1102,6 +1117,7 @@ unsafe extern "system" fn wndproc_inner(
                 crate::search_worker::launch(app.config.search.enabled);
                 app.sync_break_timer();
                 app.sync_taskband();
+                app.sync_desktop_corner();
                 Ok(())
             });
         }

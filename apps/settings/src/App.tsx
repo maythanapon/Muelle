@@ -844,12 +844,13 @@ export function App() {
                 </Row>
               </Card>
               <div id="weather-settings">
-                <WeatherSettings config={config} texts={t} onChange={update} />
+                <WeatherSettings config={config} texts={t} onChange={update} wallpaper={wallpaper} />
               </div>
               <Card>
                 <DockClockPreview
                   on={config.dockClock ?? false}
                   weather={config.weather ?? true}
+                  weatherStyle={config.weatherStyle ?? "sky"}
                   order={dockWidgets(config.dockWidgetOrder)}
                   locale={config.language === "auto" ? navigator.language : config.language}
                   wallpaper={wallpaper}
