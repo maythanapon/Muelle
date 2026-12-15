@@ -419,9 +419,7 @@ fn draw_device_row(
 }
 
 pub(super) fn sound_card_height(state: &SoundState) -> f32 {
-    let list = state
-        .open_list
-        .map_or(0, |flow| state.listed(flow).len());
+    let list = state.open_list.map_or(0, |flow| state.listed(flow).len());
     2.0 * SOUND_SECTION_HEIGHT + 2.0 * SOUND_CARD_PADDING + list as f32 * SOUND_LIST_ROW
 }
 
@@ -458,7 +456,10 @@ mod tests {
             outputs: vec![device("a", false), device("b", true)],
             ..SoundState::default()
         };
-        assert_eq!(state.current(Flow::Output).map(|d| d.name.as_str()), Some("b"));
+        assert_eq!(
+            state.current(Flow::Output).map(|d| d.name.as_str()),
+            Some("b")
+        );
         assert_eq!(state.current(Flow::Input), None);
         assert_eq!(state.devices(Flow::Output).len(), 2);
     }

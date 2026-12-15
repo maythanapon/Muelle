@@ -780,12 +780,24 @@ fn native_sound_card_has_both_sections_and_opens_device_lists() -> Result<()> {
     let has = |bar: &MenuBar, wanted: &dyn Fn(&IslandAction) -> bool| {
         bar.island_hits.iter().any(|hit| wanted(&hit.action))
     };
-    assert!(has(&bar, &|a| matches!(a, IslandAction::Volume(t) if !t.input)));
-    assert!(has(&bar, &|a| matches!(a, IslandAction::Volume(t) if t.input)));
+    assert!(has(
+        &bar,
+        &|a| matches!(a, IslandAction::Volume(t) if !t.input)
+    ));
+    assert!(has(
+        &bar,
+        &|a| matches!(a, IslandAction::Volume(t) if t.input)
+    ));
     assert!(has(&bar, &|a| matches!(a, IslandAction::Mute)));
     assert!(has(&bar, &|a| matches!(a, IslandAction::MuteMic)));
-    assert!(has(&bar, &|a| matches!(a, IslandAction::ToggleDevices(Flow::Output))));
-    assert!(has(&bar, &|a| matches!(a, IslandAction::ToggleDevices(Flow::Input))));
+    assert!(has(&bar, &|a| matches!(
+        a,
+        IslandAction::ToggleDevices(Flow::Output)
+    )));
+    assert!(has(&bar, &|a| matches!(
+        a,
+        IslandAction::ToggleDevices(Flow::Input)
+    )));
     assert!(bar.volume_controls.is_some() && bar.mic_controls.is_some());
 
     // The output list opens under its section, one row per device.
@@ -804,8 +816,14 @@ fn native_sound_card_has_both_sections_and_opens_device_lists() -> Result<()> {
     look.sound.mic = None;
     bar.apply_look(&gfx, look.clone())?;
     assert!(!has(&bar, &|a| matches!(a, IslandAction::MuteMic)));
-    assert!(!has(&bar, &|a| matches!(a, IslandAction::Volume(t) if t.input)));
-    assert!(has(&bar, &|a| matches!(a, IslandAction::Volume(t) if !t.input)));
+    assert!(!has(
+        &bar,
+        &|a| matches!(a, IslandAction::Volume(t) if t.input)
+    ));
+    assert!(has(
+        &bar,
+        &|a| matches!(a, IslandAction::Volume(t) if !t.input)
+    ));
     assert!(bar.mic_controls.is_none());
     Ok(())
 }
@@ -1106,7 +1124,10 @@ fn volume_percent_ignores_which_flow_a_track_drives() {
         ..speakers
     };
     for x in [100.0, 175.0, 300.0] {
-        assert_eq!(volume_percent(speakers, x, 40.0), volume_percent(microphone, x, 40.0));
+        assert_eq!(
+            volume_percent(speakers, x, 40.0),
+            volume_percent(microphone, x, 40.0)
+        );
     }
 }
 

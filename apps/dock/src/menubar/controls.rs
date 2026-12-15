@@ -606,7 +606,11 @@ impl MenuBar {
             let _ = KillTimer(Some(self.hwnd), VOLUME_TIMER);
         }
         if let Some((input, percent)) = self.pending_volume.take() {
-            let watch = if input { &mut self.mic } else { &mut self.audio };
+            let watch = if input {
+                &mut self.mic
+            } else {
+                &mut self.audio
+            };
             if let Some(watch) = watch {
                 watch.set_percent(percent)?;
             }

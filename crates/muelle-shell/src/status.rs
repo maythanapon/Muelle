@@ -549,8 +549,12 @@ mod tests {
         use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
         // SAFETY: Initializes COM for this test thread only.
         let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-        let mut watch = super::AudioWatch::input(0, 0).expect("input watch");
-        let microphone = devices(Flow::Input).into_iter().any(|device| device.default);
+        let Some(mut watch) = super::AudioWatch::input(0, 0) else {
+            panic!("input watch");
+        };
+        let microphone = devices(Flow::Input)
+            .into_iter()
+            .any(|device| device.default);
         assert_eq!(watch.volume().is_some(), microphone);
     }
 }
