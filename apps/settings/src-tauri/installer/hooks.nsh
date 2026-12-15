@@ -4,8 +4,22 @@
 !define MUELLE_INSTALLER_DIRECTORY "${__FILEDIR__}"
 !include "${__FILEDIR__}\privacy-preferences.nsh"
 
+; How long to wait, in tenths of a second. A clean quit gives the Windows
+; taskbar back itself, and the dock, its watchdog and search worker took 7-13 s
+; to exit after `--quit` (measured). Forcing them after 5 s and copying 0.3 s
+; later, with no check that they had exited, left the old muelle.exe in place
+; on about one silent update in three.
+!define MUELLE_QUIT_WAIT 250
+!define MUELLE_KILL_WAIT 50
+!define /math MUELLE_GIVE_UP ${MUELLE_QUIT_WAIT} + ${MUELLE_KILL_WAIT}
+!define MUELLE_UNLOCK_WAIT 50
+
+; Whether muelle.exe could be opened for writing once the dock had stopped.
+Var MuelleDockUnlocked
+
 ; Quits the dock, gives the Windows taskbar back and waits for every
-; muelle.exe (dock and watchdog) to exit, so its file can be replaced.
+; muelle.exe (dock, watchdog and workers) to exit and release its file, so it
+; can be replaced.
 !macro MUELLE_STOP_DOCK
   ${If} ${FileExists} "$INSTDIR\muelle.exe"
     ExecWait '"$INSTDIR\muelle.exe" --quit'
@@ -19,21 +33,43 @@
       StrCpy $MuelleDockStopped 1
       ${Break}
     ${EndIf}
-    ${If} $R8 >= 50
-      ; Still running after 5 s: force it, then verify it really stopped.
-      nsis_tauri_utils::KillProcessCurrentUser "muelle.exe"
-      Pop $R9
-      Sleep 300
-      nsis_tauri_utils::FindProcessCurrentUser "muelle.exe"
-      Pop $R9
-      ${If} $R9 <> 0
-        StrCpy $MuelleDockStopped 1
-      ${EndIf}
+    ${If} $R8 >= ${MUELLE_GIVE_UP}
       ${Break}
+    ${EndIf}
+    ${If} $R8 >= ${MUELLE_QUIT_WAIT}
+      ; Still running after a clean quit had its time: force it, once a
+      ; second, until none is left.
+      IntOp $R7 $R8 % 10
+      ${If} $R7 = 0
+        nsis_tauri_utils::KillProcessCurrentUser "muelle.exe"
+        Pop $R9
+      ${EndIf}
     ${EndIf}
     Sleep 100
     IntOp $R8 $R8 + 1
   ${Loop}
+  ; The processes are gone; their file can stay held a moment longer (an
+  ; antivirus scanning it, for one). Wait until it can really be written.
+  StrCpy $MuelleDockUnlocked 1
+  ${If} $MuelleDockStopped = 1
+  ${AndIf} ${FileExists} "$INSTDIR\muelle.exe"
+    StrCpy $MuelleDockUnlocked 0
+    StrCpy $R8 0
+    ${Do}
+      ClearErrors
+      FileOpen $R9 "$INSTDIR\muelle.exe" a
+      ${IfNot} ${Errors}
+        FileClose $R9
+        StrCpy $MuelleDockUnlocked 1
+        ${Break}
+      ${EndIf}
+      ${If} $R8 >= ${MUELLE_UNLOCK_WAIT}
+        ${Break}
+      ${EndIf}
+      Sleep 100
+      IntOp $R8 $R8 + 1
+    ${Loop}
+  ${EndIf}
   StrCpy $MuelleTaskbarRestored 0
   ${If} $MuelleDockStopped = 1
     !insertmacro MUELLE_RESTORE_TASKBAR
@@ -42,6 +78,18 @@
 
 !macro NSIS_HOOK_PREINSTALL
   !insertmacro MUELLE_STOP_DOCK
+  ; Never report success with the old dock left in place: a silent install
+  ; skips a file it cannot write. Nothing has been copied yet.
+  ${If} $MuelleDockStopped <> 1
+    SetErrorLevel 2
+    Abort "Muelle could not be closed, so it was not updated. Quit Muelle and run the installer again."
+  ${EndIf}
+  ${If} $MuelleDockUnlocked <> 1
+    ; Stopped but its file is still held: bring the dock back as it was.
+    nsis_tauri_utils::RunAsUser "$INSTDIR\muelle.exe" ""
+    SetErrorLevel 2
+    Abort "Muelle's file is in use by another program, so it was not updated. Run the installer again in a moment."
+  ${EndIf}
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
