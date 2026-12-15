@@ -245,19 +245,55 @@ impl MenuBar {
             && y >= bar
             && x >= self.panel_span.left
             && x < self.panel_span.right;
+        // The Sound card's microphone section, from its heading down.
+        let on_mic = on_panel && self.sound_mic_top.is_some_and(|top| y >= top);
         let on_player = self.island_hits.iter().any(|hit| {
-            matches!(hit.action, IslandAction::Volume(_) | IslandAction::Mute) && hit.at(x, y)
+            matches!(hit.action, IslandAction::Volume(track) if !track.input) && hit.at(x, y)
+                || matches!(hit.action, IslandAction::Mute) && hit.at(x, y)
         });
+        if on_mic {
+            return self.scroll_mic(gfx, delta);
+        }
         if !(on_icon || on_panel || on_player) {
             return Ok(false);
         }
         let Some(volume) = self.status.volume else {
             return Ok(false);
         };
-        // The capsule shows the level while it changes.
-        if on_icon && self.panel != Some(Island::Volume) {
-            self.open_volume_panel(gfx)?;
+        // The icon's tip tells the level; the card stays closed.
+        let Some(level) = self.wheel_step(delta, volume.percent, false) else {
+            return Ok(true);
+        };
+        if let Some(audio) = &mut self.audio {
+            audio.set_percent(level)?;
         }
+        if let Some(controls) = &mut self.volume_controls {
+            controls.paint(gfx, level)?;
+        }
+        Ok(true)
+    }
+
+    /// The wheel over the Sound card's microphone section moves only the
+    /// microphone.
+    fn scroll_mic(&mut self, gfx: &Gfx, delta: i16) -> Result<bool> {
+        let Some(volume) = self.sound.mic else {
+            return Ok(false);
+        };
+        let Some(level) = self.wheel_step(delta, volume.percent, true) else {
+            return Ok(true);
+        };
+        if let Some(mic) = &mut self.mic {
+            mic.set_percent(level)?;
+        }
+        if let Some(controls) = &mut self.mic_controls {
+            controls.paint(gfx, level)?;
+        }
+        Ok(true)
+    }
+
+    /// The level one wheel movement reaches from `current`, or `None` while
+    /// a touchpad's fractions add up to less than a percent.
+    fn wheel_step(&mut self, delta: i16, current: u8, microphone: bool) -> Option<u8> {
         // Two fingers on a touchpad go the other way round from the wheel.
         let delta = if from_touchpad(&mut self.touchpad_at, Instant::now(), delta) {
             delta.saturating_neg()
@@ -266,23 +302,21 @@ impl MenuBar {
         };
         let change = wheel_percent(&mut self.wheel_remainder, delta);
         if change == 0 {
-            return Ok(true);
+            return None;
         }
         // Count on from the last step: the system's notice may still be on its way.
         let now = Instant::now();
-        let from = self
-            .wheel_level
+        let slot = if microphone {
+            &mut self.mic_wheel_level
+        } else {
+            &mut self.wheel_level
+        };
+        let from = slot
             .filter(|(at, _)| now.saturating_duration_since(*at) < Duration::from_millis(600))
-            .map_or(volume.percent, |(_, level)| level);
+            .map_or(current, |(_, level)| level);
         let level = (i32::from(from) + change).clamp(0, 100) as u8;
-        self.wheel_level = Some((now, level));
-        if let Some(audio) = &mut self.audio {
-            audio.set_percent(level)?;
-        }
-        if let Some(controls) = &mut self.volume_controls {
-            controls.paint(gfx, level)?;
-        }
-        Ok(true)
+        *slot = Some((now, level));
+        Some(level)
     }
 
     pub(super) fn scroll_library(&mut self, gfx: &Gfx, delta: f32) -> Result<bool> {

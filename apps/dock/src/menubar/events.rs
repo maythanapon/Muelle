@@ -93,10 +93,34 @@ impl MenuBar {
     /// or clock. Route changes rebind the optional peak meter and notify the
     /// accessory worker, preserving USB readings and discovery rate limits.
     pub fn audio_changed(&mut self, gfx: &Gfx) -> Result<()> {
-        if self.panel == Some(Island::Volume) {
+        // Both flags are taken, whether or not a card shows the lists.
+        let output_devices = self
+            .audio
+            .as_ref()
+            .is_some_and(AudioWatch::take_devices_changed);
+        let input_devices = self
+            .mic
+            .as_ref()
+            .is_some_and(AudioWatch::take_devices_changed);
+        let devices_changed = output_devices || input_devices;
+        if self.panel == Some(Island::Volume) && devices_changed {
             self.read_sound();
         } else {
             self.sound.mic = self.mic.as_mut().and_then(AudioWatch::volume);
+        }
+        // A copy's open card shows the same devices from its own state.
+        for index in 0..self.mirrors.len() {
+            if self.mirrors[index].panel != Some(Island::Volume) {
+                continue;
+            }
+            self.lend(index, |bar| {
+                if devices_changed {
+                    bar.read_sound();
+                } else {
+                    bar.sound.mic = bar.mic.as_mut().and_then(AudioWatch::volume);
+                }
+                bar.refresh(gfx)
+            })?;
         }
         let volume = self.audio.as_mut().and_then(AudioWatch::volume);
         let route_changed = self
@@ -631,6 +655,8 @@ impl MenuBar {
             return match mirror.source.clone() {
                 Some(mut look) => {
                     look.panel = self.panel;
+                    // Its own Sound card, read through the lent watches.
+                    look.sound = self.sound.clone();
                     // And its own pressed button.
                     look.held = self.held;
                     self.apply_look(gfx, look)

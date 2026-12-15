@@ -490,6 +490,7 @@ impl MenuBar {
         self.island_hits.clear();
         self.volume_controls = None;
         self.mic_controls = None;
+        self.sound_mic_top = None;
         self.progress_controls = None;
         self.usage_viewport = None;
         self.library_viewport = None;

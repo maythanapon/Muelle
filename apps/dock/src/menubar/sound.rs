@@ -121,17 +121,21 @@ impl MenuBar {
     ) -> Result<()> {
         let mut top = SOUND_CARD_PADDING;
         for flow in [Flow::Output, Flow::Input] {
+            if flow == Flow::Input {
+                self.sound_mic_top = Some(geometry.top + geometry.px(top));
+            }
             self.draw_sound_section(gfx, layers, geometry, flow, top)?;
             top += SOUND_SECTION_HEIGHT;
             if self.sound.open_list == Some(flow) {
                 let rows = self.sound.listed(flow).to_vec();
                 for (index, device) in rows.iter().enumerate() {
                     draw_device_row(gfx, layers, geometry, device, top)?;
+                    // Inset so that rows never reach the next section's mute.
                     self.island_hits.push(geometry.hit(
                         geometry.px(SOUND_CARD_PADDING - 6.0),
-                        geometry.px(top),
+                        geometry.px(top + 2.0),
                         geometry.width - geometry.px(2.0 * SOUND_CARD_PADDING - 12.0),
-                        geometry.px(SOUND_LIST_ROW),
+                        geometry.px(SOUND_LIST_ROW - 4.0),
                         IslandAction::PickDevice(flow, index),
                     ));
                     top += SOUND_LIST_ROW;
@@ -263,11 +267,12 @@ impl MenuBar {
             icon.height,
         )?
         .SetOpacity(0.88)?;
+        // Only its own row: the device row and the slider above are close.
         self.island_hits.push(geometry.hit(
             button_left,
-            px(top + 6.0) - button / 2.0,
+            px(top - 2.0),
             button,
-            button,
+            px(17.0),
             if input {
                 IslandAction::MuteMic
             } else {

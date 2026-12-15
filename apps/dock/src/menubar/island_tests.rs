@@ -828,6 +828,197 @@ fn native_sound_card_has_both_sections_and_opens_device_lists() -> Result<()> {
     Ok(())
 }
 
+/// A hidden bar with the Sound card open on a synthetic 1920 x 1080 screen,
+/// with two speakers and a microphone, and no real audio endpoints.
+fn sound_card_fixture(gfx: &Gfx) -> Result<(MenuBar, Look)> {
+    use anyhow::Context;
+    use muelle_shell::audio_devices::Device;
+    let device = |name: &str, default: bool| Device {
+        id: format!("id-{name}"),
+        name: name.into(),
+        default,
+    };
+    let mut bar = MenuBar::create(gfx, false, false, true, MenuBarWidgets::default())?;
+    bar.set_visible(false)?;
+    bar.audio = None;
+    bar.mic = None;
+    let volume = Volume {
+        muted: false,
+        level: 2,
+        percent: 40,
+    };
+    bar.status.volume = Some(volume);
+    let mut look = bar.look.clone().context("initial look")?;
+    look.screen = RECT {
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1080,
+    };
+    look.track = None;
+    look.status.volume = Some(volume);
+    look.panel = Some(Island::Volume);
+    look.sound = sound::SoundState {
+        outputs: vec![device("Speakers", true), device("Headphones", false)],
+        inputs: vec![device("USB Mic", true)],
+        mic: Some(Volume {
+            muted: false,
+            level: 3,
+            percent: 70,
+        }),
+        open_list: None,
+    };
+    bar.apply_look(gfx, look.clone())?;
+    Ok((bar, look))
+}
+
+fn sta_queue() -> Result<windows::System::DispatcherQueueController> {
+    use windows::Win32::System::WinRT::{
+        CreateDispatcherQueueController, DQTAT_COM_STA, DQTYPE_THREAD_CURRENT,
+        DispatcherQueueOptions,
+    };
+    // SAFETY: All composition objects stay on the calling test's STA thread.
+    Ok(unsafe {
+        CreateDispatcherQueueController(DispatcherQueueOptions {
+            dwSize: size_of::<DispatcherQueueOptions>() as u32,
+            threadType: DQTYPE_THREAD_CURRENT,
+            apartmentType: DQTAT_COM_STA,
+        })?
+    })
+}
+
+#[test]
+#[ignore = "Hidden compositor fixture; synthetic devices, no audio writes"]
+fn native_sound_card_hits_never_overlap() -> Result<()> {
+    use muelle_shell::audio_devices::Flow;
+    let _queue = sta_queue()?;
+    let gfx = Gfx::new()?;
+    let (mut bar, mut look) = sound_card_fixture(&gfx)?;
+    for open in [None, Some(Flow::Output), Some(Flow::Input)] {
+        look.sound.open_list = open;
+        bar.apply_look(&gfx, look.clone())?;
+        let card: Vec<_> = bar
+            .island_hits
+            .iter()
+            .filter(|hit| {
+                matches!(
+                    hit.action,
+                    IslandAction::Volume(_)
+                        | IslandAction::Mute
+                        | IslandAction::MuteMic
+                        | IslandAction::ToggleDevices(_)
+                        | IslandAction::PickDevice(..)
+                )
+            })
+            .collect();
+        for (i, a) in card.iter().enumerate() {
+            for b in &card[i + 1..] {
+                let (al, at, ar, ab) = a.bounds;
+                let (bl, bt, br, bb) = b.bounds;
+                let overlap = al < br && bl < ar && at < bb && bt < ab;
+                assert!(!overlap, "{:?} overlaps {:?}", a.bounds, b.bounds);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "Hidden compositor fixture; synthetic devices, no audio writes"]
+fn native_wheel_over_the_microphone_never_moves_the_speakers() -> Result<()> {
+    use anyhow::Context;
+    let _queue = sta_queue()?;
+    let gfx = Gfx::new()?;
+    let (mut bar, _) = sound_card_fixture(&gfx)?;
+    let (left, top, right, bottom) = bar
+        .island_hits
+        .iter()
+        .find(|hit| matches!(hit.action, IslandAction::Volume(t) if t.input))
+        .context("microphone slider")?
+        .bounds;
+    let point = POINT {
+        x: bar.bounds.left + ((left + right) / 2.0) as i32,
+        y: bar.bounds.top + ((top + bottom) / 2.0) as i32,
+    };
+    // The wheel only reaches a bar that shows (the fixture auto-hides).
+    bar.visible = true;
+    bar.revealed = true;
+    assert!(bar.scroll_usage_at(&gfx, point, 120)?);
+    assert!(bar.wheel_level.is_none(), "the speakers' level moved");
+    assert_eq!(bar.mic_wheel_level.map(|(_, level)| level), Some(72));
+    Ok(())
+}
+
+#[test]
+#[ignore = "Hidden compositor fixture; synthetic devices, no audio writes"]
+fn native_wheel_over_the_speaker_icon_does_not_open_the_card() -> Result<()> {
+    use anyhow::Context;
+    let _queue = sta_queue()?;
+    let gfx = Gfx::new()?;
+    let (mut bar, mut look) = sound_card_fixture(&gfx)?;
+    look.panel = None;
+    bar.apply_look(&gfx, look)?;
+    bar.panel = None;
+    let (left, right, _) = *bar
+        .zones
+        .iter()
+        .find(|(_, _, action)| *action == Action::Sound)
+        .context("speaker zone")?;
+    let point = POINT {
+        x: bar.bounds.left + ((left + right) / 2.0) as i32,
+        y: bar.bounds.top + 10,
+    };
+    // The wheel only reaches a bar that shows (the fixture auto-hides).
+    bar.visible = true;
+    bar.revealed = true;
+    assert!(bar.scroll_usage_at(&gfx, point, 120)?);
+    assert_eq!(bar.panel, None);
+    Ok(())
+}
+
+#[test]
+#[ignore = "Hidden compositor fixture; synthetic devices, no audio writes"]
+fn native_volume_notifications_keep_the_device_lists_until_a_device_changes() -> Result<()> {
+    let _queue = sta_queue()?;
+    let gfx = Gfx::new()?;
+    let (mut bar, look) = sound_card_fixture(&gfx)?;
+    bar.sound = look.sound.clone();
+    bar.audio_changed(&gfx)?;
+    assert_eq!(bar.sound.outputs, look.sound.outputs);
+    assert_eq!(bar.sound.inputs, look.sound.inputs);
+    Ok(())
+}
+
+#[test]
+#[ignore = "Hidden compositor fixture; synthetic devices, no audio writes"]
+fn native_mirror_sound_card_draws_its_own_sound_state() -> Result<()> {
+    let _queue = sta_queue()?;
+    let gfx = Gfx::new()?;
+    let (mut bar, look) = sound_card_fixture(&gfx)?;
+    // The primary's look, as a copy receives it: no lists read there.
+    let mut primary = look.clone();
+    primary.sound = sound::SoundState::default();
+    bar.mirror = Some(super::Mirror {
+        display: RECT {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+        },
+        source: Some(primary),
+    });
+    bar.sound = look.sound.clone();
+    bar.panel = Some(Island::Volume);
+    bar.refresh(&gfx)?;
+    assert_eq!(bar.sound, look.sound);
+    assert!(
+        bar.island_hits
+            .iter()
+            .any(|hit| matches!(hit.action, IslandAction::Volume(t) if t.input))
+    );
+    Ok(())
+}
+
 #[test]
 #[ignore = "Hidden compositor fixture; synthetic Bluetooth states, no hardware changes"]
 fn native_bluetooth_indicator_appears_only_for_an_enabled_system_radio() -> Result<()> {

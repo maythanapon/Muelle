@@ -950,10 +950,14 @@ pub struct MenuBar {
     /// level it set.
     wheel_remainder: f32,
     wheel_level: Option<(Instant, u8)>,
+    /// The same for the Sound card's microphone slider.
+    mic_wheel_level: Option<(Instant, u8)>,
     /// The last movement of a touchpad over the volume.
     touchpad_at: Option<Instant>,
     volume_controls: Option<VolumeControls>,
     mic_controls: Option<VolumeControls>,
+    /// Where the Sound card's microphone section starts, in window pixels.
+    sound_mic_top: Option<f32>,
     progress_controls: Option<ProgressControls>,
     progress_timer: bool,
     usage_scroll: f32,

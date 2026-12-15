@@ -175,11 +175,13 @@ struct DeviceChanged {
     message: u32,
     flow: EDataFlow,
     default_changed: Arc<AtomicBool>,
+    devices_changed: Arc<AtomicBool>,
 }
 
 impl IMMNotificationClient_Impl for DeviceChanged_Impl {
     /// A device plugged in or out: the bar's device lists follow it.
     fn OnDeviceStateChanged(&self, _id: &PCWSTR, _state: DEVICE_STATE) -> Result<()> {
+        self.devices_changed.store(true, Ordering::Release);
         notify(self.window, self.message);
         Ok(())
     }
@@ -195,6 +197,7 @@ impl IMMNotificationClient_Impl for DeviceChanged_Impl {
     fn OnDefaultDeviceChanged(&self, flow: EDataFlow, role: ERole, _id: &PCWSTR) -> Result<()> {
         if flow == self.flow && role == eConsole {
             self.default_changed.store(true, Ordering::Release);
+            self.devices_changed.store(true, Ordering::Release);
             notify(self.window, self.message);
         }
         Ok(())
@@ -210,6 +213,7 @@ impl IMMNotificationClient_Impl for DeviceChanged_Impl {
 pub struct AudioWatch {
     flow: EDataFlow,
     default_changed: Arc<AtomicBool>,
+    devices_changed: Arc<AtomicBool>,
     enumerator: IMMDeviceEnumerator,
     devices: IMMNotificationClient,
     /// Current default device, its volume control and our callback on it.
@@ -236,6 +240,7 @@ impl AudioWatch {
         // SAFETY: COM is initialized on this thread; the enumerator and the
         // registered client are released in `Drop`.
         let default_changed = Arc::new(AtomicBool::new(false));
+        let devices_changed = Arc::new(AtomicBool::new(false));
         let (enumerator, devices) = unsafe {
             let enumerator: IMMDeviceEnumerator =
                 CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
@@ -244,6 +249,7 @@ impl AudioWatch {
                 message,
                 flow,
                 default_changed: default_changed.clone(),
+                devices_changed: devices_changed.clone(),
             }
             .into();
             enumerator
@@ -254,6 +260,7 @@ impl AudioWatch {
         Some(Self {
             flow,
             default_changed,
+            devices_changed,
             enumerator,
             devices,
             endpoint: None,
@@ -264,6 +271,12 @@ impl AudioWatch {
 
     pub fn take_default_changed(&self) -> bool {
         self.default_changed.swap(false, Ordering::AcqRel)
+    }
+
+    /// Whether a device of this flow was plugged in or out, enabled or
+    /// disabled, or became the default since the last call.
+    pub fn take_devices_changed(&self) -> bool {
+        self.devices_changed.swap(false, Ordering::AcqRel)
     }
 
     /// Current volume of the default device, or `None` without any.

@@ -215,9 +215,11 @@ impl MenuBar {
             mic_target: None,
             wheel_remainder: 0.0,
             wheel_level: None,
+            mic_wheel_level: None,
             touchpad_at: None,
             volume_controls: None,
             mic_controls: None,
+            sound_mic_top: None,
             progress_controls: None,
             progress_timer: false,
             usage_scroll: 0.0,
@@ -569,6 +571,9 @@ impl MenuBar {
         // Its own popup, if open there, and its own pressed button.
         look.panel = self.panel;
         look.held = self.held;
+        // Its own Sound card: the primary's lists are read only when its
+        // own card opens.
+        look.sound = self.sound.clone();
         look.picture = self.picture.as_ref().map(|(file, _)| file.clone());
         look.dim_app = active.is_some_and(|active| active != display);
         // Only the primary bar shows the notices.
