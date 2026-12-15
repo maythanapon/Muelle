@@ -261,6 +261,8 @@ impl MenuBar {
             return self.refresh(gfx);
         };
         look.clock = super::clock::text(look.widgets.clock_format, true);
+        // The countdown changes with it: one redraw for both.
+        look.shutdown = self.shutdown_text();
         self.apply_look(gfx, look)
     }
 

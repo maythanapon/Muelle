@@ -74,23 +74,45 @@ pub fn label(choice: &Choice) -> String {
     }
 }
 
-/// The local time of `deadline`, "22:00".
-pub fn clock_of(deadline: i64) -> String {
-    chrono::DateTime::from_timestamp(deadline, 0).map_or_else(String::new, |time| {
+/// Milliseconds from `uptime_ms` to just after the next whole second.
+pub fn next_tick_ms(uptime_ms: u64) -> u32 {
+    1_000 - (uptime_ms % 1_000) as u32 + 10
+}
+
+/// Whether a tick with `left` seconds to go redraws the bar: each second
+/// while it is shown, unless the seconds clock redraws it anyway; once a
+/// minute while hidden, for the mirrors on other displays.
+pub fn redraw(shown: bool, clock_seconds: bool, left: i64) -> bool {
+    if shown {
+        !clock_seconds
+    } else {
+        left % 60 == 0
+    }
+}
+
+/// The local time of `deadline` (uptime seconds), "22:00".
+pub fn clock_of(deadline: u64) -> String {
+    let at = muelle_shell::scheduled_shutdown::now()
+        + muelle_shell::scheduled_shutdown::remaining(deadline);
+    chrono::DateTime::from_timestamp(at, 0).map_or_else(String::new, |time| {
         time.with_timezone(&chrono::Local)
             .format("%H:%M")
             .to_string()
     })
 }
 
-/// Asks Windows for the shutdown, then shows its countdown.
+/// Asks Windows for the shutdown at `deadline` (Unix seconds), then shows
+/// its countdown.
 pub fn schedule(deadline: i64) {
-    match muelle_shell::scheduled_shutdown::schedule(deadline) {
-        Ok(()) => crate::app::with_app("programar el apagado", |app| {
+    use muelle_shell::scheduled_shutdown as shutdown;
+    let Some(delay) = shutdown::delay_seconds(shutdown::now(), deadline) else {
+        return;
+    };
+    match shutdown::schedule(delay) {
+        Ok(deadline) => crate::app::with_app("programar el apagado", |app| {
             app.show_shutdown(Some(deadline))
         }),
         Err(error) => {
-            // 1190: one is pending already, perhaps set by `shutdown -s`.
             muelle_shell::log::line(&format!("programar el apagado: {error}"));
             crate::shell_work::notify_not_started();
         }
@@ -161,6 +183,23 @@ mod tests {
         let choices = choices(at(20, 40), 0);
         assert_eq!(choices[4].clock.as_deref(), Some("22:00"));
         assert_eq!(choices[4].deadline, 80 * 60);
+    }
+
+    #[test]
+    fn the_tick_lands_just_after_each_whole_second() {
+        assert_eq!(next_tick_ms(5_000), 1_010);
+        assert_eq!(next_tick_ms(5_250), 760);
+        assert_eq!(next_tick_ms(5_999), 11);
+    }
+
+    #[test]
+    fn a_hidden_bar_redraws_the_countdown_once_a_minute_only() {
+        // Shown: every second, unless the seconds clock redraws it anyway.
+        assert!(redraw(true, false, 125));
+        assert!(!redraw(true, true, 125));
+        // Hidden: only on the minute, so mirrors stay close to right.
+        assert!(!redraw(false, false, 125));
+        assert!(redraw(false, false, 120));
     }
 
     #[test]

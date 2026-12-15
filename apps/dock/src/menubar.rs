@@ -1039,8 +1039,8 @@ pub struct MenuBar {
     system_sampler: Option<system_card::SystemSampler>,
     /// Set by the app from its weather forecast.
     rain: Option<muelle_weather::RainSoon>,
-    /// When a scheduled shutdown happens, in Unix seconds.
-    shutdown_at: Option<i64>,
+    /// When a scheduled shutdown happens, in seconds since the PC started.
+    shutdown_at: Option<u64>,
     /// Set on a copy of the bar for another display (see `create_mirror`):
     /// it draws what the primary bar reads and reads nothing itself.
     mirror: Option<Mirror>,

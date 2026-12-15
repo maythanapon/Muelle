@@ -41,9 +41,12 @@ pub(super) fn show(gfx: &Gfx, anchor: POINT, look: crate::appearance::Look, kind
         }
         StatusMenu::Shutdown => {
             let text = strings::text();
-            let Some(deadline) = muelle_shell::scheduled_shutdown::restore() else {
-                // It passed, or was cancelled elsewhere, since the click.
-                with_app("apagado ya no pendiente", |app| app.show_shutdown(None));
+            // The bar's own deadline: the one it shows, even if its file was
+            // lost.
+            let deadline = super::events::with_app_value("apagado pendiente", |app| {
+                Ok(app.menubar.as_ref().and_then(|bar| bar.shutdown_at()))
+            });
+            let Some(deadline) = deadline else {
                 return;
             };
             let header = text

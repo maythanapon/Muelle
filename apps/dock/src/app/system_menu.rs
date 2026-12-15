@@ -93,8 +93,8 @@ pub(crate) struct Request {
     /// The window in front.
     front: isize,
     recent: Vec<String>,
-    /// A scheduled shutdown's deadline, in Unix seconds.
-    shutdown: Option<i64>,
+    /// A scheduled shutdown's deadline, in seconds since the PC started.
+    shutdown: Option<u64>,
 }
 
 /// Something that ends what the user is doing, or pauses it.
@@ -233,7 +233,7 @@ fn label(name: &str) -> String {
     shorten(name, MENU_TITLE_CHARS).replace('&', "&&")
 }
 
-fn main_items(front: Option<&str>, user: &str, shutdown: Option<i64>) -> Vec<MenuItem> {
+fn main_items(front: Option<&str>, user: &str, shutdown: Option<u64>) -> Vec<MenuItem> {
     let text = text();
     let mut items = vec![
         MenuItem::action(ABOUT, text.system_about),
@@ -479,7 +479,7 @@ impl App {
     }
 
     /// Shows a scheduled shutdown's countdown in the menu bar, or ends it.
-    pub(crate) fn show_shutdown(&mut self, deadline: Option<i64>) -> Result<()> {
+    pub(crate) fn show_shutdown(&mut self, deadline: Option<u64>) -> Result<()> {
         match &mut self.menubar {
             Some(bar) => bar.set_shutdown(&self.gfx, deadline),
             None => Ok(()),

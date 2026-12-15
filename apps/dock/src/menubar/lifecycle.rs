@@ -902,17 +902,25 @@ impl MenuBar {
         self.refresh(gfx)
     }
 
-    /// A shutdown scheduled for `deadline` (Unix seconds), or none: the bar
-    /// counts it down each second.
-    pub fn set_shutdown(&mut self, gfx: &Gfx, deadline: Option<i64>) -> Result<()> {
+    /// A shutdown scheduled for `deadline` (seconds since the PC started),
+    /// or none: the bar counts it down each second.
+    pub fn set_shutdown(&mut self, gfx: &Gfx, deadline: Option<u64>) -> Result<()> {
         self.shutdown_at = deadline;
-        // SAFETY: A timer on our own window.
+        self.arm_shutdown_timer();
+        self.refresh(gfx)
+    }
+
+    /// The next tick, just after the next whole second of Windows' timer.
+    fn arm_shutdown_timer(&self) {
+        // SAFETY: A timer on our own window (setting an existing id replaces
+        // it; killing a missing one is harmless).
         unsafe {
-            if deadline.is_some() {
+            if self.shutdown_at.is_some() {
+                let uptime = windows::Win32::System::SystemInformation::GetTickCount64();
                 windows::Win32::UI::WindowsAndMessaging::SetTimer(
                     Some(self.hwnd),
                     super::SHUTDOWN_TIMER,
-                    1_000,
+                    crate::shutdown_later::next_tick_ms(uptime),
                     None,
                 );
             } else {
@@ -922,10 +930,9 @@ impl MenuBar {
                 );
             }
         }
-        self.refresh(gfx)
     }
 
-    pub fn shutdown_at(&self) -> Option<i64> {
+    pub fn shutdown_at(&self) -> Option<u64> {
         self.shutdown_at
     }
 
@@ -934,9 +941,14 @@ impl MenuBar {
         let Some(deadline) = self.shutdown_at else {
             return self.set_shutdown(gfx, None);
         };
-        if deadline <= muelle_shell::scheduled_shutdown::now() {
+        let left = muelle_shell::scheduled_shutdown::remaining(deadline);
+        if left <= 0 {
             muelle_shell::scheduled_shutdown::forget();
             return self.set_shutdown(gfx, None);
+        }
+        self.arm_shutdown_timer();
+        if !crate::shutdown_later::redraw(self.shown(), self.status.clock_seconds, left) {
+            return Ok(());
         }
         let Some(mut look) = self.look.clone() else {
             return self.refresh(gfx);
@@ -947,9 +959,9 @@ impl MenuBar {
 
     pub(super) fn shutdown_text(&self) -> Option<String> {
         self.shutdown_at.map(|deadline| {
-            crate::shutdown_later::countdown_text(
-                deadline - muelle_shell::scheduled_shutdown::now(),
-            )
+            crate::shutdown_later::countdown_text(muelle_shell::scheduled_shutdown::remaining(
+                deadline,
+            ))
         })
     }
 
