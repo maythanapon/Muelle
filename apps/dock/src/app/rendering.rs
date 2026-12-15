@@ -209,10 +209,13 @@ impl App {
     /// another display changes nothing on the bar, and redrawing it took
     /// 25-50 ms of that move.
     pub(super) fn refresh_dock(&mut self) -> Result<()> {
+        super::lifecycle::probe("refresh_dock: begin");
         self.sync_display_apps();
+        super::lifecycle::probe("refresh_dock: sync_display_apps done");
         let monitor = self
             .dock_monitor()
             .context("no se pudo consultar el monitor del dock")?;
+        super::lifecycle::probe("refresh_dock: dock_monitor done");
         if self.config.dock_all_displays
             && !self.config.dock_position_by_display.is_empty()
             && !self
@@ -243,6 +246,7 @@ impl App {
             tiles: self.icon_tiles(),
             entries: self.entries_on_display(monitor.screen),
         };
+        super::lifecycle::probe("refresh_dock: stage key built");
         if self.stage.as_ref().is_some_and(|stage| stage.key == key) {
             self.sync_dock_mirrors(monitor.screen)?;
             return Ok(());
@@ -344,6 +348,7 @@ impl App {
             key.look,
             edge,
         );
+        super::lifecycle::probe("refresh_dock: prepare_assets done");
 
         let magnifier = Magnifier {
             range: RANGE_IN_ICONS * (metrics.icon + metrics.gap),
@@ -515,7 +520,9 @@ impl App {
                     offsets,
                 })
         });
+        super::lifecycle::probe("refresh_dock: Scene::build done");
         self.target.SetRoot(&scene.root)?;
+        super::lifecycle::probe("refresh_dock: SetRoot done");
 
         let (enter, leave) = (px(ENTER_HALO), px(LEAVE_HALO));
         let stage = Stage {
@@ -567,8 +574,10 @@ impl App {
         self.update_smart_hiding()?;
         self.sync_badge_visuals()?;
         self.place_windows()?;
+        super::lifecycle::probe("refresh_dock: place_windows done");
         self.schedule_trim();
         self.render()?;
+        super::lifecycle::probe("refresh_dock: render done");
         // Last: reserving space is a synchronous call to Explorer (40-60 ms
         // measured), and the dock is already on screen meanwhile.
         let automatic = self.config.hides_automatically();
@@ -587,7 +596,9 @@ impl App {
             };
             appbar.reserve(side, reservation, strip);
         }
+        super::lifecycle::probe("refresh_dock: appbar.reserve done");
         self.sync_dock_mirrors(screen)?;
+        super::lifecycle::probe("refresh_dock: sync_dock_mirrors done");
         self.sync_desktop_corner();
         Ok(())
     }

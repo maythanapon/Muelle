@@ -839,9 +839,13 @@ impl App {
     /// Refreshes open windows and recomposes the dock if anything changed.
     pub(super) fn sync(&mut self) -> Result<()> {
         let created = std::mem::take(&mut self.pending_created);
+        super::lifecycle::probe("sync: begin");
         let attention_changed = self.read_windows();
+        super::lifecycle::probe("sync: read_windows done");
         let displays_changed = self.sync_display_apps();
+        super::lifecycle::probe("sync: sync_display_apps done");
         self.sync_preview()?;
+        super::lifecycle::probe("sync: sync_preview done");
         let windows = &self.windows;
         self.last_rects
             .retain(|hwnd, _| windows.iter().any(|window| window.hwnd == *hwnd));

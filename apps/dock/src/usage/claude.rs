@@ -50,6 +50,17 @@ pub(super) fn fetch_claude_at(client: &Client, path: &Path, endpoint: &str) -> P
     else {
         return sign_in();
     };
+    // Claude Code refreshes this token only while it runs from the command
+    // line (not inside Claude Desktop), and Muelle never refreshes it. Sending
+    // it expired only earned 401s and then 429s every 5 minutes, which the
+    // panel showed as "Unavailable" rather than how to get the quota back.
+    if credentials
+        .pointer("/claudeAiOauth/expiresAt")
+        .and_then(Value::as_i64)
+        .is_some_and(|expiry_ms| expiry_ms <= Utc::now().timestamp_millis())
+    {
+        return sign_in();
+    }
     let Ok(response) = client
         .get(endpoint)
         .bearer_auth(token)

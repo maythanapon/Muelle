@@ -7,6 +7,9 @@ use windows::Win32::{
 };
 
 pub(super) const STARTUP_TIMER: usize = super::BACKDROP_STARTUP_TIMER;
+/// Windows counts as just started (logon-time recovery is still useful) for
+/// this long after boot.
+const RECENT_BOOT_MS: u64 = 10 * 60 * 1000;
 #[derive(Default)]
 pub(super) struct StartupRecovery(u8);
 impl StartupRecovery {
@@ -138,6 +141,15 @@ impl App {
 
     pub(super) fn schedule_backdrop_recovery(&mut self) {
         if !muelle_shell::system::host_backdrop_capable() {
+            return;
+        }
+        // These checks repair a surface built before DWM and Explorer finished
+        // starting, which only happens near logon. Started later in the
+        // session, each pass would destroy and rebuild the whole Dock and every
+        // display mirror for nothing (about 0.5-4 s of frozen UI per pass).
+        // SAFETY: `GetTickCount64` has no preconditions.
+        let uptime_ms = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+        if uptime_ms > RECENT_BOOT_MS {
             return;
         }
         if let Some(delay) = self.backdrop_startup.next_delay() {

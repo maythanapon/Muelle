@@ -90,6 +90,105 @@ pub(super) fn roster_from(config: &Config) -> Roster {
     roster
 }
 
+/// The saved settings and the dock's apps, read at startup on a background
+/// thread while graphics start (see `lifecycle::run`). Safe on any thread: it
+/// brings its own COM apartment for a first launch, which reads the Windows
+/// taskbar's pins through the shell.
+pub(super) fn load_settings() -> (Config, Roster) {
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+
+    // SAFETY: Balanced below once every shell object made here is released.
+    // On a thread that already has an apartment it only adds a reference.
+    let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    muelle_config::migrate_legacy_folder();
+    let config = load_config();
+    let roster = roster_from(&config);
+    if com.is_ok() {
+        // SAFETY: Balances the successful CoInitializeEx above.
+        unsafe { CoUninitialize() };
+    }
+    (config, roster)
+}
+
+/// Saved apps that no longer exist: uninstalled, or on a fixed drive that lost
+/// them.
+#[derive(Debug, Default)]
+pub(super) struct MissingApps {
+    pinned: Vec<String>,
+    recent: Vec<String>,
+}
+
+impl MissingApps {
+    /// Checks every app. Each check can touch the disk or the shell, so this is
+    /// slow at sign-in.
+    fn find(pinned: Vec<String>, recent: &[String]) -> Self {
+        Self {
+            pinned: pinned.into_iter().filter(|id| !app_exists(id)).collect(),
+            recent: recent.iter().filter(|id| !app_exists(id)).cloned().collect(),
+        }
+    }
+}
+
+/// What startup checks off the UI thread, for [`App::apply_startup_checks`].
+struct StartupChecks {
+    missing: MissingApps,
+    taskbar_pins: Option<Vec<String>>,
+}
+
+static STARTUP_CHECKS: std::sync::Mutex<Option<StartupChecks>> = std::sync::Mutex::new(None);
+
+/// Checks, on a background thread, which saved apps were uninstalled and what
+/// is pinned on the Windows taskbar, then posts `message` to `window`. Both
+/// read the disk and resolve shortcuts through the shell: 0.2-0.6 s at sign-in
+/// that used to come before the dock's first frame. If the thread cannot
+/// start, checks here instead.
+pub(super) fn check_startup_apps(
+    window: windows::Win32::Foundation::HWND,
+    message: u32,
+    pinned: Vec<String>,
+    recent: Vec<String>,
+) {
+    use windows::Win32::{
+        Foundation::{HWND, LPARAM, WPARAM},
+        System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
+        UI::WindowsAndMessaging::PostMessageW,
+    };
+
+    fn check(pinned: Vec<String>, recent: &[String]) -> StartupChecks {
+        StartupChecks {
+            missing: MissingApps::find(pinned, recent),
+            taskbar_pins: taskbar_pins_if_readable(),
+        }
+    }
+    fn deliver(window: HWND, message: u32, checks: StartupChecks) {
+        if let Ok(mut slot) = STARTUP_CHECKS.lock() {
+            *slot = Some(checks);
+        }
+        // SAFETY: Posting fails harmlessly if the window is already gone.
+        let _ = unsafe { PostMessageW(Some(window), message, WPARAM(0), LPARAM(0)) };
+    }
+
+    // The thread only posts to the handle; it does not touch the window.
+    let raw = window.0 as isize;
+    let (thread_pinned, thread_recent) = (pinned.clone(), recent.clone());
+    let spawned = std::thread::Builder::new()
+        .name("muelle-startup-checks".into())
+        .spawn(move || {
+            // SAFETY: This thread owns its apartment; it is balanced below,
+            // after every shell object the checks made is released.
+            let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+            let checks = check(thread_pinned, &thread_recent);
+            if com.is_ok() {
+                // SAFETY: Balances the successful CoInitializeEx above.
+                unsafe { CoUninitialize() };
+            }
+            deliver(HWND(raw as *mut _), message, checks);
+        });
+    if spawned.is_err() {
+        deliver(window, message, check(pinned, &recent));
+    }
+}
+
 pub(super) fn save_settings(roster: &Roster, config: &Config) {
     if let Err(error) = save_dock_config(&muelle_config::default_path(), roster, config, false) {
         eprintln!("muelle: {error}");
@@ -304,7 +403,13 @@ impl App {
     /// is checked once. `pruned` says whether that prune changed anything
     /// still unsaved.
     pub(super) fn apply_taskbar_pins(&mut self, pruned: bool) -> Result<()> {
-        let Some(current) = taskbar_pins_if_readable() else {
+        self.apply_read_taskbar_pins(pruned, taskbar_pins_if_readable())
+    }
+
+    /// `apply_taskbar_pins` with Windows' pinned list already read, as the
+    /// startup checks do off the UI thread.
+    fn apply_read_taskbar_pins(&mut self, pruned: bool, current: Option<Vec<String>>) -> Result<()> {
+        let Some(current) = current else {
             if pruned {
                 save_settings(&self.roster, &self.config);
                 return self.refresh();
@@ -347,26 +452,33 @@ impl App {
     /// the Windows taskbar drops them: pinned apps (in groups too) and recent
     /// apps (issue #25). Returns whether anything changed.
     pub(super) fn prune_missing_apps(&mut self) -> bool {
-        let missing: Vec<String> = self
-            .roster
-            .pinned_apps()
-            .into_iter()
-            .filter(|id| !app_exists(id))
-            .collect();
-        for id in &missing {
+        let missing = MissingApps::find(self.roster.pinned_apps(), self.roster.recent());
+        self.forget_missing(&missing)
+    }
+
+    /// Removes the apps `missing` lists. Returns whether anything changed.
+    fn forget_missing(&mut self, missing: &MissingApps) -> bool {
+        for id in &missing.pinned {
             self.roster.unpin(id);
         }
-        let gone: Vec<String> = self
-            .roster
-            .recent()
-            .iter()
-            .filter(|id| !app_exists(id))
-            .cloned()
-            .collect();
-        for id in &gone {
+        for id in &missing.recent {
             self.roster.forget_recent(id);
         }
-        !missing.is_empty() || !gone.is_empty()
+        !missing.pinned.is_empty() || !missing.recent.is_empty()
+    }
+
+    /// Applies what [`check_startup_apps`] found: the uninstalled apps leave
+    /// the dock and the pins changed on the Windows taskbar while Muelle was
+    /// closed come in, as `sync_taskbar_pins` would.
+    pub(super) fn apply_startup_checks(&mut self) -> Result<()> {
+        let Some(checks) = STARTUP_CHECKS.lock().ok().and_then(|mut slot| slot.take()) else {
+            return Ok(());
+        };
+        super::lifecycle::probe("startup checks arrived");
+        let pruned = self.forget_missing(&checks.missing);
+        let applied = self.apply_read_taskbar_pins(pruned, checks.taskbar_pins);
+        super::lifecycle::probe("startup checks applied");
+        applied
     }
 
     pub(super) fn toggle_hiding(&mut self) -> Result<()> {
@@ -394,6 +506,7 @@ impl App {
                 self.config.menu_bar && self.config.menu_bar_island_ai_notices,
             );
         }
+        super::lifecycle::probe("menubar apply: claude sync_settings done");
         let widgets = MenuBarWidgets {
             island_style: self.config.menu_bar_island_style,
             island_hover_expand: self.config.menu_bar_island_hover_expand,
@@ -445,14 +558,19 @@ impl App {
             )
             .inspect_err(|error| eprintln!("muelle: barra superior: {error:#}"))
             .ok();
+            super::lifecycle::probe("menubar apply: MenuBar::create done");
         }
         if let Some(bar) = &mut self.menubar {
             bar.set_clock_target(self.config.menu_bar_clock_target.as_deref());
+            let pr = |l: &str| super::lifecycle::probe(&format!("menubar apply: {l}"));
             let applied = bar
                 .set_auto_hide(self.config.menu_bar_auto_hide)
                 .and_then(|()| bar.set_smart_hide(self.config.menu_bar_smart_hide))
+                .inspect(|()| pr("hide set"))
                 .and_then(|()| bar.set_usage_enabled(&self.gfx, self.config.ai_usage))
+                .inspect(|()| pr("usage set"))
                 .and_then(|()| bar.set_media_enabled(&self.gfx, self.config.menu_bar_music))
+                .inspect(|()| pr("media set"))
                 .and_then(|()| {
                     bar.set_local_music(
                         &self.gfx,
@@ -460,7 +578,9 @@ impl App {
                         self.config.menu_bar_music_folder.as_deref(),
                     )
                 })
+                .inspect(|()| pr("local music set"))
                 .and_then(|()| bar.set_widgets(&self.gfx, widgets))
+                .inspect(|()| pr("widgets set"))
                 .and_then(|()| {
                     let picture = self
                         .config
@@ -469,11 +589,13 @@ impl App {
                         .filter(|_| self.config.menu_bar_icon == MenuBarIcon::Custom);
                     bar.set_picture(&self.gfx, picture)
                 })
+                .inspect(|()| pr("picture set"))
                 .and_then(|()| {
                     let covered = primary_monitor()
                         .is_some_and(|monitor| tracker::foreground_is_fullscreen(monitor.screen));
                     bar.set_visible(!covered)
                 })
+                .inspect(|()| pr("visible set"))
                 .and_then(|()| {
                     bar.set_accessories_enabled(&self.gfx, self.config.accessory_battery)
                 });
@@ -481,15 +603,28 @@ impl App {
                 eprintln!("muelle: barra superior: {error:#}");
             }
         }
+        super::lifecycle::probe("menubar apply: setters done");
         self.sync_menu_bar_displays();
+        super::lifecycle::probe("menubar apply: sync_menu_bar_displays done");
         self.apply_edge_settings();
+        super::lifecycle::probe("menubar apply: apply_edge_settings done");
     }
 
     /// Copies of the menu bar on the other displays, when chosen; run again
     /// when the displays change.
     pub(super) fn sync_menu_bar_displays(&mut self) {
-        let Some(bar) = &mut self.menubar else {
+        // Startup adds the copies one per message (`App::start_menu_bar`).
+        if super::lifecycle::MENU_BAR_STAGED.load(std::sync::atomic::Ordering::Relaxed) {
             return;
+        }
+        self.sync_menu_bar_displays_up_to(usize::MAX);
+    }
+
+    /// Like `sync_menu_bar_displays`, but makes at most `limit` copies;
+    /// returns whether displays were left without one.
+    pub(super) fn sync_menu_bar_displays_up_to(&mut self, limit: usize) -> bool {
+        let Some(bar) = &mut self.menubar else {
+            return false;
         };
         let primary = primary_monitor().map(|monitor| monitor.screen);
         let displays: Vec<_> = if self.config.menu_bar_all_displays {
@@ -500,9 +635,12 @@ impl App {
         } else {
             Vec::new()
         };
-        if let Err(error) = bar.set_displays(&self.gfx, &displays) {
+        let more = displays.len() > limit;
+        let displays = &displays[..displays.len().min(limit)];
+        if let Err(error) = bar.set_displays(&self.gfx, displays) {
             muelle_shell::log::line(&format!("barra superior en otras pantallas: {error:#}"));
         }
+        more
     }
 
     /// Shows the name of the app in front, as the macOS menu bar does.
@@ -512,6 +650,7 @@ impl App {
         if self.menubar.is_none() || self.menu_open {
             return Ok(());
         }
+        super::lifecycle::probe("update_menu_bar_app: begin");
         let front = tracker::foreground_window();
         let id = self
             .windows
@@ -542,7 +681,9 @@ impl App {
             .map(|monitor| monitor.screen);
         match &mut self.menubar {
             Some(bar) => {
+                super::lifecycle::probe("update_menu_bar_app: before set_app_name");
                 bar.set_app_name(&self.gfx, name)?;
+                super::lifecycle::probe("update_menu_bar_app: set_app_name done");
                 bar.set_active_display(&self.gfx, display)
             }
             None => Ok(()),

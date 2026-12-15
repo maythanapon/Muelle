@@ -130,8 +130,14 @@ fn take_over_taskbars(bars: &[HWND], file: &std::path::Path) -> bool {
         }
     }
     remember(preference);
-    if !autohide && !set_autohide(true) {
-        return false;
+    if !autohide {
+        // Switching auto-hide on reflows every display's work area; at startup
+        // it waits to land with the bars' reservations (see `appbar`), not in
+        // the middle of the menu bar creating its windows.
+        crate::appbar::wait_reservation_gate();
+        if !set_autohide(true) {
+            return false;
+        }
     }
     let mut hidden = true;
     for &hwnd in bars {
@@ -409,6 +415,7 @@ fn set_autohide(enabled: bool) -> bool {
     );
     // SAFETY: Same as above.
     unsafe { SHAppBarMessage(ABM_SETSTATE, &mut data) };
+    crate::log::line(&format!("[taskbar] SETSTATE autohide={enabled}"));
     // SETSTATE always returns TRUE; only GETSTATE verifies the preference.
     autohide_enabled() == Some(enabled)
 }

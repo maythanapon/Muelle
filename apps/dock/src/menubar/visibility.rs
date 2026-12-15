@@ -711,12 +711,17 @@ impl MenuBar {
         // windows.
         let strip = if self.reserves() { bar_height } else { 0 };
         if let Some(appbar) = &mut self.appbar {
+            // Held back until `App::start_menu_bar` opens the gate, with
+            // every bar's window already on screen.
             appbar.reserve(Edge::Top, bounds, strip);
         }
         // Hidden, the bar keeps no window on screen, not even a thin strip:
         // a strip along the top edge took the clicks meant for the close
         // button of maximized windows and for browser tabs. The edge watcher
         // watches the pointer instead.
+        if on_screen {
+            crate::app::startup_cloak(self.hwnd);
+        }
         let show = if on_screen {
             SWP_SHOWWINDOW
         } else {
@@ -724,17 +729,24 @@ impl MenuBar {
         };
         let scale = self.scale;
         let window_height = self.visual_height.max((WINDOW_HEIGHT * scale) as i32);
+        let zone = RECT {
+            bottom: bounds.top + window_height,
+            ..bounds
+        };
+        let placed = crate::app::already_placed(self.hwnd, zone, on_screen);
         // SAFETY: Our own live window.
         unsafe {
-            SetWindowPos(
-                self.hwnd,
-                Some(HWND_TOPMOST),
-                bounds.left,
-                bounds.top,
-                bounds.right - bounds.left,
-                window_height,
-                SWP_NOACTIVATE | show,
-            )?;
+            if !placed {
+                SetWindowPos(
+                    self.hwnd,
+                    Some(HWND_TOPMOST),
+                    bounds.left,
+                    bounds.top,
+                    bounds.right - bounds.left,
+                    window_height,
+                    SWP_NOACTIVATE | show,
+                )?;
+            }
             let size = (bounds.right - bounds.left, self.visual_height);
             if self.region != size {
                 let region = CreateRectRgn(0, 0, size.0, size.1);
@@ -765,7 +777,8 @@ impl MenuBar {
         }
         edge_watch::set_menu_bar(self.hwnd, (self.visible && hidden).then_some(bounds));
         self.release_music_if_hidden();
-        self.sync_outside_click_hook()
+        let r = self.sync_outside_click_hook();
+        r
     }
 
     /// The edge watcher has verified the pointer's dwell on this bar.
