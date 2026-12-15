@@ -22,7 +22,7 @@ use windows::{
                 IAudioEndpointVolumeCallback_Impl,
             },
             IMMDeviceEnumerator, IMMNotificationClient, IMMNotificationClient_Impl,
-            MMDeviceEnumerator, eConsole, eRender,
+            MMDeviceEnumerator, eCapture, eConsole, eRender,
         },
         System::{
             Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree},
@@ -173,11 +173,14 @@ impl IAudioEndpointVolumeCallback_Impl for VolumeChanged_Impl {
 struct DeviceChanged {
     window: isize,
     message: u32,
+    flow: EDataFlow,
     default_changed: Arc<AtomicBool>,
 }
 
 impl IMMNotificationClient_Impl for DeviceChanged_Impl {
+    /// A device plugged in or out: the bar's device lists follow it.
     fn OnDeviceStateChanged(&self, _id: &PCWSTR, _state: DEVICE_STATE) -> Result<()> {
+        notify(self.window, self.message);
         Ok(())
     }
 
@@ -190,7 +193,7 @@ impl IMMNotificationClient_Impl for DeviceChanged_Impl {
     }
 
     fn OnDefaultDeviceChanged(&self, flow: EDataFlow, role: ERole, _id: &PCWSTR) -> Result<()> {
-        if flow == eRender && role == eConsole {
+        if flow == self.flow && role == eConsole {
             self.default_changed.store(true, Ordering::Release);
             notify(self.window, self.message);
         }
@@ -202,8 +205,10 @@ impl IMMNotificationClient_Impl for DeviceChanged_Impl {
     }
 }
 
-/// The default speakers' volume, followed across device changes.
+/// The default speakers' (or microphone's) volume, followed across device
+/// changes.
 pub struct AudioWatch {
+    flow: EDataFlow,
     default_changed: Arc<AtomicBool>,
     enumerator: IMMDeviceEnumerator,
     devices: IMMNotificationClient,
@@ -214,9 +219,20 @@ pub struct AudioWatch {
 }
 
 impl AudioWatch {
-    /// Must be created on a thread with COM initialized (the UI thread).
+    /// The default speakers. Must be created on a thread with COM
+    /// initialized (the UI thread).
     #[must_use]
     pub fn new(window: isize, message: u32) -> Option<Self> {
+        Self::watch(window, message, eRender)
+    }
+
+    /// The default microphone, as `new` follows the speakers.
+    #[must_use]
+    pub fn input(window: isize, message: u32) -> Option<Self> {
+        Self::watch(window, message, eCapture)
+    }
+
+    fn watch(window: isize, message: u32, flow: EDataFlow) -> Option<Self> {
         // SAFETY: COM is initialized on this thread; the enumerator and the
         // registered client are released in `Drop`.
         let default_changed = Arc::new(AtomicBool::new(false));
@@ -226,6 +242,7 @@ impl AudioWatch {
             let devices: IMMNotificationClient = DeviceChanged {
                 window,
                 message,
+                flow,
                 default_changed: default_changed.clone(),
             }
             .into();
@@ -235,6 +252,7 @@ impl AudioWatch {
             (enumerator, devices)
         };
         Some(Self {
+            flow,
             default_changed,
             enumerator,
             devices,
@@ -248,7 +266,7 @@ impl AudioWatch {
         self.default_changed.swap(false, Ordering::AcqRel)
     }
 
-    /// Current volume of the default speakers, or `None` without any.
+    /// Current volume of the default device, or `None` without any.
     pub fn volume(&mut self) -> Option<Volume> {
         self.follow_default();
         let (_, endpoint, _) = self.endpoint.as_ref()?;
@@ -307,7 +325,7 @@ impl AudioWatch {
         // SAFETY: COM calls on live objects; the id string is freed with
         // CoTaskMemFree as the API requires.
         unsafe {
-            let Ok(device) = self.enumerator.GetDefaultAudioEndpoint(eRender, eConsole) else {
+            let Ok(device) = self.enumerator.GetDefaultAudioEndpoint(self.flow, eConsole) else {
                 self.unbind();
                 return;
             };
@@ -522,6 +540,18 @@ mod tests {
         unsafe {
             let _ = DestroyWindow(window);
         }
+    }
+
+    #[test]
+    #[ignore = "Live Core Audio, read-only"]
+    fn input_watch_reads_the_default_microphone_without_changing_it() {
+        use crate::audio_devices::{Flow, devices};
+        use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+        // SAFETY: Initializes COM for this test thread only.
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let mut watch = super::AudioWatch::input(0, 0).expect("input watch");
+        let microphone = devices(Flow::Input).into_iter().any(|device| device.default);
+        assert_eq!(watch.volume().is_some(), microphone);
     }
 }
 
