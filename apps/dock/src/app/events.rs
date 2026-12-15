@@ -36,7 +36,7 @@ use super::{
     MENU_BAR_START, Outside, PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMEAUTOMATIC,
     PBT_POWERSETTINGCHANGE, PINS_CHANGED, PINS_DELAY_MS, PINS_TIMER, PREVIEW_TIMER,
     REFRESH_DELAY_MS, REFRESH_TIMER, SHELL_HOOK, SPI_SETWORKAREA, SPRING_TIMER, START_FROM_KEY,
-    SWITCHER_TIMER, SYNC_DELAY_MS, SYNC_TIMER, TASKBAR_CREATED, TASKBAR_DELAY_MS,
+    SWITCHER_TIMER, SYNC_DELAY_MS, SYNC_TIMER, Surface, TASKBAR_CREATED, TASKBAR_DELAY_MS,
     TASKBAR_PREFS_CHANGED, TASKBAR_TAKEN, TASKBAR_TIMER, TRIM_TIMER, UPDATE_TIMER, WELCOME_TIMER,
     WM_MOUSELEAVE, WM_POWERBROADCAST, app_busy,
     feedback::query_bin_in_background,
@@ -883,7 +883,7 @@ pub(super) unsafe extern "system" fn wndproc(
             // ReleaseCapture posts this too. A newer press may already
             // own capture by the time the deferred cancellation runs.
             if unsafe { GetCapture() } != hwnd {
-                with_app("arrastre", App::cancel_drag);
+                with_app("arrastre", |app| app.cancel_drag_on(Surface::Main));
             }
         }
         WM_TIMER if w.0 == DRAG_TIMER => with_app_then("arrastre", App::poll_drag),

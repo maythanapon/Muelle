@@ -17,7 +17,7 @@ use windows::Win32::{
 
 use super::{
     App, DRAG_POLL_MS, DRAG_TIMER, Entry, HIDE_DELAY_MS, HIDE_TIMER, LEAVE_HALO, LEAVE_RECHECK_MS,
-    LEAVE_TIMER, Outside, Press, Role,
+    LEAVE_TIMER, Outside, Press, Role, Surface,
     preferences::{explorer_id, save_settings},
     window_of,
 };
@@ -90,7 +90,7 @@ impl App {
             return Ok(());
         };
         let (along, _) = stage.to_dock(point);
-        if self.update_drag(point) {
+        if self.update_drag(Surface::Main, point) {
             self.cursor = along;
             return self.drag_to(point);
         }
@@ -237,7 +237,7 @@ impl App {
         {
             self.stop_drag_input();
         }
-        if !self.hovering || self.drag.is_some() || self.drag_over || self.menu_open {
+        if !self.hovering || self.dragging_on(Surface::Main) || self.drag_over || self.menu_open {
             return Ok(());
         }
         self.hovering = false;
@@ -281,23 +281,39 @@ impl App {
         let Some(at) = self.pointer_at_click()? else {
             return Ok(());
         };
-        let Some(entry) = self.hovered.and_then(|index| self.entries.get(index)) else {
+        let Some(entry) = self
+            .hovered
+            .and_then(|index| self.entries.get(index))
+            .cloned()
+        else {
             return Ok(());
         };
+        self.hold_press(Surface::Main, &entry, at);
+        Ok(())
+    }
+
+    /// A press on `entry` of the Dock `on`, which a release clicks or a move
+    /// turns into a drag.
+    pub(super) fn hold_press(&mut self, on: Surface, entry: &Entry, at: POINT) {
         let draggable = self.is_draggable(entry);
-        self.press = entry.id.clone().map(|id| Press { id, at, draggable });
+        self.press = entry.id.clone().map(|id| Press {
+            id,
+            at,
+            draggable,
+            on,
+        });
         if self.press.is_some() {
             // Capture is best effort: this non-activating window also polls
             // until release, including when the pointer leaves the dock.
             // Fixed icons need the same release/cancel path: otherwise a
             // button-up outside the dock can leave a press holding it open.
-            // SAFETY: Both calls target our window on its owning thread.
+            // The poll runs on the main Dock's window for every Dock.
+            // SAFETY: Both calls target our windows on their owning thread.
             unsafe {
-                SetCapture(self.input);
+                SetCapture(self.input_on(on));
                 SetTimer(Some(self.input), DRAG_TIMER, DRAG_POLL_MS, None);
             }
         }
-        Ok(())
     }
 
     /// Button messages can arrive before a coalesced WM_MOUSEMOVE. Resolve
@@ -328,8 +344,8 @@ impl App {
             && !self.windows.iter().any(|window| window.hwnd == front)
     }
 
-    pub(super) fn leave_if_outside(&mut self, point: POINT) -> Result<()> {
-        let Some(stage) = &self.stage else {
+    pub(super) fn leave_if_outside(&mut self, on: Surface, point: POINT) -> Result<()> {
+        let Some((stage, _, _)) = self.dock_on(on) else {
             return Ok(());
         };
         let zone = stage.hover_zone;
@@ -337,10 +353,10 @@ impl App {
             && point.x < zone.right
             && point.y >= zone.top
             && point.y < zone.bottom;
-        if inside {
-            Ok(())
-        } else {
-            self.on_mouse_leave()
+        match (inside, on) {
+            (true, _) => Ok(()),
+            (false, Surface::Main) => self.on_mouse_leave(),
+            (false, Surface::Mirror(hwnd)) => self.mirror_mouse_leave(hwnd),
         }
     }
 

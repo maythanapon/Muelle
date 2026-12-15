@@ -3,13 +3,18 @@
 use std::time::Instant;
 
 use anyhow::Result;
-use muelle_core::{bounce, layout::Rect, magnify::magnify, roster::is_separator_id};
+use muelle_core::{
+    bounce,
+    layout::Rect,
+    magnify::magnify,
+    roster::{Roster, is_separator_id},
+};
 use muelle_shell::{
     files, pins,
     tracker::{self, normalize_id},
 };
 use windows::Win32::{
-    Foundation::{LPARAM, POINT, WPARAM},
+    Foundation::{HWND, LPARAM, POINT, WPARAM},
     System::Ole::DROPEFFECT,
     UI::{
         Input::KeyboardAndMouse::{GetAsyncKeyState, GetCapture, ReleaseCapture, VK_ESCAPE},
@@ -20,8 +25,8 @@ use windows::Win32::{
 };
 
 use super::{
-    App, DRAG_TIMER, DROP_RUN, Dragging, DropAction, HIDE_DELAY_MS, HIDE_TIMER, MERGE_SIDE,
-    Outside, REMOVE_DISTANCE, Role, SPRING_DELAY_MS, SPRING_TIMER,
+    App, DRAG_TIMER, DROP_RUN, Dragging, DropAction, Entry, HIDE_DELAY_MS, HIDE_TIMER, MERGE_SIDE,
+    Outside, Press, REMOVE_DISTANCE, Role, SPRING_DELAY_MS, SPRING_TIMER, Stage, Surface,
     input::{group_is_foreground, primary_button_down},
     preferences::{explorer_id, save_settings},
     window_of,
@@ -32,12 +37,143 @@ pub(super) fn group_drop_contains(rect: &Rect, x: f32, y: f32) -> bool {
     x >= rect.x + side && x <= rect.x + rect.width - side && y >= rect.y && y < rect.y + rect.height
 }
 
+/// Where a dragged icon is, in the coordinates of the Dock it is dragged on.
+pub(super) struct DragSpot {
+    /// Along the dock, as `App::cursor`.
+    pub(super) cursor: f32,
+    /// Across the dock: negative away from the screen edge.
+    pub(super) across: f32,
+    pub(super) icon: f32,
+    pub(super) max_scale: f32,
+    pub(super) gap: f32,
+}
+
+/// What moving the dragged icon to a spot does to the Dock.
+#[derive(Debug, PartialEq)]
+pub(super) enum DragStep {
+    /// Held well off the dock: released there, the pin leaves the dock.
+    Remove,
+    /// Off the dock, where releasing changes nothing.
+    Away,
+    /// Over the middle of another pinned app or group, which it would join.
+    Merge(String),
+    /// The order already matches: only the picture follows the pointer.
+    Stay,
+    /// An open app moves among the open apps, before this one (or last).
+    MoveRunning(Option<String>),
+    /// Pinned (or kept pinned) before this one, or last.
+    Pin(Option<String>),
+}
+
+/// Decides what dragging `id` to `spot` does, given the Dock's `entries` and
+/// their magnified `rects`. Shared by the main Dock and its mirrors, which
+/// differ only in their stage.
+/// Held over the middle of another pinned app or a group, the dragged app
+/// would join it in a group instead (see `MERGE_SIDE`).
+pub(super) fn plan_drag(
+    roster: &Roster,
+    explorer: &str,
+    id: &str,
+    from_group: bool,
+    entries: &[Entry],
+    rects: &[Rect],
+    spot: &DragSpot,
+) -> DragStep {
+    let pinned = roster.is_pinned(id);
+    let group = roster.is_group(id);
+    let separator = is_separator_id(id);
+    let cursor = spot.cursor;
+    let above = spot.across < -spot.icon * (spot.max_scale - 1.0 + REMOVE_DISTANCE);
+    // A group never leaves the dock this way (it can be ungrouped from
+    // its menu), and an app taken out of a group stays in the dock,
+    // where it was last placed, wherever it is released.
+    if pinned && above && !group && !from_group {
+        return DragStep::Remove;
+    }
+    if above && from_group {
+        return DragStep::Away;
+    }
+
+    let rise = spot.icon * (spot.max_scale - 1.0);
+    let in_dock = spot.across >= -rise;
+    if !group && !separator && in_dock {
+        let merge = entries
+            .iter()
+            .zip(rects)
+            .find(|(entry, rect)| {
+                matches!(entry.role, Role::App | Role::Group)
+                    && entry.id.as_ref().is_some_and(|other| {
+                        other != id && other != explorer && roster.is_pinned(other)
+                    })
+                    && group_drop_contains(rect, cursor, spot.across)
+            })
+            .and_then(|(entry, _)| entry.id.clone());
+        if let Some(merge) = merge {
+            return DragStep::Merge(merge);
+        }
+    }
+
+    let mut before = None;
+    let mut pinned_end = f32::MIN;
+    let mut running_before = None;
+    let mut running_end = f32::MIN;
+    for (entry, rect) in entries.iter().zip(rects) {
+        let Some(other) = entry.id.as_deref() else {
+            continue;
+        };
+        if !matches!(entry.role, Role::App | Role::Group | Role::Separator) {
+            continue;
+        }
+        let ahead = rect.x + rect.width / 2.0 > cursor;
+        if roster.is_pinned(other) {
+            if other != id {
+                pinned_end = rect.x + rect.width;
+                if other != explorer && ahead && before.is_none() {
+                    before = Some(other);
+                }
+            }
+        } else if entry.running {
+            running_end = rect.x + rect.width;
+            if other != id && ahead && running_before.is_none() {
+                running_before = Some(other);
+            }
+        }
+    }
+    if !pinned {
+        if !in_dock {
+            return DragStep::Stay;
+        }
+        // Moving among open apps keeps the icon unpinned. Explorer still
+        // marks the end of the pinned section when it is the only pin.
+        if before.is_none() && cursor > pinned_end + spot.gap {
+            if cursor <= running_end + spot.gap {
+                return DragStep::MoveRunning(running_before.map(str::to_owned));
+            }
+            return DragStep::Stay;
+        }
+    }
+
+    let list = roster.pinned();
+    let current = list
+        .iter()
+        .position(|pinned| pinned == id)
+        .map(|index| list.get(index + 1).map(String::as_str));
+    if current == Some(before) {
+        return DragStep::Stay;
+    }
+    DragStep::Pin(before.map(str::to_owned))
+}
+
 impl App {
-    /// Starts a drag once the cursor moves past the system drag threshold.
-    /// Returns `true` while a drag is in progress.
-    pub(super) fn update_drag(&mut self, point: POINT) -> bool {
+    /// Starts a drag on `on` once the cursor moves past the system drag
+    /// threshold from a press there. Returns `true` while a drag is in
+    /// progress on that Dock.
+    pub(super) fn update_drag(&mut self, on: Surface, point: POINT) -> bool {
         if self.drag.is_none()
-            && let Some(press) = self.press.as_ref().filter(|press| press.draggable)
+            && let Some(press) = self
+                .press
+                .as_ref()
+                .filter(|press| press.draggable && press.on == on)
             && primary_button_down()
         {
             // SAFETY: Read-only query.
@@ -49,6 +185,7 @@ impl App {
                 self.close_preview();
                 self.drag = Some(Dragging {
                     id,
+                    on,
                     point,
                     removing: false,
                     merge: None,
@@ -56,115 +193,142 @@ impl App {
                 });
             }
         }
-        self.drag.is_some()
+        self.dragging_on(on)
     }
 
-    /// Moves the dragged icon and reorders apps live.
-    /// Held over the middle of another pinned app or a group, the dragged
-    /// app would join it in a group instead (see `MERGE_SIDE`).
+    /// Whether an icon is being dragged on `on`.
+    pub(super) fn dragging_on(&self, on: Surface) -> bool {
+        self.drag.as_ref().is_some_and(|drag| drag.on == on)
+    }
+
+    /// The Dock a press or a drag is on, if there is one.
+    pub(super) fn held_surface(&self) -> Option<Surface> {
+        self.drag
+            .as_ref()
+            .map(|drag| drag.on)
+            .or_else(|| self.press.as_ref().map(|press| press.on))
+    }
+
+    /// The stage, pointer position along it and magnification of a Dock.
+    pub(super) fn dock_on(&self, on: Surface) -> Option<(&Stage, f32, f32)> {
+        match on {
+            Surface::Main => Some((self.stage.as_ref()?, self.cursor, self.amount.value)),
+            Surface::Mirror(hwnd) => {
+                let mirror = self.dock_mirrors.iter().find(|m| m.input == hwnd)?;
+                Some((mirror.stage.as_ref()?, mirror.cursor, mirror.amount.value))
+            }
+        }
+    }
+
+    /// The window that takes a Dock's mouse input.
+    pub(super) fn input_on(&self, on: Surface) -> HWND {
+        match on {
+            Surface::Main => self.input,
+            Surface::Mirror(hwnd) => hwnd,
+        }
+    }
+
+    fn set_cursor_on(&mut self, on: Surface, cursor: f32) {
+        match on {
+            Surface::Main => self.cursor = cursor,
+            Surface::Mirror(hwnd) => {
+                if let Some(mirror) = self.dock_mirrors.iter_mut().find(|m| m.input == hwnd) {
+                    mirror.cursor = cursor;
+                }
+            }
+        }
+    }
+
+    /// Repaints the Dock `on`, with the drag if it is there.
+    pub(super) fn render_on(&mut self, on: Surface) -> Result<()> {
+        match on {
+            Surface::Main => self.render(),
+            Surface::Mirror(hwnd) => {
+                let drag = self.drag.as_ref();
+                match self.dock_mirrors.iter_mut().find(|m| m.input == hwnd) {
+                    Some(mirror) => mirror.render(drag),
+                    None => Ok(()),
+                }
+            }
+        }
+    }
+
+    /// Rebuilds every Dock after the order changed, then repaints `on` with
+    /// the drag: a mirror whose icons did not change is not redrawn by the
+    /// rebuild.
+    fn refresh_on(&mut self, on: Surface) -> Result<()> {
+        self.refresh()?;
+        match on {
+            Surface::Main => Ok(()),
+            Surface::Mirror(_) => self.render_on(on),
+        }
+    }
+
+    /// The pointer moved over the Dock `on`, or while it holds the mouse.
+    pub(super) fn pointer_moved_on(&mut self, on: Surface) -> Result<()> {
+        match on {
+            Surface::Main => self.on_mouse_move(),
+            Surface::Mirror(hwnd) => self.mirror_mouse_move(hwnd),
+        }
+    }
+
+    /// Moves the dragged icon and reorders apps live, on whichever Dock it
+    /// is dragged.
     pub(super) fn drag_to(&mut self, point: POINT) -> Result<()> {
-        let (Some(stage), Some(drag)) = (&self.stage, &mut self.drag) else {
+        let Some(drag) = &self.drag else {
             return Ok(());
         };
-        drag.point = point;
+        let on = drag.on;
+        let Some((stage, _, amount)) = self.dock_on(on) else {
+            return Ok(());
+        };
+        let (cursor, across) = stage.to_dock(point);
+        let state = magnify(&stage.layout, cursor, amount, &stage.magnifier);
+        let spot = DragSpot {
+            cursor,
+            across,
+            icon: stage.icon,
+            max_scale: stage.magnifier.max_scale,
+            gap: stage.gap,
+        };
+        let step = plan_drag(
+            &self.roster,
+            &explorer_id(),
+            &drag.id,
+            drag.from_group,
+            &stage.key.entries,
+            &state.rects,
+            &spot,
+        );
+        let id = drag.id.clone();
+        self.set_cursor_on(on, cursor);
+        if let Some(drag) = &mut self.drag {
+            drag.point = point;
+            drag.removing = step == DragStep::Remove;
+            drag.merge = match &step {
+                DragStep::Merge(target) => Some(target.clone()),
+                _ => None,
+            };
+        }
         if let Some(ghost) = &self.ghost {
             ghost.move_to(point);
         }
-        let id = drag.id.clone();
-        let pinned = self.roster.is_pinned(&id);
-        let group = self.roster.is_group(&id);
-        let separator = is_separator_id(&id);
-        // How far the pointer is from the dock, away from the screen edge.
-        let (_, across) = stage.to_dock(point);
-        let above = across < -stage.icon * (stage.magnifier.max_scale - 1.0 + REMOVE_DISTANCE);
-        // A group never leaves the dock this way (it can be ungrouped from
-        // its menu), and an app taken out of a group stays in the dock,
-        // where it was last placed, wherever it is released.
-        drag.removing = pinned && above && !group && !drag.from_group;
-        drag.merge = None;
-        if drag.removing || (above && drag.from_group) {
-            return self.render();
-        }
-
-        let state = magnify(
-            &stage.layout,
-            self.cursor,
-            self.amount.value,
-            &stage.magnifier,
-        );
-        let explorer = explorer_id();
-        let rise = stage.icon * (stage.magnifier.max_scale - 1.0);
-        let in_dock = across >= -rise;
-        if !group && !separator && in_dock {
-            drag.merge = self
-                .entries
-                .iter()
-                .zip(&state.rects)
-                .find(|(entry, rect)| {
-                    matches!(entry.role, Role::App | Role::Group)
-                        && entry.id.as_ref().is_some_and(|other| {
-                            *other != id && *other != explorer && self.roster.is_pinned(other)
-                        })
-                        && group_drop_contains(rect, self.cursor, across)
-                })
-                .and_then(|(entry, _)| entry.id.clone());
-            if drag.merge.is_some() {
-                return self.render();
+        match step {
+            DragStep::Remove | DragStep::Away | DragStep::Merge(_) | DragStep::Stay => {
+                self.render_on(on)
             }
-        }
-
-        let mut before = None;
-        let mut pinned_end = f32::MIN;
-        let mut running_before = None;
-        let mut running_end = f32::MIN;
-        for (entry, rect) in self.entries.iter().zip(&state.rects) {
-            let Some(other) = entry.id.as_deref() else {
-                continue;
-            };
-            if !matches!(entry.role, Role::App | Role::Group | Role::Separator) {
-                continue;
-            }
-            let ahead = rect.x + rect.width / 2.0 > self.cursor;
-            if self.roster.is_pinned(other) {
-                if other != id {
-                    pinned_end = rect.x + rect.width;
-                    if other != explorer && ahead && before.is_none() {
-                        before = Some(other);
-                    }
-                }
-            } else if entry.running {
-                running_end = rect.x + rect.width;
-                if other != id && ahead && running_before.is_none() {
-                    running_before = Some(other);
+            DragStep::MoveRunning(before) => {
+                if self.roster.move_running_before(&id, before.as_deref()) {
+                    self.refresh_on(on)
+                } else {
+                    self.render_on(on)
                 }
             }
-        }
-        if !pinned {
-            if !in_dock {
-                return self.render();
-            }
-            // Moving among open apps keeps the icon unpinned. Explorer still
-            // marks the end of the pinned section when it is the only pin.
-            if before.is_none() && self.cursor > pinned_end + stage.gap {
-                if self.cursor <= running_end + stage.gap
-                    && self.roster.move_running_before(&id, running_before)
-                {
-                    return self.refresh();
-                }
-                return self.render();
+            DragStep::Pin(before) => {
+                self.roster.pin_before(&id, before.as_deref());
+                self.refresh_on(on)
             }
         }
-
-        let list = self.roster.pinned();
-        let current = list
-            .iter()
-            .position(|pinned| *pinned == id)
-            .map(|index| list.get(index + 1).map(String::as_str));
-        if current == Some(before) {
-            return self.render();
-        }
-        self.roster.pin_before(&id, before);
-        self.refresh()
     }
 
     /// Hover driven by a drag from another app: OLE takes the mouse, so the
@@ -502,11 +666,12 @@ impl App {
     }
 
     pub(super) fn on_release(&mut self) -> Result<Option<Outside>> {
+        let on = self.held_surface().unwrap_or_default();
         let press = self.press.take();
         // Sample the release position too: the final WM_MOUSEMOVE can be
         // coalesced or delivered to another window outside this dock.
         let positioned = if self.drag.is_some() {
-            self.on_mouse_move()
+            self.pointer_moved_on(on)
         } else {
             Ok(())
         };
@@ -517,10 +682,19 @@ impl App {
         let Some(drag) = drag else {
             // A late button-up after polling/cancellation must never launch
             // an app, nor should releasing over a different icon.
-            if let Some(press) = press {
-                return self.on_click(&press.id);
-            }
-            return Ok(None);
+            return match press {
+                Some(Press {
+                    id,
+                    on: Surface::Main,
+                    ..
+                }) => self.on_click(&id),
+                Some(Press {
+                    id,
+                    on: Surface::Mirror(hwnd),
+                    ..
+                }) => self.mirror_release(hwnd, &id),
+                None => Ok(None),
+            };
         };
         if let Some(target) = &drag.merge {
             self.roster.group_with(&drag.id, target);
@@ -531,17 +705,18 @@ impl App {
         self.roster.tidy_separators();
         save_settings(&self.roster, &self.config);
         self.refresh()?;
-        self.leave_if_outside(drag.point)?;
+        self.leave_if_outside(on, drag.point)?;
         self.after_group_drag(&drag)?;
         // The order may already match the live drag. Repaint anyway so the
         // icon settles into its slot even if the pointer stops moving.
-        self.render()?;
+        self.render_on(on)?;
         Ok(None)
     }
 
     /// Capture can be lost mid-drag (Alt+Tab, a system dialog): keep the order
     /// reached so far.
     pub(super) fn cancel_drag(&mut self) -> Result<()> {
+        let on = self.held_surface().unwrap_or_default();
         self.press = None;
         self.group_was_open = None;
         self.folder_stack_was_open = None;
@@ -552,9 +727,18 @@ impl App {
         };
         self.roster.tidy_separators();
         save_settings(&self.roster, &self.config);
-        self.leave_if_outside(drag.point)?;
+        self.leave_if_outside(on, drag.point)?;
         self.after_group_drag(&drag)?;
-        self.render()
+        self.render_on(on)
+    }
+
+    /// `on`'s input window lost the mouse: cancels a press or a drag there,
+    /// but not one that moved to another Dock's window meanwhile.
+    pub(super) fn cancel_drag_on(&mut self, on: Surface) -> Result<()> {
+        if self.held_surface().is_some_and(|held| held != on) {
+            return Ok(());
+        }
+        self.cancel_drag()
     }
 
     pub(super) fn stop_drag_input(&self) {
@@ -567,7 +751,8 @@ impl App {
             if self.config.hides_automatically() && !self.hovering {
                 SetTimer(Some(self.input), HIDE_TIMER, HIDE_DELAY_MS, None);
             }
-            if GetCapture() == self.input {
+            let capture = GetCapture();
+            if capture == self.input || self.dock_mirrors.iter().any(|m| m.input == capture) {
                 let _ = ReleaseCapture();
             }
         }
@@ -601,7 +786,8 @@ impl App {
                 .map(|drag| drag.point)
                 .or_else(|| self.press.as_ref().map(|press| press.at));
             if previous != Some(point) {
-                self.on_mouse_move()?;
+                let on = self.held_surface().unwrap_or_default();
+                self.pointer_moved_on(on)?;
             }
         }
         Ok(None)
@@ -654,6 +840,145 @@ mod group_drop_tests {
         for x in [79.0, 81.0, 151.0, 153.0] {
             assert!(!group_drop_contains(&icon, x, 12.0));
         }
+    }
+}
+
+#[cfg(test)]
+mod plan_drag_tests {
+    use muelle_core::{layout::ItemKind, roster::Roster};
+
+    use super::{DragSpot, DragStep, Entry, Rect, Role, plan_drag};
+
+    const ICON: f32 = 48.0;
+    const EXPLORER: &str = "explorer.exe";
+
+    /// `a` and `b` pinned, `c` and `d` open but not pinned, one icon each
+    /// in a row at rest.
+    fn dock() -> (Roster, Vec<Entry>, Vec<Rect>) {
+        let mut roster = Roster::new(vec!["a".into(), "b".into()], Vec::new());
+        roster.sync(["c", "d"]);
+        let entries: Vec<Entry> = ["a", "b", "c", "d"]
+            .iter()
+            .map(|id| Entry {
+                kind: ItemKind::Icon,
+                id: Some((*id).to_owned()),
+                role: Role::App,
+                running: matches!(*id, "c" | "d"),
+                members: Vec::new(),
+            })
+            .collect();
+        let rects = (0..entries.len())
+            .map(|index| Rect {
+                x: index as f32 * ICON,
+                y: -ICON,
+                width: ICON,
+                height: ICON,
+            })
+            .collect();
+        (roster, entries, rects)
+    }
+
+    fn spot(cursor: f32, across: f32) -> DragSpot {
+        DragSpot {
+            cursor,
+            across,
+            icon: ICON,
+            max_scale: 2.0,
+            gap: 4.0,
+        }
+    }
+
+    fn plan(
+        roster: &Roster,
+        entries: &[Entry],
+        rects: &[Rect],
+        id: &str,
+        at: DragSpot,
+    ) -> DragStep {
+        plan_drag(roster, EXPLORER, id, false, entries, rects, &at)
+    }
+
+    #[test]
+    fn a_pin_dragged_well_off_the_dock_is_removed() {
+        let (roster, entries, rects) = dock();
+        assert_eq!(
+            plan(&roster, &entries, &rects, "a", spot(24.0, -1000.0)),
+            DragStep::Remove
+        );
+    }
+
+    #[test]
+    fn an_open_app_dragged_off_the_dock_is_not_removed() {
+        let (roster, entries, rects) = dock();
+        assert_eq!(
+            plan(&roster, &entries, &rects, "c", spot(120.0, -1000.0)),
+            DragStep::Stay
+        );
+    }
+
+    #[test]
+    fn a_pin_dragged_past_the_next_pin_moves_after_it() {
+        let (roster, entries, rects) = dock();
+        // Past the right side of `b`, before the open apps.
+        assert_eq!(
+            plan(&roster, &entries, &rects, "a", spot(92.0, -4.0)),
+            DragStep::Pin(None)
+        );
+    }
+
+    #[test]
+    fn a_pin_held_in_its_own_place_changes_nothing() {
+        let (roster, entries, rects) = dock();
+        assert_eq!(
+            plan(&roster, &entries, &rects, "a", spot(20.0, -4.0)),
+            DragStep::Stay
+        );
+    }
+
+    #[test]
+    fn an_open_app_dragged_among_the_pins_is_pinned_there() {
+        let (roster, entries, rects) = dock();
+        // Over the left side of `b`: between `a` and `b`.
+        assert_eq!(
+            plan(&roster, &entries, &rects, "d", spot(50.0, -4.0)),
+            DragStep::Pin(Some("b".into()))
+        );
+    }
+
+    #[test]
+    fn an_open_app_dragged_among_open_apps_stays_unpinned() {
+        let (roster, entries, rects) = dock();
+        // `d` over the left side of `c`.
+        assert_eq!(
+            plan(&roster, &entries, &rects, "d", spot(104.0, -4.0)),
+            DragStep::MoveRunning(Some("c".into()))
+        );
+    }
+
+    #[test]
+    fn held_over_the_middle_of_a_pin_it_would_join_it() {
+        let (roster, entries, rects) = dock();
+        assert_eq!(
+            plan(&roster, &entries, &rects, "c", spot(72.0, -24.0)),
+            DragStep::Merge("b".into())
+        );
+    }
+
+    #[test]
+    fn an_app_out_of_a_group_is_never_removed() {
+        let (roster, entries, rects) = dock();
+        assert_eq!(
+            plan_drag(
+                &roster,
+                EXPLORER,
+                "a",
+                true,
+                &entries,
+                &rects,
+                &spot(24.0, -1000.0)
+            ),
+            DragStep::Away
+        );
     }
 }
 

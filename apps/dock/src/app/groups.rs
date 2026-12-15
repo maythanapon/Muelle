@@ -16,7 +16,7 @@ use crate::{
 
 use super::{
     App, DRAG_POLL_MS, DRAG_TIMER, Dragging, HIDE_DELAY_MS, HIDE_TIMER, MenuRequest, MenuTarget,
-    Outside, Role,
+    Outside, Role, Surface,
 };
 
 impl App {
@@ -149,6 +149,7 @@ impl App {
         self.press = None;
         self.drag = Some(Dragging {
             id,
+            on: Surface::Main,
             point,
             removing: false,
             merge: None,

@@ -205,6 +205,7 @@ fn native_dock_leave_cannot_leave_an_idle_capture_blocking_sibling_windows() -> 
         id: "fixture-app".into(),
         at: POINT::default(),
         draggable: true,
+        on: super::super::Surface::Main,
     });
     unsafe { SetCapture(app.input) };
     app.on_mouse_leave()?;
@@ -446,6 +447,7 @@ fn native_hiding_does_not_interrupt_a_pending_press_or_open_menu() -> Result<()>
             id: "test-app".into(),
             at: POINT::default(),
             draggable: true,
+            on: super::super::Surface::Main,
         });
         app.hide_if_unused()?;
         assert_eq!(
@@ -479,6 +481,7 @@ fn native_hiding_does_not_interrupt_a_pending_press_or_open_menu() -> Result<()>
             id: "test-app".into(),
             at: POINT::default(),
             draggable: false,
+            on: super::super::Surface::Main,
         });
         assert!(app.on_release()?.is_none());
         assert!(unsafe {
@@ -492,6 +495,7 @@ fn native_hiding_does_not_interrupt_a_pending_press_or_open_menu() -> Result<()>
             id: "test-app".into(),
             at: POINT::default(),
             draggable: false,
+            on: super::super::Surface::Main,
         });
         app.cancel_drag()?;
         assert!(unsafe {
@@ -870,4 +874,38 @@ fn an_app_on_another_display_hides_the_intelligent_dock() {
             was_hidden
         ));
     }
+}
+
+#[test]
+#[ignore = "Native drag regression; only hidden test-owned windows, no user settings writes"]
+fn losing_capture_on_one_dock_never_cancels_a_press_on_another() -> Result<()> {
+    use super::super::Surface;
+    let _queue = queue()?;
+    let mut fixture = Fixture::new()?;
+    let app = &mut fixture.app;
+    app.config.weather = false;
+    app.config.mascot = false;
+    // A press on a mirror takes capture from the main Dock's window, whose
+    // deferred capture-lost message must leave that press alone.
+    let mirror = Surface::Mirror(HWND(0x1234 as *mut _));
+    app.press = Some(Press {
+        id: "fixture-app".into(),
+        at: POINT::default(),
+        draggable: true,
+        on: mirror,
+    });
+    app.cancel_drag_on(Surface::Main)?;
+    assert!(app.press.is_some(), "the mirror's press must survive");
+    app.cancel_drag_on(mirror)?;
+    assert!(app.press.is_none(), "its own capture loss cancels it");
+    // Released with no mirror left (its display went away): nothing opens.
+    app.press = Some(Press {
+        id: "fixture-app".into(),
+        at: POINT::default(),
+        draggable: false,
+        on: mirror,
+    });
+    assert!(app.on_release()?.is_none());
+    assert!(app.press.is_none());
+    Ok(())
 }

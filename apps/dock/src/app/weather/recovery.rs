@@ -205,6 +205,7 @@ mod tests {
         for from_group in [false, true] {
             app.drag = Some(crate::app::Dragging {
                 id: "owned-source".into(),
+                on: crate::app::Surface::Main,
                 point: POINT::default(),
                 removing: false,
                 merge: None,

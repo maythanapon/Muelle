@@ -30,7 +30,7 @@ use crate::{
 
 use super::{
     App, DOCK_MOVED, EDGE_TIMER, FULLSCREEN_RECHECK_MS, FULLSCREEN_TIMER, HIDE_DELAY_MS,
-    HIDE_TIMER, HOVER_OMEGA, millis,
+    HIDE_TIMER, HOVER_OMEGA, Surface, millis,
 };
 
 /// Whether intelligent hiding keeps the dock away, from what is in front:
@@ -178,6 +178,8 @@ impl App {
         let desktop = judged && tracker::is_wallpaper(HWND(front as *mut _));
         let launcher = judged && tracker::is_launcher(HWND(front as *mut _));
         let menus = self.menu_open || self.start_open;
+        // A press or a drag on a mirror holds that one out, as on the main Dock.
+        let held = self.held_surface();
         let omega = self.config.dock_auto_hide_speed.omega();
         let mut changed = false;
         for mirror in &mut self.dock_mirrors {
@@ -193,7 +195,12 @@ impl App {
             let overlap = front_rect.and_then(|rect| app_overlap(mirror.screen, dock, rect));
             let away = mirror.slide.target == 1.0;
             let covered = !launcher && smart_covered(overlap, desktop, away);
-            let hidden = mirror_hidden(auto_hide, smart_hide, covered, mirror.hovering || menus);
+            let hidden = mirror_hidden(
+                auto_hide,
+                smart_hide,
+                covered,
+                mirror.hovering || menus || held == Some(Surface::Mirror(mirror.input)),
+            );
             mirror.slide.omega = omega;
             let target = if hidden { 1.0 } else { 0.0 };
             if mirror.slide.target != target {

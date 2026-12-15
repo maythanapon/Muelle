@@ -21,25 +21,26 @@ use windows::{
         Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         System::{LibraryLoader::GetModuleHandleW, WinRT::Composition::ICompositorDesktopInterop},
         UI::{
-            Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent},
+            Input::KeyboardAndMouse::{GetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent},
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, IDC_ARROW,
-                LoadCursorW, MA_NOACTIVATE, RegisterClassW, SetTimer, WINDOW_EX_STYLE,
-                WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_RBUTTONUP,
-                WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
-                WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+                LoadCursorW, MA_NOACTIVATE, PostMessageW, RegisterClassW, SetTimer,
+                WINDOW_EX_STYLE, WM_CAPTURECHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP,
+                WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_RBUTTONUP, WNDCLASSW, WS_EX_LAYERED,
+                WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+                WS_EX_TRANSPARENT, WS_POPUP,
             },
         },
     },
     core::{Interface, w},
 };
 
-use crate::scene::{Frame, Scene, SceneInput, SlotContent, Theme};
+use crate::scene::{Drag, Frame, Scene, SceneInput, SlotContent, Theme};
 
 use super::{
-    APPBAR_CALLBACK, App, ENTER_HALO, Entry, FLOAT_MARGIN, HIDE_DELAY_MS, HIDE_TIMER, HOVER_OMEGA,
-    LABEL_ROOM, LEAVE_HALO, Outside, RANGE_IN_ICONS, REVEAL_STRIP, Role, SHADOW_ROOM,
-    SIDE_LABEL_MAX, Stage, StageKey, WM_MOUSELEAVE, place,
+    APPBAR_CALLBACK, App, DRAG_CANCELLED, Dragging, ENTER_HALO, Entry, FLOAT_MARGIN, HIDE_DELAY_MS,
+    HIDE_TIMER, HOVER_OMEGA, LABEL_ROOM, LEAVE_HALO, Outside, RANGE_IN_ICONS, REVEAL_STRIP, Role,
+    SHADOW_ROOM, SIDE_LABEL_MAX, Stage, StageKey, Surface, WM_MOUSELEAVE, place,
     rendering::{dock_origin, indicator_edge_padding},
     window_of, with_app, with_app_then,
 };
@@ -173,10 +174,12 @@ impl DockMirror {
         place(self.input, input_zone, visible)
     }
 
-    pub(super) fn render(&mut self) -> Result<()> {
+    /// Repaints this mirror, with `drag` when the icon is dragged on it.
+    pub(super) fn render(&mut self, drag: Option<&Dragging>) -> Result<()> {
         let Some(stage) = &mut self.stage else {
             return Ok(());
         };
+        let drag = drag.filter(|drag| drag.on == Surface::Mirror(self.input));
         let entries_len = stage.key.entries.len();
         let state = magnify(
             &stage.layout,
@@ -189,14 +192,35 @@ impl DockMirror {
             .then(|| state.icon_at(&stage.layout, self.cursor, stage.gap))
             .flatten()
             .filter(|&i| i < entries_len);
+        let index_of = |id: &str| {
+            stage
+                .key
+                .entries
+                .iter()
+                .position(|entry| entry.id.as_deref() == Some(id))
+        };
+        let dragged = drag.and_then(|drag| {
+            Some(Drag {
+                index: index_of(&drag.id)?,
+                center: stage.to_dock(drag.point),
+                removing: drag.removing,
+                ghost: false,
+            })
+        });
+        let target = drag
+            .and_then(|drag| drag.merge.as_deref())
+            .and_then(index_of);
+        if dragged.is_some() {
+            self.hovered = None;
+        }
         let lifts = vec![0.0; entries_len];
-        let at_rest = self.amount.value == 0.0;
+        let at_rest = self.amount.value == 0.0 && dragged.is_none();
         stage.scene.apply(&Frame {
             state: &state,
             hovered: self.hovered,
             lifts: &lifts,
-            drag: None,
-            target: None,
+            drag: dragged,
+            target,
             slide: self.slide.value,
             snap: at_rest,
         })
@@ -213,7 +237,24 @@ unsafe extern "system" fn mirror_dock_wndproc(
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         WM_MOUSEMOVE => with_app("dock secundario", |app| app.mirror_mouse_move(hwnd)),
         WM_MOUSELEAVE => with_app("dock secundario", |app| app.mirror_mouse_leave(hwnd)),
-        WM_LBUTTONUP => with_app_then("clic dock secundario", |app| app.mirror_click(hwnd)),
+        WM_LBUTTONDOWN => with_app("pulsación dock secundario", |app| app.mirror_press(hwnd)),
+        // A click or the end of a drag, as on the main Dock.
+        WM_LBUTTONUP => with_app_then("clic dock secundario", App::on_release),
+        WM_CAPTURECHANGED => {
+            // SAFETY: Posting a message to our own window.
+            unsafe {
+                let _ = PostMessageW(Some(hwnd), DRAG_CANCELLED, WPARAM(0), LPARAM(0));
+            }
+        }
+        DRAG_CANCELLED => {
+            // ReleaseCapture posts this too. A newer press may already
+            // own capture by the time the deferred cancellation runs.
+            if unsafe { GetCapture() } != hwnd {
+                with_app("arrastre dock secundario", |app| {
+                    app.cancel_drag_on(Surface::Mirror(hwnd))
+                });
+            }
+        }
         WM_MBUTTONUP => with_app_then("clic central dock secundario", |app| {
             app.mirror_middle_click(hwnd)
         }),
@@ -517,7 +558,7 @@ impl App {
         mirror.stage = Some(stage);
         mirror.fullscreen = tracker::foreground_is_fullscreen(screen);
         mirror.place_windows()?;
-        mirror.render()?;
+        mirror.render(self.drag.as_ref())?;
         if let Some(appbar) = &mut mirror.appbar {
             let side = match edge {
                 DockEdge::Bottom => Edge::Bottom,
@@ -531,7 +572,7 @@ impl App {
 
     pub(super) fn render_dock_mirrors(&mut self) -> Result<()> {
         for mirror in &mut self.dock_mirrors {
-            mirror.render()?;
+            mirror.render(self.drag.as_ref())?;
         }
         Ok(())
     }
@@ -576,12 +617,26 @@ impl App {
         Ok(any_full)
     }
 
-    fn mirror_mouse_move(&mut self, hwnd: HWND) -> Result<()> {
+    pub(super) fn mirror_mouse_move(&mut self, hwnd: HWND) -> Result<()> {
         let Some(index) = self.dock_mirrors.iter().position(|m| m.input == hwnd) else {
             return Ok(());
         };
         let mut point = POINT::default();
         unsafe { GetCursorPos(&mut point)? };
+        // A press here becomes a drag past the threshold; the drag then
+        // follows the pointer wherever it goes, off the Dock to remove too.
+        let on = Surface::Mirror(hwnd);
+        if self.update_drag(on, point) {
+            let mirror = &mut self.dock_mirrors[index];
+            if !mirror.hovering {
+                mirror.hovering = true;
+                mirror.amount.target = 1.0;
+                mirror.slide.target = 0.0;
+                mirror.place_windows()?;
+            }
+            self.last_frame = Instant::now();
+            return self.drag_to(point);
+        }
         let mirror = &mut self.dock_mirrors[index];
         if mirror.fullscreen {
             return Ok(());
@@ -612,12 +667,16 @@ impl App {
         if !was_hovering {
             mirror.place_windows()?;
         }
-        mirror.render()?;
+        mirror.render(self.drag.as_ref())?;
         self.last_frame = Instant::now();
         Ok(())
     }
 
     pub(super) fn mirror_mouse_leave(&mut self, hwnd: HWND) -> Result<()> {
+        // A drag holds the Dock open until it is released or cancelled.
+        if self.dragging_on(Surface::Mirror(hwnd)) {
+            return Ok(());
+        }
         let Some(index) = self.dock_mirrors.iter().position(|m| m.input == hwnd) else {
             return Ok(());
         };
@@ -628,7 +687,7 @@ impl App {
         mirror.hovering = false;
         mirror.amount.target = 0.0;
         mirror.place_windows()?;
-        mirror.render()?;
+        mirror.render(self.drag.as_ref())?;
         self.last_frame = Instant::now();
         if self.config.hides_automatically() {
             // SAFETY: Timer on the main Dock's window, whose expiry decides
@@ -697,6 +756,51 @@ impl App {
                 member.and_then(|id| self.click_app_on(id, Some(screen)))
             }
         })
+    }
+
+    /// A press on this mirror: the start of a click or of a drag, as on the
+    /// main Dock (`App::on_press`).
+    fn mirror_press(&mut self, hwnd: HWND) -> Result<()> {
+        if self.menu_open {
+            return Ok(());
+        }
+        self.close_preview();
+        self.close_group_view();
+        self.close_folder_stack();
+        self.group_was_open = None;
+        self.folder_stack_was_open = None;
+        if self
+            .dock_mirrors
+            .iter()
+            .find(|m| m.input == hwnd)
+            .is_none_or(|m| m.fullscreen)
+        {
+            return Ok(());
+        }
+        let Some((entry, point, _)) = self.mirror_entry_at(hwnd) else {
+            return Ok(());
+        };
+        self.hold_press(Surface::Mirror(hwnd), &entry, point);
+        Ok(())
+    }
+
+    /// A release with no drag: clicks the pressed item if the pointer is
+    /// still on it, so releasing over another icon or off the Dock launches
+    /// nothing.
+    pub(super) fn mirror_release(&mut self, hwnd: HWND, pressed: &str) -> Result<Option<Outside>> {
+        let mut point = POINT::default();
+        // SAFETY: Read-only queries with a live point buffer.
+        let over = unsafe {
+            GetCursorPos(&mut point).is_ok()
+                && windows::Win32::UI::WindowsAndMessaging::WindowFromPoint(point) == hwnd
+        };
+        let same = self
+            .mirror_entry_at(hwnd)
+            .is_some_and(|(entry, _, _)| entry.id.as_deref() == Some(pressed));
+        if !over || !same {
+            return Ok(None);
+        }
+        self.mirror_click(hwnd)
     }
 
     fn mirror_middle_click(&mut self, hwnd: HWND) -> Result<Option<Outside>> {

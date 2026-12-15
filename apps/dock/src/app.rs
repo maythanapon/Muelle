@@ -601,14 +601,26 @@ struct Asset {
     drawn_for: Vec<String>,
 }
 
+/// Which Dock a press or a drag happens on: the main one, or a mirror on a
+/// secondary display, named by its input window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Surface {
+    #[default]
+    Main,
+    Mirror(HWND),
+}
+
 struct Press {
     id: String,
     at: POINT,
     draggable: bool,
+    on: Surface,
 }
 
 struct Dragging {
     id: String,
+    /// The Dock it is dragged on, which draws it and reorders under it.
+    on: Surface,
     point: POINT,
     removing: bool,
     /// The pinned app or group it would join if released now.
