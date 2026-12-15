@@ -202,6 +202,42 @@ fn claude_forbidden_quota_is_not_a_logged_out_session() -> anyhow::Result<()> {
 }
 
 #[test]
+fn claude_expired_session_asks_to_sign_in_without_contacting_quota_service() -> anyhow::Result<()> {
+    // Claude Code stops refreshing its file when it is not run from the
+    // command line; the expired token got 429s and 401s every 5 minutes and
+    // left the panel saying "Unavailable" instead of how to get it back.
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    listener.set_nonblocking(true)?;
+    let endpoint = format!("http://{}", listener.local_addr()?);
+    let auth = Credentials::new(&serde_json::json!({"claudeAiOauth": {
+        "accessToken": "fixture", "expiresAt": Utc::now().timestamp_millis() - 60_000
+    }}))?;
+    let before = fs::read(&auth.0)?;
+    let usage = fetch_claude_at(&client()?, &auth.0, &endpoint);
+    assert!(usage.state == State::SignIn);
+    assert!(
+        matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock)
+    );
+    assert_eq!(fs::read(&auth.0)?, before, "Muelle must not rewrite credentials");
+    Ok(())
+}
+
+#[test]
+fn claude_does_not_discard_a_token_with_thirty_seconds_remaining() -> anyhow::Result<()> {
+    let auth = Credentials::new(&serde_json::json!({"claudeAiOauth": {
+        "accessToken": "fixture", "expiresAt": Utc::now().timestamp_millis() + 30_000
+    }}))?;
+    let server = Server::new(vec![(
+        200,
+        serde_json::json!({"five_hour": {"utilization": 12.0}}),
+    )])?;
+    let usage = fetch_claude_at(&client()?, &auth.0, &server.endpoint);
+    assert!(usage.state == State::Ready);
+    assert_eq!(server.requests()?.len(), 1);
+    Ok(())
+}
+
+#[test]
 fn gemini_does_not_discard_a_token_with_thirty_seconds_remaining() -> anyhow::Result<()> {
     let auth = Credentials::new(&serde_json::json!({
         "access_token": "fixture", "expiry_date": Utc::now().timestamp_millis() + 30_000
