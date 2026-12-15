@@ -93,6 +93,11 @@ impl MenuBar {
     /// or clock. Route changes rebind the optional peak meter and notify the
     /// accessory worker, preserving USB readings and discovery rate limits.
     pub fn audio_changed(&mut self, gfx: &Gfx) -> Result<()> {
+        if self.panel == Some(Island::Volume) {
+            self.read_sound();
+        } else {
+            self.sound.mic = self.mic.as_mut().and_then(AudioWatch::volume);
+        }
         let volume = self.audio.as_mut().and_then(AudioWatch::volume);
         let route_changed = self
             .audio
@@ -117,14 +122,21 @@ impl MenuBar {
         }
         if let Some(look) = &self.look
             && same_volume_indicator(look.status.volume, volume)
+            && look.sound.same_layout(&self.sound)
         {
             if let Some(volume) = volume
                 && let Some(controls) = &mut self.volume_controls
             {
                 controls.paint(gfx, self.volume_target.unwrap_or(volume.percent))?;
             }
+            if let Some(mic) = self.sound.mic
+                && let Some(controls) = &mut self.mic_controls
+            {
+                controls.paint(gfx, self.mic_target.unwrap_or(mic.percent))?;
+            }
             if let Some(look) = &mut self.look {
                 look.status.volume = volume;
+                look.sound = self.sound.clone();
             }
             // Zero/nonzero can change within the same speaker-glyph step.
             // Copies must not keep the meter alive with an older precise level.
@@ -143,6 +155,7 @@ impl MenuBar {
             return self.refresh(gfx);
         };
         look.status.volume = volume;
+        look.sound = self.sound.clone();
         self.apply_look(gfx, look)
     }
 
@@ -333,6 +346,14 @@ impl MenuBar {
                     }
                     return self.audio_changed(gfx);
                 }
+                IslandAction::MuteMic => {
+                    if let Some(mic) = &mut self.mic {
+                        mic.toggle_mute()?;
+                    }
+                    return self.audio_changed(gfx);
+                }
+                IslandAction::ToggleDevices(flow) => return self.toggle_devices(gfx, flow),
+                IslandAction::PickDevice(flow, index) => return self.pick_device(gfx, flow, index),
                 IslandAction::ScrollUsage(direction) => {
                     self.scroll_usage(f32::from(direction) * 72.0)?;
                     return Ok(());
@@ -689,6 +710,7 @@ impl MenuBar {
                 .as_ref()
                 .map_or_else(media::LibrarySnapshot::default, media::Watch::library),
             library_open: self.library_open,
+            sound: self.sound.clone(),
             library_search: self.library_search.clone(),
             library_search_focused: self.library_search_focused,
             library_selected: self.library_selected,

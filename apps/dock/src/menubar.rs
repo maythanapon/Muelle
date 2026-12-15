@@ -28,6 +28,7 @@ mod notice;
 mod paint;
 mod panels;
 mod render;
+mod sound;
 mod status_menu;
 mod status_tip;
 mod usage_capsules;
@@ -47,6 +48,7 @@ use muelle_config::{
 use muelle_shell::{
     accessories::{Kind as AccessoryKind, Snapshot as AccessorySnapshot},
     appbar::AppBar,
+    audio_devices::Flow,
     status::{AudioWatch, Network, NetworkWatch, Privacy, TaskbarButtons, Volume},
     system::Battery,
     watch::RegistryWatch,
@@ -391,6 +393,7 @@ struct Look {
     track: Option<Track>,
     library: media::LibrarySnapshot,
     library_open: bool,
+    sound: sound::SoundState,
     library_search: muelle_search::textfield::TextField,
     library_search_focused: bool,
     library_selected: Option<usize>,
@@ -482,7 +485,7 @@ impl Look {
         match self.panel {
             Some(Island::Music) if self.library_open => self.player_height() + LIBRARY_HEIGHT,
             Some(Island::Music) => self.player_height(),
-            Some(Island::Volume) => 180.0,
+            Some(Island::Volume) => sound::sound_card_height(&self.sound),
             Some(Island::Notice) => NOTICE_HEIGHT,
             Some(Island::Usage) => self.usage_content_height(),
             None => 0.0,
@@ -574,6 +577,8 @@ struct VolumeTrack {
     end: f32,
     across: f32,
     horizontal: bool,
+    /// The microphone's slider in the Sound card, not the speakers'.
+    input: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -584,6 +589,11 @@ enum IslandAction {
     Volume(VolumeTrack),
     Seek(Span),
     Mute,
+    MuteMic,
+    /// Opens or closes a section's device list in the Sound card.
+    ToggleDevices(Flow),
+    /// Makes the listed device the default for its flow.
+    PickDevice(Flow, usize),
     Refresh,
     ScrollUsage(i8),
     ToggleLibrary,
@@ -702,6 +712,9 @@ struct VolumeControls {
     horizontal: bool,
     position_percent: Option<u8>,
     label_percent: u8,
+    /// Where the percentage ends and starts: its right edge and top in the
+    /// Sound card. `None` centres it at the top of the capsule.
+    label_anchor: Option<(f32, f32)>,
 }
 
 /// Only the progress fill and time labels change while the popup is open.
@@ -798,11 +811,14 @@ impl VolumeControls {
             )?;
             value.SetBrush(&label.brush.cast::<CompositionBrush>()?)?;
             value.SetSize(Vector2::new(label.width, label.height))?;
-            value.SetOffset(Vector3::new(
-                (self.geometry.width - label.width) / 2.0,
-                self.geometry.px(12.0),
-                0.0,
-            ))?;
+            let (x, y) = match self.label_anchor {
+                Some((right, top)) => (right - label.width, top),
+                None => (
+                    (self.geometry.width - label.width) / 2.0,
+                    self.geometry.px(12.0),
+                ),
+            };
+            value.SetOffset(Vector3::new(x, y, 0.0))?;
             self.label_percent = percent;
         }
         Ok(())
@@ -925,8 +941,11 @@ pub struct MenuBar {
     volume_drag: Option<VolumeTrack>,
     seek_gesture: Option<SeekGesture>,
     suppress_seek_release: bool,
-    pending_volume: Option<u8>,
+    /// The endpoint write queued for the drag timer: (microphone?, percent).
+    pending_volume: Option<(bool, u8)>,
     volume_target: Option<u8>,
+    /// The microphone slider's value while it is dragged.
+    mic_target: Option<u8>,
     /// What the wheel has not yet turned into a whole percent, and the last
     /// level it set.
     wheel_remainder: f32,
@@ -934,6 +953,7 @@ pub struct MenuBar {
     /// The last movement of a touchpad over the volume.
     touchpad_at: Option<Instant>,
     volume_controls: Option<VolumeControls>,
+    mic_controls: Option<VolumeControls>,
     progress_controls: Option<ProgressControls>,
     progress_timer: bool,
     usage_scroll: f32,
@@ -986,6 +1006,9 @@ pub struct MenuBar {
     /// Energy saver on or off arrives as `WM_POWERBROADCAST`; glass follows.
     _saver_watch: Option<muelle_shell::power::SaverWatch>,
     audio: Option<AudioWatch>,
+    /// The default microphone, followed like `audio`.
+    mic: Option<AudioWatch>,
+    sound: sound::SoundState,
     /// Set on a copy of the bar for another display (see `create_mirror`):
     /// it draws what the primary bar reads and reads nothing itself.
     mirror: Option<Mirror>,

@@ -489,6 +489,7 @@ impl MenuBar {
 
         self.island_hits.clear();
         self.volume_controls = None;
+        self.mic_controls = None;
         self.progress_controls = None;
         self.usage_viewport = None;
         self.library_viewport = None;
@@ -579,11 +580,12 @@ impl MenuBar {
         // (to close it) instead of dismissing it first from the hook.
         let (speaker_left, speaker_right) = icon_zone.unwrap_or_default();
         if let Some(drag) = self.volume_drag {
-            let new_span = self.island_hits.iter().find_map(|hit| match hit.action {
-                IslandAction::Volume(span) => Some(span),
-                _ => None,
-            });
-            if new_span != Some(drag) {
+            // The Sound card has two sliders: the drag's own must remain.
+            let kept = self
+                .island_hits
+                .iter()
+                .any(|hit| matches!(hit.action, IslandAction::Volume(span) if span == drag));
+            if !kept {
                 self.release_volume(None)?;
             }
         }

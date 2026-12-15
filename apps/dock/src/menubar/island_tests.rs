@@ -950,6 +950,7 @@ fn vertical_volume_coordinates_increase_upwards_and_clamp_at_both_ends() {
         end: 100.0,
         across: 200.0,
         horizontal: false,
+        input: false,
     };
     for (y, expected) in [
         (-100.0, 100),
@@ -973,6 +974,7 @@ fn horizontal_volume_reads_x_left_to_right_and_ignores_y() {
         end: 300.0,
         across: 40.0,
         horizontal: true,
+        input: false,
     };
     for (x, expected) in [
         (0.0, 0),
@@ -983,6 +985,24 @@ fn horizontal_volume_reads_x_left_to_right_and_ignores_y() {
         (f32::NAN, 0),
     ] {
         assert_eq!(volume_percent(span, x, -500.0), expected);
+    }
+}
+
+#[test]
+fn volume_percent_ignores_which_flow_a_track_drives() {
+    let speakers = VolumeTrack {
+        start: 100.0,
+        end: 300.0,
+        across: 40.0,
+        horizontal: true,
+        input: false,
+    };
+    let microphone = VolumeTrack {
+        input: true,
+        ..speakers
+    };
+    for x in [100.0, 175.0, 300.0] {
+        assert_eq!(volume_percent(speakers, x, 40.0), volume_percent(microphone, x, 40.0));
     }
 }
 
@@ -1311,6 +1331,7 @@ fn native_music_artwork_and_volume_fit_both_styles_and_release_drag_state() -> R
         end: 100.0,
         across: 200.0,
         horizontal: false,
+        input: false,
     };
     bar.volume_drag = Some(span); // No SetCapture in a test.
     bar.queue_volume(span, 0.0, 260.0);
@@ -1319,7 +1340,7 @@ fn native_music_artwork_and_volume_fit_both_styles_and_release_drag_state() -> R
     bar.refresh_backdrops(&gfx)?;
     assert_eq!(bar.surface.Children()?.First()?.Current()?, player);
     assert!(bar.volume_drag.is_some());
-    assert_eq!(bar.pending_volume, Some(80));
+    assert_eq!(bar.pending_volume, Some((false, 80)));
     assert_eq!(
         bar.volume_controls
             .as_ref()

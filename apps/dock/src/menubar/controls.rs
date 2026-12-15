@@ -557,29 +557,41 @@ impl MenuBar {
         {
             controls.paint(gfx, percent)?;
         }
+        if let Some(percent) = self.mic_target
+            && let Some(controls) = &mut self.mic_controls
+        {
+            controls.paint(gfx, percent)?;
+        }
         Ok(())
     }
 
     pub(super) fn queue_volume(&mut self, span: VolumeTrack, x: f32, y: f32) {
         let percent = volume_percent(span, x, y);
-        self.volume_target = Some(percent);
-        if let Some(controls) = &mut self.volume_controls {
+        let (target, controls, current) = if span.input {
+            (&mut self.mic_target, &mut self.mic_controls, self.sound.mic)
+        } else {
+            (
+                &mut self.volume_target,
+                &mut self.volume_controls,
+                self.status.volume,
+            )
+        };
+        *target = Some(percent);
+        if let Some(controls) = controls {
             // Optimistic GPU-only feedback is independent of endpoint latency.
             // Audio writes still proceed if device loss interrupts this paint;
             // the existing graphics heartbeat owns recovery.
             let _ = controls.move_to(percent);
         }
-        if self.pending_volume == Some(percent)
+        let pending = Some((span.input, percent));
+        if self.pending_volume == pending
             || (self.pending_volume.is_none()
-                && self
-                    .status
-                    .volume
-                    .is_some_and(|v| v.percent == percent && !v.muted))
+                && current.is_some_and(|v| v.percent == percent && !v.muted))
         {
             return;
         }
         let arm = self.pending_volume.is_none();
-        self.pending_volume = Some(percent);
+        self.pending_volume = pending;
         if arm {
             // At most 30 endpoint writes/second during dragging; no idle timer.
             unsafe {
@@ -593,10 +605,11 @@ impl MenuBar {
         unsafe {
             let _ = KillTimer(Some(self.hwnd), VOLUME_TIMER);
         }
-        if let Some(percent) = self.pending_volume.take()
-            && let Some(audio) = &mut self.audio
-        {
-            audio.set_percent(percent)?;
+        if let Some((input, percent)) = self.pending_volume.take() {
+            let watch = if input { &mut self.mic } else { &mut self.audio };
+            if let Some(watch) = watch {
+                watch.set_percent(percent)?;
+            }
         }
         Ok(())
     }
@@ -619,6 +632,7 @@ impl MenuBar {
             muelle_shell::log::line(&format!("ajustar volumen: {error:#}"));
         }
         self.volume_target = None;
+        self.mic_target = None;
         Ok(true)
     }
 }

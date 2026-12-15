@@ -1450,6 +1450,7 @@ impl MenuBar {
             horizontal: true,
             position_percent: None,
             label_percent: percent,
+            label_anchor: None,
         };
         controls.move_to(percent)?;
         self.volume_controls = Some(controls);
@@ -1463,6 +1464,7 @@ impl MenuBar {
                 end: geometry.left + start + length,
                 across: geometry.top + center_y,
                 horizontal: true,
+                input: false,
             }),
         ));
         Ok(())
@@ -1550,6 +1552,7 @@ impl MenuBar {
                 horizontal: false,
                 position_percent: None,
                 label_percent: percent,
+                label_anchor: None,
             };
             controls.move_to(percent)?;
             self.volume_controls = Some(controls);
@@ -1563,6 +1566,7 @@ impl MenuBar {
                     end: geometry.top + top,
                     across: geometry.left + geometry.width / 2.0,
                     horizontal: false,
+                    input: false,
                 }),
             ));
         }

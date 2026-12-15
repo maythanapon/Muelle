@@ -212,10 +212,12 @@ impl MenuBar {
             suppress_seek_release: false,
             pending_volume: None,
             volume_target: None,
+            mic_target: None,
             wheel_remainder: 0.0,
             wheel_level: None,
             touchpad_at: None,
             volume_controls: None,
+            mic_controls: None,
             progress_controls: None,
             progress_timer: false,
             usage_scroll: 0.0,
@@ -281,6 +283,10 @@ impl MenuBar {
             audio: primary
                 .then(|| AudioWatch::new(hwnd.0 as isize, AUDIO_CHANGED))
                 .flatten(),
+            mic: primary
+                .then(|| AudioWatch::input(hwnd.0 as isize, AUDIO_CHANGED))
+                .flatten(),
+            sound: super::sound::SoundState::default(),
             mirror,
             mirrors: Vec::new(),
             active_display: None,
@@ -607,11 +613,13 @@ impl MenuBar {
         let bar = &mut self.mirrors[index];
         bar.media = self.media.take();
         bar.audio = self.audio.take();
+        bar.mic = self.mic.take();
         bar.usage = self.usage.take();
         bar.tray = self.tray.take();
         let result = action(bar);
         self.media = bar.media.take();
         self.audio = bar.audio.take();
+        self.mic = bar.mic.take();
         self.usage = bar.usage.take();
         self.tray = bar.tray.take();
         self.sync_music_meter();
@@ -850,6 +858,8 @@ impl MenuBar {
 
     /// The volume slider under the speaker icon (issue #55).
     pub(super) fn open_volume_panel(&mut self, gfx: &Gfx) -> Result<()> {
+        self.sound.open_list = None;
+        self.read_sound();
         self.open_icon_panel(gfx, Island::Volume)
     }
 
