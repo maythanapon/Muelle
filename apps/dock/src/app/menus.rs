@@ -495,6 +495,22 @@ impl App {
             let entry = self.entries.get(index)?;
             Some((entry.id.clone()?, entry.role, *state.rects.get(index)?))
         });
+        Ok(Some(self.right_click_menu(
+            stage,
+            self.cursor,
+            target_entry,
+        )))
+    }
+
+    /// The menu a right-click opens on a Dock, the main one or a mirror on
+    /// another display: the item's at `target` (its id, role and magnified box),
+    /// or the Dock's own at `cursor` (along the dock) over empty space.
+    pub(super) fn right_click_menu(
+        &self,
+        stage: &Stage,
+        cursor: f32,
+        target_entry: Option<(String, Role, Rect)>,
+    ) -> Outside {
         let gap = (stage.gap / 2.0).round() as i32;
         let stage_placement = stage.menu_placement();
 
@@ -521,7 +537,7 @@ impl App {
             None => {
                 let anchor = stage.beside(
                     Rect {
-                        x: self.cursor,
+                        x: cursor,
                         y: 0.0,
                         width: 0.0,
                         height: stage.layout.height,
@@ -548,14 +564,14 @@ impl App {
             }
         };
 
-        Ok(Some(Outside::Menu(MenuRequest {
+        Outside::Menu(MenuRequest {
             gfx: self.gfx.clone(),
             target,
             items,
             anchor,
             placement: stage_placement,
             look: crate::appearance::current(),
-        })))
+        })
     }
 
     /// The menu of a dock item, the app's prepared End Task and what its jump

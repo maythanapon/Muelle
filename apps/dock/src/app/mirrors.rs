@@ -617,7 +617,7 @@ impl App {
         Ok(())
     }
 
-    fn mirror_mouse_leave(&mut self, hwnd: HWND) -> Result<()> {
+    pub(super) fn mirror_mouse_leave(&mut self, hwnd: HWND) -> Result<()> {
         let Some(index) = self.dock_mirrors.iter().position(|m| m.input == hwnd) else {
             return Ok(());
         };
@@ -709,12 +709,42 @@ impl App {
         Ok(Some(Outside::Open(id)))
     }
 
+    /// The same menu as on the main Dock, hung off the item under the pointer
+    /// on this mirror, or the Dock's own menu over empty space.
     fn mirror_right_click(&mut self, hwnd: HWND) -> Result<Option<Outside>> {
-        let Some((_, point, _)) = self.mirror_entry_at(hwnd) else {
+        if self.menu_open {
+            muelle_shell::log::line(
+                "clic derecho ignorado en dock secundario: ya hay un menú abierto",
+            );
+            return Ok(None);
+        }
+        self.close_preview();
+        self.close_group_view();
+        self.close_folder_stack();
+        let Some(mirror) = self.dock_mirrors.iter().find(|m| m.input == hwnd) else {
             return Ok(None);
         };
-        let _ = point;
-        Ok(None)
+        if mirror.fullscreen {
+            return Ok(None);
+        }
+        let Some(stage) = &mirror.stage else {
+            muelle_shell::log::line(
+                "clic derecho ignorado en dock secundario: el dock aún no tiene diseño",
+            );
+            return Ok(None);
+        };
+        let mut point = POINT::default();
+        // SAFETY: Writes only the local point.
+        unsafe { GetCursorPos(&mut point)? };
+        let (along, _) = stage.to_dock(point);
+        let state = magnify(&stage.layout, along, mirror.amount.value, &stage.magnifier);
+        let target = state
+            .icon_at(&stage.layout, along, stage.gap)
+            .and_then(|index| {
+                let entry = stage.key.entries.get(index)?;
+                Some((entry.id.clone()?, entry.role, *state.rects.get(index)?))
+            });
+        Ok(Some(self.right_click_menu(stage, along, target)))
     }
 }
 

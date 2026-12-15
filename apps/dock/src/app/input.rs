@@ -173,6 +173,17 @@ impl App {
             }
         };
         self.weather_after_menu(pointer);
+        // A menu opened from a mirror held the mouse too: let the mirrors the
+        // pointer left settle, as the main Dock does below.
+        let left: Vec<HWND> = self
+            .dock_mirrors
+            .iter()
+            .filter(|mirror| mirror.hovering && mirror.input != pointer)
+            .map(|mirror| mirror.input)
+            .collect();
+        for mirror in left {
+            self.mirror_mouse_leave(mirror)?;
+        }
         if pointer == self.input {
             self.on_mouse_move()
         } else {
