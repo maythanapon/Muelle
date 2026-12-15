@@ -19,7 +19,11 @@ use windows::{
     UI::Composition::Desktop::DesktopWindowTarget,
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
-        System::{LibraryLoader::GetModuleHandleW, WinRT::Composition::ICompositorDesktopInterop},
+        System::{
+            LibraryLoader::GetModuleHandleW,
+            Ole::{IDropTarget, RegisterDragDrop, RevokeDragDrop},
+            WinRT::Composition::ICompositorDesktopInterop,
+        },
         UI::{
             Input::KeyboardAndMouse::{GetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent},
             WindowsAndMessaging::{
@@ -79,6 +83,7 @@ impl Drop for DockMirror {
         self.appbar = None;
         // SAFETY: Both HWNDs are owned by this mirror on the UI thread.
         unsafe {
+            let _ = RevokeDragDrop(self.input);
             let _ = DestroyWindow(self.input);
             let _ = DestroyWindow(self.visual);
         }
@@ -131,6 +136,14 @@ impl DockMirror {
                 1,
                 windows::Win32::UI::WindowsAndMessaging::LWA_ALPHA,
             );
+            // Files and apps dragged from other apps drop here as on the
+            // main Dock; `App::surface_at` tells the Docks apart.
+            let target: IDropTarget = crate::drop::DropTarget.into();
+            if let Err(error) = RegisterDragDrop(input, &target) {
+                muelle_shell::log::line(&format!(
+                    "dock secundario: no se pudo registrar arrastrar/soltar: {error}"
+                ));
+            }
             (visual, input)
         };
         let target = unsafe {
@@ -673,8 +686,10 @@ impl App {
     }
 
     pub(super) fn mirror_mouse_leave(&mut self, hwnd: HWND) -> Result<()> {
-        // A drag holds the Dock open until it is released or cancelled.
-        if self.dragging_on(Surface::Mirror(hwnd)) {
+        // A drag holds the Dock open until it is released or cancelled, and
+        // so does a drag from another app until it leaves or drops.
+        let on = Surface::Mirror(hwnd);
+        if self.dragging_on(on) || (self.drag_over && self.drop_on == on) {
             return Ok(());
         }
         let Some(index) = self.dock_mirrors.iter().position(|m| m.input == hwnd) else {
@@ -695,6 +710,26 @@ impl App {
             unsafe { SetTimer(Some(self.input), HIDE_TIMER, HIDE_DELAY_MS, None) };
         }
         Ok(())
+    }
+
+    /// Hover driven by a drag from another app, which takes the mouse: as
+    /// `App::hover_at` for the main Dock.
+    pub(super) fn mirror_hover_at(&mut self, hwnd: HWND, point: POINT) -> Result<()> {
+        let Some(mirror) = self.dock_mirrors.iter_mut().find(|m| m.input == hwnd) else {
+            return Ok(());
+        };
+        let Some(stage) = &mirror.stage else {
+            return Ok(());
+        };
+        mirror.cursor = stage.to_dock(point).0;
+        if !mirror.hovering {
+            mirror.hovering = true;
+            mirror.amount.target = 1.0;
+            mirror.slide.target = 0.0;
+            self.last_frame = Instant::now();
+            mirror.place_windows()?;
+        }
+        mirror.render(self.drag.as_ref())
     }
 
     fn mirror_entry_at(&self, hwnd: HWND) -> Option<(Entry, POINT, RECT)> {

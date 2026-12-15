@@ -110,6 +110,7 @@ impl Fixture {
             incoming_pin: None,
             incoming_folder: None,
             drag_over: false,
+            drop_on: Default::default(),
             spring: None,
             spring_opened_group: false,
             switching: false,
