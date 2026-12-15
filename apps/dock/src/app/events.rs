@@ -1114,6 +1114,7 @@ unsafe extern "system" fn wndproc_inner(hwnd: HWND, msg: u32, w: WPARAM, l: LPAR
                 app.sync_break_timer();
                 app.sync_taskband();
                 app.sync_desktop_corner();
+                muelle_shell::desktop_icons::keep();
                 Ok(())
             });
         }
