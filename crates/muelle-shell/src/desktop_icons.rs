@@ -5,9 +5,14 @@
 //! is not lossless: icons that collide while squeezed land somewhere else
 //! (seen with three displays: an icon jumped from the left column to the
 //! other side of the screen). A background thread remembers the layout of
-//! each work-area arrangement and, after the work areas change and settle,
+//! each display arrangement and, after the work areas change and settle,
 //! puts back the icons Explorer moved. Icons the user moves while the work
 //! areas stay put become the arrangement's new layout.
+//!
+//! Layouts belong to the displays, not to the work areas: a side Dock's
+//! reserved edge differs by a few pixels from one start to the next, and
+//! keying by it made every start look like a new arrangement, so nothing
+//! was put back and the scrambled icons were learned instead.
 
 use std::{
     collections::HashMap,
@@ -48,7 +53,7 @@ const SETTLED_POLLS: u32 = 3;
 /// After the work areas change, icon moves within this long are Explorer's
 /// (it can re-space the icons more than once), and are undone, not learned.
 const GRACE: Duration = Duration::from_secs(60);
-/// Layouts kept, one per work-area arrangement seen most recently.
+/// Layouts kept, one per display arrangement seen most recently.
 const MAX_LAYOUTS: usize = 8;
 
 type Layout = Vec<(String, POINT)>;
@@ -79,9 +84,9 @@ fn run() {
             thread::sleep(SLOW);
             continue;
         };
-        let arrangement = work_areas();
+        let (arrangement, areas) = arrangement();
         match &current {
-            Some((seen, _)) if *seen != arrangement => {
+            Some((seen, _)) if *seen != areas => {
                 changed_at = Instant::now();
                 restore_due = true;
                 stable = 0;
@@ -90,7 +95,7 @@ fn run() {
             Some(_) => stable += 1,
             None => {}
         }
-        current = Some((arrangement.clone(), icons.clone()));
+        current = Some((areas, icons.clone()));
         let needed = if wait == FAST { SETTLED_POLLS } else { 1 };
         if stable < needed {
             thread::sleep(wait);
@@ -238,7 +243,32 @@ fn name(pidl: *const ITEMIDLIST) -> Option<String> {
     }
 }
 
-/// Every display's bounds and work area: the arrangement a layout belongs to.
+/// The displays' bounds, which a layout belongs to, and every display's
+/// bounds and work area, whose changes make Explorer re-space the icons.
+fn arrangement() -> (String, String) {
+    let areas = work_areas();
+    (displays(&areas), areas)
+}
+
+/// `work_areas` without the work areas: `[l,t,r,b|...]` becomes `[l,t,r,b]`.
+fn displays(areas: &str) -> String {
+    let mut text = String::new();
+    let mut inside = false;
+    for c in areas.chars() {
+        match c {
+            '|' => inside = true,
+            ']' => {
+                inside = false;
+                text.push(c);
+            }
+            _ if !inside => text.push(c),
+            _ => {}
+        }
+    }
+    text
+}
+
+/// Every display's bounds and work area.
 fn work_areas() -> String {
     unsafe extern "system" fn each(monitor: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> BOOL {
         // SAFETY: `data` is the String passed below, alive for the enumeration.
@@ -273,8 +303,11 @@ fn store_path() -> Option<PathBuf> {
     })
 }
 
-/// One line per icon: arrangement, x, y and name, separated by tabs.
+/// One line per icon: arrangement, x, y and name, separated by tabs. Lines
+/// saved with work areas in the key count for their displays; of several
+/// layouts for the same displays, the first (most recent) is kept.
 fn load(path: &PathBuf) -> Vec<(String, Layout)> {
+    let mut seen: Vec<String> = Vec::new();
     let mut layouts: Vec<(String, Layout)> = Vec::new();
     for line in fs::read_to_string(path).unwrap_or_default().lines() {
         let mut parts = line.splitn(4, '\t');
@@ -287,9 +320,17 @@ fn load(path: &PathBuf) -> Vec<(String, Layout)> {
             continue;
         };
         let at = POINT { x, y };
-        match layouts.iter_mut().find(|(seen, _)| seen == key) {
+        if !seen.iter().any(|old| old == key) {
+            seen.push(key.to_owned());
+        }
+        let first = seen.iter().find(|old| displays(old) == displays(key));
+        if first.is_some_and(|first| first != key) {
+            continue;
+        }
+        let key = displays(key);
+        match layouts.iter_mut().find(|(seen, _)| *seen == key) {
             Some((_, layout)) => layout.push((name.to_owned(), at)),
-            None => layouts.push((key.to_owned(), vec![(name.to_owned(), at)])),
+            None => layouts.push((key, vec![(name.to_owned(), at)])),
         }
     }
     layouts
@@ -332,15 +373,43 @@ mod tests {
     }
 
     #[test]
+    fn layouts_belong_to_the_displays_not_the_work_areas() {
+        assert_eq!(
+            displays("[0,0,2560,1440|0,28,2493,1440][-1920,0,0,1080|-1700,28,0,998]"),
+            "[0,0,2560,1440][-1920,0,0,1080]"
+        );
+    }
+
+    #[test]
+    fn old_files_keep_the_most_recent_layout_per_display() {
+        let path = env::temp_dir().join(format!("muelle-icons-old-{}.tsv", std::process::id()));
+        let written = fs::write(
+            &path,
+            "[0,0,9,9|0,28,7,9]\t1\t2\ta\n\
+             [0,0,9,9|0,28,7,9]\t3\t4\tb\n\
+             [0,0,9,9|0,28,8,9]\t5\t6\ta\n",
+        );
+        assert!(written.is_ok());
+        assert_eq!(
+            load(&path),
+            vec![(
+                "[0,0,9,9]".to_owned(),
+                vec![("a".to_owned(), at(1, 2)), ("b".to_owned(), at(3, 4))]
+            )]
+        );
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
     fn layouts_survive_a_save_and_load() {
         let path = env::temp_dir().join(format!("muelle-icons-{}.tsv", std::process::id()));
         let layouts = vec![
             (
-                "[0,0|0,28]".to_owned(),
+                "[0,0,9,9]".to_owned(),
                 vec![("C:\\a b.lnk".to_owned(), at(1933, 30))],
             ),
             (
-                "[0,0|0,0]".to_owned(),
+                "[0,0,8,8]".to_owned(),
                 vec![("::{20D04FE0}".to_owned(), at(-5, 7))],
             ),
         ];
