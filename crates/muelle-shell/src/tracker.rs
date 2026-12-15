@@ -328,6 +328,38 @@ fn drop_below(visible: RECT, strip: RECT) -> Option<i32> {
     under.then_some(strip.bottom - visible.top)
 }
 
+/// How far [`keep_below`] drops a window: as [`drop_below`], but never a
+/// window whose frame (`whole`) covers its whole `screen`. Borderless games
+/// such as Dota 2 keep the title bar style while they fill the display;
+/// dropped below the bar, they no longer covered it and the dock and the bar
+/// stayed over the game.
+fn title_bar_drop(whole: RECT, visible: RECT, strip: RECT, screen: RECT) -> Option<i32> {
+    if covers(whole, screen) {
+        return None;
+    }
+    drop_below(visible, strip)
+}
+
+/// The whole monitor `window` is on (most of it, or the nearest one).
+fn monitor_rect(window: HWND) -> Option<RECT> {
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    };
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: Read-only queries; `info` has its size set and outlives the call.
+    unsafe {
+        GetMonitorInfoW(
+            MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST),
+            &mut info,
+        )
+        .as_bool()
+        .then_some(info.rcMonitor)
+    }
+}
+
 /// Moves a window whose title bar sits under the menu bar's `strip` to just
 /// below it, as macOS keeps windows under its menu bar. The bar's reservation
 /// only places maximized windows and those Windows positions itself: an app
@@ -366,10 +398,12 @@ pub fn keep_below(hwnd: isize, strip: RECT) {
             return;
         }
     }
-    let Some(visible) = visible_rect(hwnd) else {
+    let (Some(visible), Some((whole, _)), Some(screen)) =
+        (visible_rect(hwnd), screen_rect(hwnd), monitor_rect(window))
+    else {
         return;
     };
-    let (Some(drop), Some((whole, _))) = (drop_below(visible, strip), screen_rect(hwnd)) else {
+    let Some(drop) = title_bar_drop(whole, visible, strip, screen) else {
         return;
     };
     // SAFETY: Moves another app's window without activating it or changing
@@ -679,6 +713,7 @@ fn fullscreen_owner_chain(mut hwnd: HWND, screen: RECT) -> bool {
 }
 
 fn fills_screen(hwnd: HWND, screen: RECT) -> bool {
+    use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
     // SAFETY: Read-only queries with stack outputs; none sends a synchronous
     // message to the app, so a hung player cannot block the dock here.
     unsafe {
@@ -703,18 +738,41 @@ fn fills_screen(hwnd: HWND, screen: RECT) -> bool {
             x: rect.right,
             y: rect.bottom,
         };
-        ClientToScreen(hwnd, &mut top_left).as_bool()
-            && ClientToScreen(hwnd, &mut bottom_right).as_bool()
-            && covers(
-                RECT {
-                    left: top_left.x,
-                    top: top_left.y,
-                    right: bottom_right.x,
-                    bottom: bottom_right.y,
-                },
-                screen,
-            )
+        if !ClientToScreen(hwnd, &mut top_left).as_bool()
+            || !ClientToScreen(hwnd, &mut bottom_right).as_bool()
+        {
+            return false;
+        }
+        let client = RECT {
+            left: top_left.x,
+            top: top_left.y,
+            right: bottom_right.x,
+            bottom: bottom_right.y,
+        };
+        let dpi = GetDpiForWindow(hwnd);
+        let border = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi)
+            + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+        client_fills(client, screen, border)
     }
+}
+
+/// Whether a window's content (`client`, in screen coordinates) fills
+/// `screen`, short of at most `border` pixels on any edge: the width of a
+/// resize border, well under a title bar. Borderless games that keep the
+/// title bar style, such as Dota 2, size their content to the screen but
+/// place it a border's width off, here 8 px to the left at 100 %; a title
+/// bar still takes three times that.
+fn client_fills(client: RECT, screen: RECT, border: i32) -> bool {
+    let border = border.max(0);
+    covers(
+        RECT {
+            left: client.left - border,
+            top: client.top - border,
+            right: client.right + border,
+            bottom: client.bottom + border,
+        },
+        screen,
+    )
 }
 
 /// `true` if `point` is on the minimize, maximize or close button of the
@@ -1537,6 +1595,95 @@ mod tests {
         };
         assert!(intersects(maximized, right_display));
         assert!(intersects(maximized, SCREEN));
+    }
+
+    /// Dota 2 in borderless mode on a 2560 x 1440 display at 100 %: an SDL
+    /// window that keeps the title bar style, with its content 8 px left.
+    const GAME_SCREEN: RECT = RECT {
+        left: 0,
+        top: 0,
+        right: 2560,
+        bottom: 1440,
+    };
+    const GAME_WINDOW: RECT = RECT {
+        left: -8,
+        top: 0,
+        right: 2568,
+        bottom: 1456,
+    };
+    const GAME_CLIENT: RECT = RECT {
+        left: -8,
+        top: 0,
+        right: 2552,
+        bottom: 1440,
+    };
+    const BAR_STRIP: RECT = RECT {
+        left: 0,
+        top: 0,
+        right: 2560,
+        bottom: 28,
+    };
+
+    #[test]
+    fn client_fills_should_accept_borderless_game_content_a_border_off() {
+        assert!(client_fills(GAME_CLIENT, GAME_SCREEN, 8));
+    }
+
+    #[test]
+    fn client_fills_should_reject_content_further_off_than_a_border() {
+        assert!(!client_fills(GAME_CLIENT, GAME_SCREEN, 7));
+    }
+
+    #[test]
+    fn client_fills_should_reject_maximized_window_below_its_title_bar() {
+        // Maximized with an auto-hidden taskbar: the frame covers the screen,
+        // the content starts below a 23 px title bar.
+        let client = RECT {
+            left: 0,
+            top: 23,
+            right: 2560,
+            bottom: 1440,
+        };
+        assert!(!client_fills(client, GAME_SCREEN, 8));
+    }
+
+    #[test]
+    fn client_fills_should_treat_negative_border_as_none() {
+        assert!(client_fills(GAME_SCREEN, GAME_SCREEN, -4));
+        assert!(!client_fills(GAME_CLIENT, GAME_SCREEN, -4));
+    }
+
+    #[test]
+    fn title_bar_drop_should_leave_screen_sized_window_under_the_bar() {
+        assert_eq!(
+            title_bar_drop(GAME_WINDOW, GAME_WINDOW, BAR_STRIP, GAME_SCREEN),
+            None
+        );
+    }
+
+    #[test]
+    fn title_bar_drop_should_drop_window_opened_under_the_bar() {
+        let popup = RECT {
+            left: 200,
+            top: 10,
+            right: 900,
+            bottom: 700,
+        };
+        assert_eq!(
+            title_bar_drop(popup, popup, BAR_STRIP, GAME_SCREEN),
+            Some(18)
+        );
+    }
+
+    #[test]
+    fn title_bar_drop_should_drop_window_as_wide_as_the_screen_but_shorter() {
+        let wide = RECT {
+            left: -8,
+            top: 0,
+            right: 2568,
+            bottom: 900,
+        };
+        assert_eq!(title_bar_drop(wide, wide, BAR_STRIP, GAME_SCREEN), Some(28));
     }
 
     #[test]
