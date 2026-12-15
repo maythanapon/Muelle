@@ -23,8 +23,8 @@ use crate::thumbnails::Corners;
 use super::{
     App, BADGE_CORNER, BOUNCE_HEIGHT, ENTER_HALO, Entry, FLOAT_MARGIN, LABEL_ROOM, LEAVE_HALO,
     RANGE_IN_ICONS, REORDER_DURATION, REVEAL_STRIP, ReorderMotion, Role, SHADOW_ROOM,
-    SIDE_LABEL_MAX, START_ID, Stage, StageKey, TRIM_DELAY_MS, TRIM_TIMER, place, window_id,
-    window_of,
+    SIDE_LABEL_MAX, START_ID, Stage, StageKey, Surface, TRIM_DELAY_MS, TRIM_TIMER, place,
+    window_id, window_of,
 };
 
 /// Minimum screen-edge padding needed for open-app indicator dots when enabled.
@@ -600,7 +600,7 @@ impl App {
         place(self.visual, &stage.window_zone, visible)?;
         // Preserve the expanded input area if the cursor is already over the
         // dock (for example, after launching an app with a dock click).
-        let input_zone = if self.hovering || self.drag.is_some() {
+        let input_zone = if self.hovering || self.dragging_on(Surface::Main) {
             &stage.hover_zone
         } else if self.config.hides_automatically() && self.slide.target == 1.0 {
             &stage.edge_zone
@@ -680,7 +680,9 @@ impl App {
             })
             .collect();
 
-        let drag = self.drag.as_ref().and_then(|drag| {
+        // A drag on a mirror is drawn there, not here.
+        let main_drag = self.drag.as_ref().filter(|drag| drag.on == Surface::Main);
+        let drag = main_drag.and_then(|drag| {
             Some(Drag {
                 index: self
                     .entries
@@ -691,9 +693,7 @@ impl App {
                 ghost: drag.from_group,
             })
         });
-        let target = self
-            .drag
-            .as_ref()
+        let target = main_drag
             .and_then(|drag| drag.merge.as_deref())
             .and_then(|merge| {
                 self.entries
