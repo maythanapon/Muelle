@@ -3,6 +3,7 @@
 //! window; the dock and Settings both use it.
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
+pub mod expand;
 pub mod ics;
 mod recur;
 pub mod time;
