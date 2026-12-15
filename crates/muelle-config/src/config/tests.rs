@@ -255,6 +255,16 @@ fn the_menu_bar_is_on_every_display_unless_turned_off() -> Result<(), serde_json
 }
 
 #[test]
+fn the_calendar_card_is_off_unless_chosen() -> Result<(), serde_json::Error> {
+    assert!(!Config::default().menu_bar_calendar);
+    let older: Config = serde_json::from_str("{}")?;
+    assert!(!older.menu_bar_calendar);
+    let chosen: Config = serde_json::from_str(r#"{"menuBarCalendar":true}"#)?;
+    assert!(chosen.menu_bar_calendar);
+    Ok(())
+}
+
+#[test]
 fn the_system_monitor_is_off_unless_chosen() -> Result<(), serde_json::Error> {
     assert!(!Config::default().menu_bar_system_monitor);
     let older: Config = serde_json::from_str("{}")?;

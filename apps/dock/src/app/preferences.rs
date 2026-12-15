@@ -521,6 +521,7 @@ impl App {
             music_visualizer: self.config.menu_bar_music_visualizer,
             notifications: self.config.menu_bar_notifications,
             system_monitor: self.config.menu_bar_system_monitor,
+            calendar: self.config.menu_bar_calendar,
             circle: self.config.menu_bar_circle,
             circle_menu: self.config.menu_bar_circle_menu,
             icon: self.config.menu_bar_icon,
@@ -619,6 +620,7 @@ impl App {
             }
         }
         super::lifecycle::probe("menubar apply: setters done");
+        self.sync_calendar();
         self.sync_menu_bar_displays();
         super::lifecycle::probe("menubar apply: sync_menu_bar_displays done");
         self.apply_edge_settings();

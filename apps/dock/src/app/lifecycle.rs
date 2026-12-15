@@ -702,6 +702,7 @@ pub fn run() -> Result<()> {
             mascot: None,
             companion: super::companion::State::default(),
             weather: super::weather::State::default(),
+            calendar: super::calendar::State::default(),
             clock: super::clock::State::default(),
             // Initial registration notifications establish the baseline after
             // the queue starts, without playing a startup charging/saver act.

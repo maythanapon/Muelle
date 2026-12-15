@@ -678,6 +678,8 @@ impl MenuBar {
                     look.sound = self.sound.clone();
                     // And its own System card, sampled on this copy.
                     look.system = self.system.clone();
+                    // And its own Calendar card: month and day.
+                    look.calendar = self.calendar.clone();
                     // And its own pressed button.
                     look.held = self.held;
                     self.apply_look(gfx, look)
@@ -759,6 +761,7 @@ impl MenuBar {
             library_open: self.library_open,
             sound: self.sound.clone(),
             system: self.system.clone(),
+            calendar: self.calendar.clone(),
             rain: self.rain,
             shutdown: self.shutdown_text(),
             library_search: self.library_search.clone(),

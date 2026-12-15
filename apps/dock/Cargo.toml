@@ -16,6 +16,7 @@ winresource = "0.1"
 [dependencies]
 anyhow.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
+muelle-calendar.workspace = true
 muelle-config.workspace = true
 muelle-core.workspace = true
 muelle-search.workspace = true

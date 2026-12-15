@@ -2298,6 +2298,7 @@ version = "0.1.40"
 dependencies = [
  "anyhow",
  "chrono",
+ "muelle-calendar",
  "muelle-config",
  "muelle-core",
  "muelle-search",

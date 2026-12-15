@@ -16,6 +16,7 @@
 //! Widgets appear only if the user has them on the Windows taskbar. Network
 //! and volume changes arrive through separate notifications; nothing polls.
 
+mod calendar_card;
 mod clock;
 mod controls;
 mod events;
@@ -289,6 +290,8 @@ pub struct MenuBarWidgets {
     pub notifications: bool,
     /// CPU, memory and network speed (`Config::menu_bar_system_monitor`).
     pub system_monitor: bool,
+    /// The clock opens the Calendar card (`Config::menu_bar_calendar`).
+    pub calendar: bool,
     /// A circle before the app's name (`Config::menu_bar_circle`).
     pub circle: bool,
     /// The circle opens a menu (`Config::menu_bar_circle_menu`).
@@ -330,6 +333,7 @@ impl Default for MenuBarWidgets {
             music_visualizer: false,
             notifications: false,
             system_monitor: false,
+            calendar: false,
             circle: true,
             circle_menu: true,
             icon: MenuBarIcon::Ring,
@@ -406,6 +410,7 @@ struct Look {
     library_open: bool,
     sound: sound::SoundState,
     system: system_card::SystemState,
+    calendar: calendar_card::CalendarState,
     /// Rain now or within six hours, from the weather forecast.
     rain: Option<muelle_weather::RainSoon>,
     /// Time left until a scheduled shutdown, "1:23:45".
@@ -1037,6 +1042,8 @@ pub struct MenuBar {
     /// What the System card shows, and what reads it while it is open.
     system: system_card::SystemState,
     system_sampler: Option<system_card::SystemSampler>,
+    /// What the Calendar card shows, from the app's sync.
+    calendar: calendar_card::CalendarState,
     /// Set by the app from its weather forecast.
     rain: Option<muelle_weather::RainSoon>,
     /// When a scheduled shutdown happens, in seconds since the PC started.

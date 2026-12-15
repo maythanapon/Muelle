@@ -1073,6 +1073,22 @@ unsafe extern "system" fn wndproc_inner(hwnd: HWND, msg: u32, w: WPARAM, l: LPAR
         }
         WM_TIMER if w.0 == MASCOT_TIMER => with_app("mascota", App::mascot_tick),
         super::weather::READY => with_app("datos del clima", App::weather_ready),
+        super::calendar::READY => with_app("datos del calendario", |app| {
+            app.calendar_ready();
+            Ok(())
+        }),
+        super::calendar::REFRESH => with_app("actualizar calendario", |app| {
+            app.calendar_refresh();
+            Ok(())
+        }),
+        super::calendar::VIEW => with_app("vista del calendario", |app| {
+            app.calendar_view();
+            Ok(())
+        }),
+        WM_TIMER if w.0 == super::calendar::TIMER => with_app("reloj del calendario", |app| {
+            app.calendar_tick();
+            Ok(())
+        }),
         super::weather::LOCATED => with_app("ubicación del clima", App::weather_located),
         super::weather::NETWORK if l.0 == 0 => with_app("red del clima", App::weather_network),
         super::weather::NETWORK => with_app("red del clima", |app| {

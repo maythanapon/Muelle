@@ -139,6 +139,23 @@ pub fn instants(
     }
 }
 
+/// A wall time in Windows' own zone as an instant: what `expand` and the
+/// model take as `local`. A time skipped by a change to summer time is
+/// read an hour later; a repeated one as the earlier instant.
+#[must_use]
+pub fn windows_local(wall: NaiveDateTime) -> DateTime<Utc> {
+    use chrono::{Local, TimeZone};
+    Local
+        .from_local_datetime(&wall)
+        .earliest()
+        .or_else(|| {
+            Local
+                .from_local_datetime(&(wall + Duration::hours(1)))
+                .earliest()
+        })
+        .map_or_else(|| wall.and_utc(), |at| at.with_timezone(&Utc))
+}
+
 #[must_use]
 pub fn health(status: &FeedStatus, now: DateTime<Utc>, interval_minutes: u32) -> FeedHealth {
     let last = status.last_success;
@@ -293,6 +310,13 @@ mod tests {
             day_feeds(&events, &hidden, &order, date(2026, 3, 11), &bangkok),
             ["g"]
         );
+    }
+
+    #[test]
+    fn windows_local_matches_the_clock() {
+        let now = Utc::now();
+        let wall = now.with_timezone(&chrono::Local).naive_local();
+        assert!((windows_local(wall) - now).num_seconds().abs() <= 1);
     }
 
     #[test]

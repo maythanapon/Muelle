@@ -291,6 +291,7 @@ impl MenuBar {
             sound: super::sound::SoundState::default(),
             system: super::system_card::SystemState::default(),
             system_sampler: None,
+            calendar: super::calendar_card::CalendarState::default(),
             rain: None,
             shutdown_at: None,
             mirror,
@@ -483,6 +484,8 @@ impl MenuBar {
             let mut bar = Self::create_mirror(gfx, display, self.hide_setting, self.widgets)?;
             bar.set_smart_hide(self.smart)?;
             bar.set_clock_target(self.clock_target.as_deref());
+            bar.calendar.snapshot.clone_from(&self.calendar.snapshot);
+            bar.calendar.hidden.clone_from(&self.calendar.hidden);
             bar.visible = self.visible;
             bar.picture.clone_from(&self.picture);
             self.mirrors.push(bar);

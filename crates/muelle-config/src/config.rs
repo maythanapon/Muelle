@@ -162,6 +162,10 @@ pub struct Config {
     /// default: off, nothing is sampled; on, every 2 s only while the bar
     /// is on screen.
     pub menu_bar_system_monitor: bool,
+    /// A calendar card under the menu bar's clock, with the user's ICS
+    /// feeds (kept apart, in `%LOCALAPPDATA%\Muelle\calendar.json`). Off by
+    /// default: off, the clock opens what it always did and nothing downloads.
+    pub menu_bar_calendar: bool,
     /// A circle before the name of the app in front.
     pub menu_bar_circle: bool,
     /// Pressing the circle opens a menu like macOS's Apple menu: settings,
@@ -531,6 +535,7 @@ impl Default for Config {
             menu_bar_island_hover_expand: false,
             menu_bar_notifications: false,
             menu_bar_system_monitor: false,
+            menu_bar_calendar: false,
             menu_bar_all_displays: true,
             menu_bar_dim_inactive: false,
             menu_bar_window_tint: false,

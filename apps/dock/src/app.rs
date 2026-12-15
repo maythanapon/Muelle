@@ -17,6 +17,7 @@
 mod activation;
 mod assets;
 mod backdrops;
+mod calendar;
 mod clock;
 mod companion;
 pub(crate) use companion::companion_poke;
@@ -267,6 +268,8 @@ const COMPANION_TIMER: usize = 20;
 const WEATHER_TIMER: usize = 21;
 /// The Dock's clock, on the next minute.
 const CLOCK_TIMER: usize = 23;
+/// The menu bar calendar's minute check (see `calendar.rs`).
+const CALENDAR_TIMER: usize = 27;
 const BACKDROP_STARTUP_TIMER: usize = 22;
 const TINT_TIMER: usize = 24;
 /// Startup work that does not have to delay the Dock's first frame.
@@ -1041,6 +1044,7 @@ pub(crate) struct App {
     mascot: Option<mascot::Mascot>,
     companion: companion::State,
     weather: weather::State,
+    calendar: calendar::State,
     clock: clock::State,
     /// Charging and energy saver at the last power change.
     power_seen: Option<(Option<bool>, bool)>,
