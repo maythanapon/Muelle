@@ -233,7 +233,9 @@ impl MenuBar {
                 layers,
                 &chevron.brush.cast()?,
                 left + line.width + px(6.0),
-                device_top + (line.height - chevron.height) / 2.0,
+                // The chevron's ink sits high in its box: one pixel down
+                // centres it on the name.
+                device_top + (line.height - chevron.height) / 2.0 + px(1.0),
                 chevron.width,
                 chevron.height,
             )?
@@ -256,13 +258,18 @@ impl MenuBar {
         };
         let button = px(MUTE_BUTTON);
         let button_left = right - button + px(6.0);
-        let icon = gfx.glyph_brush(&[(symbol, 1.0)], geometry.scale * 0.8, ink)?;
+        // The microphone glyph fills more of its box than the speaker's: a
+        // little smaller, the two look the same size.
+        let glyph_scale = if input { 0.75 } else { 0.8 };
+        let icon = gfx.glyph_brush(&[(symbol, 1.0)], geometry.scale * glyph_scale, ink)?;
+        let icon_left = button_left + (button - icon.width) / 2.0;
+        // Centred on the heading's line, as the percentage beside it is.
         add_visual(
             c,
             layers,
             &icon.brush.cast()?,
-            button_left + (button - icon.width) / 2.0,
-            px(top + 6.0) - icon.height / 2.0,
+            icon_left.round(),
+            (px(top) + (heading.height - icon.height) / 2.0).round(),
             icon.width,
             icon.height,
         )?
@@ -285,7 +292,8 @@ impl MenuBar {
             self.volume_target
         };
         let percent = target.unwrap_or(volume.percent);
-        let label_right = button_left - px(2.0);
+        // From the icon itself, not its wider button.
+        let label_right = (icon_left - px(4.0)).round();
         let value_brush =
             gfx.text_brush_sized(&format!("{percent}%"), geometry.scale, 11.0, false, ink)?;
         let value = add_visual(
@@ -300,7 +308,7 @@ impl MenuBar {
         value.SetOpacity(0.8)?;
 
         // The slider, across the section.
-        let center_y = px(top + 50.0);
+        let center_y = px(top + 48.0);
         let slider_top = (center_y - px(2.0)).round();
         let length = (right - left).max(px(1.0));
         add_rounded_box(
@@ -345,11 +353,12 @@ impl MenuBar {
         } else {
             self.volume_controls = Some(controls);
         }
+        // Less above the track than below: the device row is close.
         self.island_hits.push(geometry.hit(
             left - px(4.0),
-            center_y - px(10.0),
+            center_y - px(8.0),
             length + px(8.0),
-            px(20.0),
+            px(18.0),
             IslandAction::Volume(VolumeTrack {
                 start: geometry.left + left,
                 end: geometry.left + left + length,
