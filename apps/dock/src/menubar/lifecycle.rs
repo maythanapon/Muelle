@@ -291,6 +291,7 @@ impl MenuBar {
             sound: super::sound::SoundState::default(),
             system: super::system_card::SystemState::default(),
             system_sampler: None,
+            rain: None,
             mirror,
             mirrors: Vec::new(),
             active_display: None,
@@ -888,6 +889,15 @@ impl MenuBar {
         };
         // SAFETY: `track` describes our live window.
         unsafe { TrackMouseEvent(&mut track)? };
+        self.refresh(gfx)
+    }
+
+    /// Rain coming, as the app's weather forecast says; redraws on a change.
+    pub fn set_rain(&mut self, gfx: &Gfx, rain: Option<muelle_weather::RainSoon>) -> Result<()> {
+        if self.rain == rain {
+            return Ok(());
+        }
+        self.rain = rain;
         self.refresh(gfx)
     }
 

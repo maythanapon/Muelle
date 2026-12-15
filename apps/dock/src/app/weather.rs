@@ -187,9 +187,38 @@ impl App {
         }
     }
 
+    /// The menu bar's rain badge, from a fresh forecast only; nothing with
+    /// the weather off or without one.
+    fn sync_rain_badge(&mut self) {
+        let unix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |t| t.as_secs() as i64);
+        let rain = if self.config.weather {
+            self.weather
+                .service
+                .cached(Instant::now())
+                .filter(|cache| !cache.stale)
+                .and_then(|cache| {
+                    muelle_weather::rain_soon(
+                        cache.forecast.current.condition,
+                        &cache.forecast.hours,
+                        unix,
+                    )
+                })
+        } else {
+            None
+        };
+        if let Some(bar) = &mut self.menubar
+            && let Err(error) = bar.set_rain(&self.gfx, rain)
+        {
+            muelle_shell::log::line(&format!("lluvia en la barra: {error:#}"));
+        }
+    }
+
     pub(super) fn sync_weather(&mut self) {
         // The clock card shows and hides at the same moments.
         self.sync_clock();
+        self.sync_rain_badge();
         // Compare borrowed labels on the render path; clone only on a setting change.
         let changed = self
             .weather
@@ -391,6 +420,14 @@ impl App {
             .into_iter()
             .flatten()
         {
+            due = Some(due.map_or(deadline, |d| d.min(deadline)));
+        }
+        // The rain badge counts whole hours: recheck it as the next begins.
+        if self.config.weather && self.menubar.is_some() {
+            let unix = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |t| t.as_secs());
+            let deadline = now + Duration::from_secs(3600 - unix % 3600 + 1);
             due = Some(due.map_or(deadline, |d| d.min(deadline)));
         }
         // One local wake at the next hour only while the forecast is open:
@@ -766,6 +803,14 @@ impl App {
             }
             Ok(())
         }
+    }
+
+    /// The hourly forecast, as clicking the weather card opens it.
+    pub(super) fn open_weather_forecast(&mut self) -> Result<()> {
+        if self.weather.popup.is_none() {
+            self.toggle_weather_popup()?;
+        }
+        Ok(())
     }
 
     fn weather_action(&mut self, key: Key, event: usize) -> Result<Option<Outside>> {

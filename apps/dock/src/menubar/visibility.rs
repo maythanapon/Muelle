@@ -369,6 +369,7 @@ impl MenuBar {
                             Tip::Battery
                         }
                         Action::Sound if self.status.volume.is_some() => Tip::Volume,
+                        Action::Rain => Tip::Rain,
                         _ => return None,
                     };
                     Some((tip, (*left, *right)))
@@ -382,6 +383,7 @@ impl MenuBar {
         }
         let battery = self.look.as_ref().and_then(|look| look.battery);
         let volume = self.status.volume;
+        let rain = self.look.as_ref().and_then(|look| look.rain);
         if let Some(status_tip) = &mut self.status_tip {
             status_tip.cover(at, height, || match at.map(|(tip, _)| tip) {
                 Some(Tip::Date) => super::clock::long_date(),
@@ -389,6 +391,16 @@ impl MenuBar {
                     battery.map_or_else(String::new, |b| format!("{}%", b.percent))
                 }
                 Some(Tip::Volume) => volume.map_or_else(String::new, |v| format!("{}%", v.percent)),
+                Some(Tip::Rain) => {
+                    let text = crate::strings::text();
+                    match rain {
+                        Some(muelle_weather::RainSoon::Now) => text.rain_tip_now.to_owned(),
+                        Some(muelle_weather::RainSoon::InHours(hours)) => {
+                            text.rain_tip_in.replace("{n}", &hours.to_string())
+                        }
+                        None => String::new(),
+                    }
+                }
                 None => String::new(),
             });
         }

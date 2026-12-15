@@ -230,6 +230,11 @@ fn press_menu_bar(app: &mut App, window: isize, x: f32, y: f32) -> Result<Option
     if let Some(button) = on(app, window, |bar| bar.system_menu_button(x, y)) {
         return app.system_menu(button);
     }
+    // The rain badge opens the hourly forecast, which the app holds.
+    if on(app, window, |bar| bar.rain_at(x, y).then_some(())).is_some() {
+        app.open_weather_forecast()?;
+        return Ok(None);
+    }
     let gfx = app.gfx.clone();
     let Some(primary) = &mut app.menubar else {
         return Ok(None);

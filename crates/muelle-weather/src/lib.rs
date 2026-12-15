@@ -6,11 +6,13 @@ mod client;
 mod met;
 mod model;
 mod policy;
+mod rain;
 mod routing;
 
 pub use client::{Client, Error};
 pub use model::{Condition, Coordinates, Current, Day, Forecast, Hour, decode};
 pub use policy::{Cached, Demand, Refresh, Ticket};
+pub use rain::{RainSoon, rain_soon};
 pub use routing::{Diagnostic, Router};
 
 pub const ATTRIBUTION: &str = "Weather data by Open-Meteo (CC BY 4.0)";

@@ -355,6 +355,26 @@ impl MenuBar {
             )?,
             Action::Clock,
         ));
+        // Rain coming, beside the clock: the forecast's own rain picture,
+        // then "Now" or "2h".
+        let mut rain_label = None;
+        if let Some(rain) = look.rain {
+            let text = match rain {
+                muelle_weather::RainSoon::Now => crate::strings::text().rain_now.to_owned(),
+                muelle_weather::RainSoon::InHours(hours) => format!("{hours}h"),
+            };
+            rain_label = Some((items.len(), gfx.text_brush(&text, size, false, ink)?));
+            let picture = size * 18.0 / 40.0;
+            let side = (40.0 * picture).round().max(1.0);
+            items.push((
+                LabelBrush {
+                    brush: gfx.weather_icon(crate::gfx::WeatherGlyph::Rain, picture)?,
+                    width: side,
+                    height: side,
+                },
+                Action::Rain,
+            ));
+        }
         items.push((
             gfx.control_center_brush(size * 0.82, ink)?,
             Action::QuickSettings,
@@ -461,6 +481,7 @@ impl MenuBar {
             if let Some((_, label)) = battery_label
                 .iter()
                 .chain(accessory_labels.iter())
+                .chain(rain_label.iter())
                 .find(|(item_index, _)| *item_index == index)
             {
                 right -= label.width;

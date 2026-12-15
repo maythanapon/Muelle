@@ -471,6 +471,8 @@ impl MenuBar {
                 }
             }
             Some(Action::AccessoryIndicator) => {}
+            // The app opens the forecast: it holds the weather.
+            Some(Action::Rain) => {}
             // The dock opens it: it knows the apps that are running.
             Some(Action::SystemMenu) => {}
             Some(Action::QuickSettings) => launcher::open_quick_settings_from(origin),
@@ -564,6 +566,11 @@ impl MenuBar {
     /// Whether `x`, `y` (window pixels) are on the arrow of the hidden icons.
     pub fn hidden_icons_at(&self, x: f32, y: f32) -> bool {
         self.button_at(Action::HiddenIcons, x, y).is_some()
+    }
+
+    /// Whether `x`, `y` (window pixels) are on the rain badge.
+    pub fn rain_at(&self, x: f32, y: f32) -> bool {
+        self.button_at(Action::Rain, x, y).is_some()
     }
 
     fn button_at(&self, wanted: Action, x: f32, y: f32) -> Option<RECT> {
@@ -748,6 +755,7 @@ impl MenuBar {
             library_open: self.library_open,
             sound: self.sound.clone(),
             system: self.system.clone(),
+            rain: self.rain,
             library_search: self.library_search.clone(),
             library_search_focused: self.library_search_focused,
             library_selected: self.library_selected,

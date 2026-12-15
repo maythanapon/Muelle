@@ -2925,3 +2925,41 @@ fn native_system_card_hangs_under_the_readout_with_a_task_manager_link() -> Resu
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "Hidden compositor fixture; synthetic forecast"]
+fn native_rain_badge_sits_beside_the_clock_only_while_rain_is_coming() -> Result<()> {
+    use anyhow::Context;
+    use muelle_weather::RainSoon;
+    let _queue = sta_queue()?;
+    let gfx = Gfx::new()?;
+    let mut bar = MenuBar::create(&gfx, false, false, true, MenuBarWidgets::default())?;
+    bar.set_visible(false)?;
+    let mut look = bar.look.clone().context("initial look")?;
+    look.rain = None;
+    bar.apply_look(&gfx, look.clone())?;
+    assert!(
+        !bar.zones
+            .iter()
+            .any(|(_, _, action)| *action == Action::Rain)
+    );
+    for rain in [RainSoon::Now, RainSoon::InHours(2)] {
+        look.rain = Some(rain);
+        bar.apply_look(&gfx, look.clone())?;
+        let (rain_left, rain_right, _) = *bar
+            .zones
+            .iter()
+            .find(|(_, _, action)| *action == Action::Rain)
+            .context("rain badge")?;
+        let (clock_left, _, _) = *bar
+            .zones
+            .iter()
+            .find(|(_, _, action)| *action == Action::Clock)
+            .context("clock")?;
+        assert!(
+            rain_left < rain_right && rain_right <= clock_left,
+            "left of the clock"
+        );
+    }
+    Ok(())
+}

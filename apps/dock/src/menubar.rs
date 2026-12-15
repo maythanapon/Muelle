@@ -266,8 +266,10 @@ enum Action {
     Microphone,
     Camera,
     Bluetooth,
-    /// The system monitor: Task Manager, which lists what uses each.
+    /// The system monitor: its System card.
     SystemMonitor,
+    /// Rain within six hours: the weather forecast.
+    Rain,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -398,6 +400,8 @@ struct Look {
     library_open: bool,
     sound: sound::SoundState,
     system: system_card::SystemState,
+    /// Rain now or within six hours, from the weather forecast.
+    rain: Option<muelle_weather::RainSoon>,
     library_search: muelle_search::textfield::TextField,
     library_search_focused: bool,
     library_selected: Option<usize>,
@@ -1025,6 +1029,8 @@ pub struct MenuBar {
     /// What the System card shows, and what reads it while it is open.
     system: system_card::SystemState,
     system_sampler: Option<system_card::SystemSampler>,
+    /// Set by the app from its weather forecast.
+    rain: Option<muelle_weather::RainSoon>,
     /// Set on a copy of the bar for another display (see `create_mirror`):
     /// it draws what the primary bar reads and reads nothing itself.
     mirror: Option<Mirror>,
