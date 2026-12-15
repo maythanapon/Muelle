@@ -887,6 +887,8 @@ pub(crate) struct App {
     incoming_folder: Option<String>,
     /// Something (files, text, an image) is being dragged over the dock.
     drag_over: bool,
+    /// The Dock that drag from another app is over.
+    drop_on: Surface,
     /// The entry a drag is resting on, which springs open on `SPRING_TIMER`.
     spring: Option<String>,
     /// Whether the group view was unfolded by a spring action during this drag.

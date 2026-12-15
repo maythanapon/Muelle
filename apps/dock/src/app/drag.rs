@@ -14,7 +14,7 @@ use muelle_shell::{
     tracker::{self, normalize_id},
 };
 use windows::Win32::{
-    Foundation::{HWND, LPARAM, POINT, WPARAM},
+    Foundation::{HWND, LPARAM, POINT, RECT, WPARAM},
     System::Ole::DROPEFFECT,
     UI::{
         Input::KeyboardAndMouse::{GetAsyncKeyState, GetCapture, ReleaseCapture, VK_ESCAPE},
@@ -31,6 +31,20 @@ use super::{
     preferences::{explorer_id, save_settings},
     window_of,
 };
+
+/// The mirror whose display holds `point`, given each mirror's screen and
+/// input window, or else the main Dock.
+pub(super) fn surface_at(mirrors: impl IntoIterator<Item = (RECT, HWND)>, point: POINT) -> Surface {
+    mirrors
+        .into_iter()
+        .find(|(screen, _)| {
+            point.x >= screen.left
+                && point.x < screen.right
+                && point.y >= screen.top
+                && point.y < screen.bottom
+        })
+        .map_or(Surface::Main, |(_, input)| Surface::Mirror(input))
+}
 
 pub(super) fn group_drop_contains(rect: &Rect, x: f32, y: f32) -> bool {
     let side = rect.width * MERGE_SIDE;
@@ -348,6 +362,56 @@ impl App {
         self.render()
     }
 
+    /// `hover_at` on whichever Dock `on` is.
+    pub(super) fn hover_on(&mut self, on: Surface, point: POINT) -> Result<()> {
+        match on {
+            Surface::Main => self.hover_at(point),
+            Surface::Mirror(hwnd) => self.mirror_hover_at(hwnd, point),
+        }
+    }
+
+    /// The pointer left the Dock `on`.
+    fn leave_on(&mut self, on: Surface) -> Result<()> {
+        match on {
+            Surface::Main => self.on_mouse_leave(),
+            Surface::Mirror(hwnd) => self.mirror_mouse_leave(hwnd),
+        }
+    }
+
+    /// The Dock a point from another app's drag is over: the mirror on its
+    /// display, or else the main Dock (and the popups it opens).
+    pub(super) fn surface_at(&self, point: POINT) -> Surface {
+        surface_at(
+            self.dock_mirrors
+                .iter()
+                .map(|mirror| (mirror.screen, mirror.input)),
+            point,
+        )
+    }
+
+    /// The entry under the pointer on the Dock `on`, and that Dock's display
+    /// for a mirror: its windows are the ones a drop there wakes.
+    fn hovered_on(&self, on: Surface) -> Option<(&Entry, Option<RECT>)> {
+        match on {
+            Surface::Main => Some((self.hovered.and_then(|i| self.entries.get(i))?, None)),
+            Surface::Mirror(hwnd) => {
+                let mirror = self.dock_mirrors.iter().find(|m| m.input == hwnd)?;
+                let entry = mirror
+                    .hovered
+                    .and_then(|i| mirror.stage.as_ref()?.key.entries.get(i))?;
+                Some((entry, Some(mirror.screen)))
+            }
+        }
+    }
+
+    /// The windows of `id` that a drop resting on it brings forward.
+    fn spring_windows(&self, id: &str, screen: Option<RECT>) -> Vec<isize> {
+        match screen {
+            Some(screen) => self.windows_of_on(id, Some(screen)),
+            None => self.windows_of(id),
+        }
+    }
+
     pub(super) fn drop_action(&self) -> DropAction {
         if let Some(view) = &self.group_view
             && let Ok(Some((id, _))) = view.item_at_cursor()
@@ -358,23 +422,19 @@ impl App {
         {
             return DropAction::OpenWith(id);
         }
-        let Some(stage) = &self.stage else {
+        let Some((stage, cursor, amount)) = self.dock_on(self.drop_on) else {
             return DropAction::Nothing;
         };
-        let state = magnify(
-            &stage.layout,
-            self.cursor,
-            self.amount.value,
-            &stage.magnifier,
-        );
+        let entries = &stage.key.entries;
+        let state = magnify(&stage.layout, cursor, amount, &stage.magnifier);
         let target = state
-            .icon_at(&stage.layout, self.cursor, stage.gap)
-            .and_then(|index| self.entries.get(index));
+            .icon_at(&stage.layout, cursor, stage.gap)
+            .and_then(|index| entries.get(index));
         let Some(entry) = target else {
-            return self.pin_action(&state);
+            return self.pin_action(entries, &state, cursor);
         };
         let Some(id) = entry.id.clone() else {
-            return self.pin_action(&state);
+            return self.pin_action(entries, &state, cursor);
         };
         match entry.role {
             Role::App
@@ -413,7 +473,12 @@ impl App {
     }
 
     /// A single app or shortcut dropped between icons is pinned there.
-    pub(super) fn pin_action(&self, state: &muelle_core::magnify::Magnified) -> DropAction {
+    pub(super) fn pin_action(
+        &self,
+        entries: &[Entry],
+        state: &muelle_core::magnify::Magnified,
+        cursor: f32,
+    ) -> DropAction {
         if let Some(folder) = self.incoming_folder.clone()
             && self.pinned_folder(&folder).is_none()
         {
@@ -423,8 +488,7 @@ impl App {
             return DropAction::Nothing;
         };
         let explorer = explorer_id();
-        let before = self
-            .entries
+        let before = entries
             .iter()
             .zip(&state.rects)
             .find(|(entry, rect)| {
@@ -432,7 +496,7 @@ impl App {
                     && entry.id.as_ref().is_some_and(|other| {
                         *other != explorer && *other != id && self.roster.is_pinned(other)
                     })
-                    && rect.x + rect.width / 2.0 > self.cursor
+                    && rect.x + rect.width / 2.0 > cursor
             })
             .and_then(|(entry, _)| entry.id.clone());
         DropAction::Pin { id, before }
@@ -444,6 +508,7 @@ impl App {
         point: POINT,
     ) -> Result<DROPEFFECT> {
         self.close_preview();
+        self.drop_on = self.surface_at(point);
         // What a single dropped app or shortcut would pin, worked out once:
         // drag-over runs on every mouse move, and reading a shortcut is a
         // COM call and a disk read.
@@ -464,7 +529,7 @@ impl App {
     }
 
     pub(super) fn on_drag_over(&mut self, point: POINT) -> Result<DROPEFFECT> {
-        self.hover_at(point)?;
+        self.hover_on(self.drop_on, point)?;
         if self.spring_opened_group {
             let over_group = self.group_view.as_ref().is_some_and(|v| v.contains(point));
             let over_dock = self.stage.as_ref().is_some_and(|stage| {
@@ -487,7 +552,7 @@ impl App {
         self.incoming.clear();
         self.incoming_folder = None;
         self.end_drag_over();
-        self.on_mouse_leave()
+        self.leave_on(self.drop_on)
     }
 
     pub(super) fn end_drag_over(&mut self) {
@@ -513,12 +578,13 @@ impl App {
         {
             return Some(id);
         }
-        let entry = self.hovered.and_then(|index| self.entries.get(index))?;
+        let (entry, screen) = self.hovered_on(self.drop_on)?;
         let id = entry.id.clone()?;
         match entry.role {
-            Role::App if !self.windows_of(&id).is_empty() => Some(id),
+            Role::App if !self.spring_windows(&id, screen).is_empty() => Some(id),
             Role::Window => Some(id),
-            Role::Group => Some(id),
+            // Its apps unfold over the main Dock only.
+            Role::Group if screen.is_none() => Some(id),
             _ => None,
         }
     }
@@ -569,7 +635,7 @@ impl App {
             self.start_bounce(id.clone(), Some(bounce::HOP_SECONDS));
             return Ok(self.activating(windows));
         }
-        let Some(entry) = self.hovered.and_then(|index| self.entries.get(index)) else {
+        let Some((entry, screen)) = self.hovered_on(self.drop_on) else {
             return Ok(None);
         };
         match entry.role {
@@ -587,7 +653,7 @@ impl App {
                 Ok(self.activating(vec![hwnd]))
             }
             Role::App => {
-                let windows = self.windows_of(&id);
+                let windows = self.spring_windows(&id, screen);
                 if windows.is_empty() {
                     return Ok(None);
                 }
@@ -613,7 +679,8 @@ impl App {
     }
 
     pub(super) fn on_drop(&mut self, point: POINT) -> Result<DROPEFFECT> {
-        self.hover_at(point)?;
+        let on = self.drop_on;
+        self.hover_on(on, point)?;
         let action = self.drop_action();
         let effect = action.effect();
         let files = std::mem::take(&mut self.incoming);
@@ -661,7 +728,7 @@ impl App {
         }
         // The mouse is still over the dock; the next WM_MOUSEMOVE starts a
         // tracked hover again.
-        self.on_mouse_leave()?;
+        self.leave_on(on)?;
         Ok(effect)
     }
 
@@ -840,6 +907,52 @@ mod group_drop_tests {
         for x in [79.0, 81.0, 151.0, 153.0] {
             assert!(!group_drop_contains(&icon, x, 12.0));
         }
+    }
+}
+
+#[cfg(test)]
+mod surface_at_tests {
+    use windows::Win32::Foundation::{HWND, POINT, RECT};
+
+    use super::{Surface, surface_at};
+
+    const LEFT: RECT = RECT {
+        left: -1920,
+        top: 0,
+        right: 0,
+        bottom: 1080,
+    };
+    const ABOVE: RECT = RECT {
+        left: 0,
+        top: -1440,
+        right: 2560,
+        bottom: 0,
+    };
+
+    fn mirrors() -> [(RECT, HWND); 2] {
+        [(LEFT, HWND(0x10 as *mut _)), (ABOVE, HWND(0x20 as *mut _))]
+    }
+
+    #[test]
+    fn a_drop_on_a_secondary_display_goes_to_its_mirror() {
+        assert_eq!(
+            surface_at(mirrors(), POINT { x: -10, y: 1070 }),
+            Surface::Mirror(HWND(0x10 as *mut _))
+        );
+        assert_eq!(
+            surface_at(mirrors(), POINT { x: 1280, y: -5 }),
+            Surface::Mirror(HWND(0x20 as *mut _))
+        );
+    }
+
+    #[test]
+    fn a_drop_anywhere_else_goes_to_the_main_dock() {
+        // The main display, right of the left mirror's screen edge.
+        assert_eq!(
+            surface_at(mirrors(), POINT { x: 0, y: 1070 }),
+            Surface::Main
+        );
+        assert_eq!(surface_at([], POINT { x: -10, y: 1070 }), Surface::Main);
     }
 }
 
