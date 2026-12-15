@@ -94,7 +94,9 @@ use windows::{
     core::{PCSTR, PCWSTR, w},
 };
 
-const PREFIX: usize = 2702;
+/// Core Temp's shared data up to its two unit flags, which follow the
+/// 100-byte CPU name at 2584.
+const PREFIX: usize = 2686;
 
 /// Decode Core Temp's shared-memory prefix into hottest Celsius and clock MHz.
 pub fn decode_core_temp(bytes: &[u8]) -> (Option<f32>, Option<f32>) {
@@ -115,10 +117,10 @@ pub fn decode_core_temp(bytes: &[u8]) -> (Option<f32>, Option<f32>) {
     let mut hottest: Option<f32> = None;
     for i in 0..cores as usize {
         let mut t = f32::from_bits(u32_at(1544 + i * 4));
-        if bytes[2700] != 0 {
+        if bytes[2684] != 0 {
             t = (t - 32.0) / 1.8;
         }
-        if bytes[2701] != 0 {
+        if bytes[2685] != 0 {
             t = u32_at(1024) as f32 - t;
         }
         if t.is_finite() && (-20.0..=150.0).contains(&t) {
@@ -232,11 +234,13 @@ pub fn drives() -> Vec<Drive> {
     drives
 }
 
-/// Select the first eligible Ethernet adapter, otherwise the first Wi-Fi adapter.
+/// Select the first eligible Ethernet adapter, otherwise the first Wi-Fi
+/// adapter. Only one with a gateway reaches beyond this PC: virtual switches
+/// (Hyper-V, VirtualBox) are Ethernet with an address but none.
 pub fn pick_adapter(adapters: Vec<Adapter>) -> Option<Adapter> {
     adapters
         .into_iter()
-        .filter(|a| !a.ipv4.is_empty())
+        .filter(|a| !a.ipv4.is_empty() && a.gateway.is_some())
         .min_by_key(|a| match a.kind {
             AdapterKind::Ethernet => 0,
             AdapterKind::Wifi => 1,
@@ -483,7 +487,7 @@ mod tests {
     use super::*;
 
     fn buffer() -> Vec<u8> {
-        let mut bytes = vec![0; 2702];
+        let mut bytes = vec![0; 2686];
         bytes[1536..1540].copy_from_slice(&2_u32.to_le_bytes());
         bytes[1540..1544].copy_from_slice(&1_u32.to_le_bytes());
         bytes[1024..1028].copy_from_slice(&100_u32.to_le_bytes());
@@ -497,10 +501,11 @@ mod tests {
         bytes[1544..1548].copy_from_slice(&50_f32.to_le_bytes());
         bytes[1548..1552].copy_from_slice(&60_f32.to_le_bytes());
         assert_eq!(decode_core_temp(&bytes), (Some(60.0), Some(4200.0)));
-        bytes[2700] = 1;
+        // Core Temp's flags follow its 100-byte CPU name, at 2684 and 2685.
+        bytes[2684] = 1;
         assert!((decode_core_temp(&bytes).0.unwrap_or_default() - 15.555555).abs() < 0.001);
-        bytes[2700] = 0;
-        bytes[2701] = 1;
+        bytes[2684] = 0;
+        bytes[2685] = 1;
         assert_eq!(decode_core_temp(&bytes).0, Some(50.0));
     }
 
@@ -524,6 +529,7 @@ mod tests {
         let adapter = |kind| Adapter {
             kind,
             ipv4: vec!["1.2.3.4".into()],
+            gateway: Some("1.2.3.1".into()),
             ..Default::default()
         };
         assert_eq!(
@@ -550,6 +556,17 @@ mod tests {
             }]),
             None
         );
+        // A virtual switch (Hyper-V, VirtualBox) is Ethernet with an address
+        // but no gateway: the Wi-Fi that reaches the internet wins.
+        let virtual_switch = Adapter {
+            gateway: None,
+            ..adapter(AdapterKind::Ethernet)
+        };
+        assert_eq!(
+            pick_adapter(vec![virtual_switch.clone(), adapter(AdapterKind::Wifi)]).map(|a| a.kind),
+            Some(AdapterKind::Wifi)
+        );
+        assert_eq!(pick_adapter(vec![virtual_switch]), None);
     }
 
     #[test]

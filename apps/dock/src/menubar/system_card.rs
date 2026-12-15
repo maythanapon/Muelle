@@ -148,12 +148,12 @@ pub(super) fn adapter_rates(last: Option<&Counters>, now: &Counters) -> Option<(
     ))
 }
 
-/// "18.2 / 31.9 GB", or in terabytes from 1000 GB, in decimal units as
-/// Explorer's drive bars are not: Task Manager and the gadget used these.
+/// "16.0 / 64.0 GB", or in terabytes from 1024 GB, in binary units with
+/// the labels Task Manager and Explorer give them.
 pub(super) fn size_text(used: u64, total: u64) -> String {
-    const GB: f64 = 1e9;
-    let (divisor, unit, places) = if total as f64 >= 1_000.0 * GB {
-        (1_000.0 * GB, "TB", 2)
+    const GB: f64 = (1u64 << 30) as f64;
+    let (divisor, unit, places) = if total as f64 >= 1_024.0 * GB {
+        (1_024.0 * GB, "TB", 2)
     } else {
         (GB, "GB", 1)
     };
@@ -393,7 +393,9 @@ impl MenuBar {
                 line: Some((text.system_no_network.into(), None)),
                 share: None,
             };
-            return draw_section(gfx, layers, geometry, &section, top, SYSTEM_NETWORK_HEIGHT);
+            draw_section(gfx, layers, geometry, &section, top, SYSTEM_NETWORK_HEIGHT)?;
+            // The last minute stays, flat from the moment it went.
+            return draw_graph(gfx, layers, geometry, &state.history, top + 58.0);
         };
         let section = Section {
             heading: text.system_network,
@@ -785,9 +787,12 @@ mod tests {
 
     #[test]
     fn sizes_use_gigabytes_until_a_terabyte() {
-        const GB: u64 = 1_000_000_000;
-        assert_eq!(size_text(18_200_000_000, 31_900_000_000), "18.2 / 31.9 GB");
-        assert_eq!(size_text(1_230 * GB, 1_800 * GB), "1.23 / 1.80 TB");
+        // Binary units, as Task Manager and Explorer count: 64 GB of RAM
+        // reads as 64, not 68.7.
+        const GIB: u64 = 1 << 30;
+        assert_eq!(size_text(16 * GIB, 64 * GIB), "16.0 / 64.0 GB");
+        assert_eq!(size_text(GIB / 2, 2 * GIB), "0.5 / 2.0 GB");
+        assert_eq!(size_text(1_024 * GIB, 4 * 1_024 * GIB), "1.00 / 4.00 TB");
         assert_eq!(size_text(0, 0), "0.0 / 0.0 GB");
     }
 
