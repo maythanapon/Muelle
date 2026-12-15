@@ -672,7 +672,11 @@ impl App {
                                 ..
                             }
                     );
-                    let state = if online { NETWORK_ONLINE } else { NETWORK_OFFLINE };
+                    let state = if online {
+                        NETWORK_ONLINE
+                    } else {
+                        NETWORK_OFFLINE
+                    };
                     // SAFETY: Only posts scalars; a closed window ignores it.
                     unsafe {
                         let _ = PostMessageW(
@@ -689,13 +693,14 @@ impl App {
 
     /// The connection state found by `weather_network`'s thread.
     pub(super) fn weather_network_known(&mut self, online: bool) -> Result<()> {
-        if self.config.weather && self.config.weather_coordinates().is_some() {
-            if !self.weather.network_known || self.weather.online != online {
-                self.weather.online = online;
-                self.weather.network_known = true;
-                self.weather.revision = self.weather.revision.wrapping_add(1);
-                self.sync_weather();
-            }
+        if self.config.weather
+            && self.config.weather_coordinates().is_some()
+            && (!self.weather.network_known || self.weather.online != online)
+        {
+            self.weather.online = online;
+            self.weather.network_known = true;
+            self.weather.revision = self.weather.revision.wrapping_add(1);
+            self.sync_weather();
         }
         Ok(())
     }

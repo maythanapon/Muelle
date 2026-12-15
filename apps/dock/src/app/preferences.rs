@@ -124,7 +124,11 @@ impl MissingApps {
     fn find(pinned: Vec<String>, recent: &[String]) -> Self {
         Self {
             pinned: pinned.into_iter().filter(|id| !app_exists(id)).collect(),
-            recent: recent.iter().filter(|id| !app_exists(id)).cloned().collect(),
+            recent: recent
+                .iter()
+                .filter(|id| !app_exists(id))
+                .cloned()
+                .collect(),
         }
     }
 }
@@ -408,7 +412,11 @@ impl App {
 
     /// `apply_taskbar_pins` with Windows' pinned list already read, as the
     /// startup checks do off the UI thread.
-    fn apply_read_taskbar_pins(&mut self, pruned: bool, current: Option<Vec<String>>) -> Result<()> {
+    fn apply_read_taskbar_pins(
+        &mut self,
+        pruned: bool,
+        current: Option<Vec<String>>,
+    ) -> Result<()> {
         let Some(current) = current else {
             if pruned {
                 save_settings(&self.roster, &self.config);

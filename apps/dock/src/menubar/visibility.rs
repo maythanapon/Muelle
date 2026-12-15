@@ -777,8 +777,7 @@ impl MenuBar {
         }
         edge_watch::set_menu_bar(self.hwnd, (self.visible && hidden).then_some(bounds));
         self.release_music_if_hidden();
-        let r = self.sync_outside_click_hook();
-        r
+        self.sync_outside_click_hook()
     }
 
     /// The edge watcher has verified the pointer's dwell on this bar.

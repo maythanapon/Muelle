@@ -827,7 +827,7 @@ pub(super) unsafe extern "system" fn wndproc(
         if (0x200..=0x20E).contains(&msg) {
             // SAFETY: Plain queries of the current message's time.
             let lag = unsafe { GetTickCount().wrapping_sub(GetMessageTime() as u32) };
-            if lag >= 30 && lag < 60_000 {
+            if (30..60_000).contains(&lag) {
                 super::lifecycle::probe(&format!("INPUT LAG {lag} ms msg=0x{msg:X}"));
             }
         }
@@ -838,7 +838,7 @@ pub(super) unsafe extern "system" fn wndproc(
                 unsafe { GetTickCount() },
                 std::sync::atomic::Ordering::Relaxed,
             );
-            if lag >= 50 && lag < 60_000 {
+            if (50..60_000).contains(&lag) {
                 super::lifecycle::probe(&format!("LOOP LAG {lag} ms"));
             }
             return LRESULT(0);
