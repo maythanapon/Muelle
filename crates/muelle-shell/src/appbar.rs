@@ -163,7 +163,8 @@ impl Pending {
 /// which also broadcasts the work-area change to every window, and on a
 /// secondary display it has been measured blocking the UI thread for 1-2 s per
 /// call. This thread makes the calls off the UI thread.
-type Shared = std::sync::Arc<(std::sync::Mutex<Pending>, std::sync::Condvar)>;
+type Slot = (std::sync::Mutex<Pending>, std::sync::Condvar);
+type Shared = std::sync::Arc<Slot>;
 
 struct Worker {
     shared: Shared,
@@ -181,9 +182,44 @@ impl Worker {
     }
 }
 
+/// Every background AppBar's shared state, for [`release_all`].
+static WORKERS: std::sync::Mutex<Vec<std::sync::Weak<Slot>>> = std::sync::Mutex::new(Vec::new());
+/// Background AppBars whose thread has not removed them yet.
+static HELD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Asks every background AppBar to give its screen edge back now, instead of
+/// one by one as their windows are destroyed. Explorer serializes removals and
+/// broadcasts a work-area change to every window after each; at shutdown, with
+/// the dock's UI thread inside `DestroyWindow` and unable to answer them, the
+/// six removals of a two-display setup took 1.6-4.3 s each, one after another.
+/// The caller keeps answering sent messages until [`held`] reaches zero.
+pub fn release_all() {
+    let Ok(mut workers) = WORKERS.lock() else {
+        return;
+    };
+    for shared in workers.drain(..).filter_map(|weak| weak.upgrade()) {
+        let (lock, signal) = &*shared;
+        if let Ok(mut pending) = lock.lock() {
+            pending.remove = true;
+            signal.notify_one();
+        }
+    }
+}
+
+/// How many background AppBars still hold a registration with Explorer.
+#[must_use]
+pub fn held() -> usize {
+    HELD.load(std::sync::atomic::Ordering::Acquire)
+}
+
 /// The background thread's loop: registers, sends the latest reservation each
 /// time one arrives, and removes the AppBar when asked.
 fn run_worker(hwnd: HWND, callback: u32, shared: &Shared) {
+    run_worker_inner(hwnd, callback, shared);
+    HELD.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+}
+
+fn run_worker_inner(hwnd: HWND, callback: u32, shared: &Shared) {
     // Registering also waits for the gate: Explorer answers ABM_NEW slowly at
     // startup (0.6-1.2 s) and meanwhile the window being registered was slow to
     // show on the UI thread.
@@ -310,15 +346,22 @@ impl AppBar {
         // The thread only passes the handle value to the system; it does not
         // touch the window itself.
         let raw = hwnd.0 as isize;
+        HELD.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         let spawned = std::thread::Builder::new()
             .name("muelle-appbar".into())
             .spawn(move || run_worker(HWND(raw as *mut _), callback, &thread_shared));
         if let Err(error) = spawned {
+            HELD.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
             crate::log::line(&format!(
                 "[appbar] no background thread for hwnd={:?}: {error}",
                 hwnd.0
             ));
             return None;
+        }
+        if let Ok(mut workers) = WORKERS.lock() {
+            // Forget the AppBars already gone, so the list stays short.
+            workers.retain(|weak| weak.strong_count() > 0);
+            workers.push(std::sync::Arc::downgrade(&shared));
         }
         Some(Self {
             hwnd,

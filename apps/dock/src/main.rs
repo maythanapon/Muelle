@@ -182,7 +182,9 @@ fn run_dock(recovered: bool) -> Result<()> {
             startup.elapsed().as_millis()
         ));
     }
-    taskbar::give_back_on_exit();
+    if !app::taskbar_given_back() {
+        taskbar::give_back_on_exit();
+    }
     muelle_shell::log::flush();
     result
 }

@@ -119,6 +119,7 @@ pub use events::{
     multi_window_view_scroll, multi_window_view_tick,
 };
 pub(crate) use input::primary_button_down;
+pub(crate) use lifecycle::taskbar_given_back;
 pub use lifecycle::{request_quit, run};
 
 /// These constants are not named in the `windows` crate.

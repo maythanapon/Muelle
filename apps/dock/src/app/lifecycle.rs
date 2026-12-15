@@ -27,7 +27,7 @@ use windows::{
         System::{
             Console::{CTRL_C_EVENT, SetConsoleCtrlHandler},
             LibraryLoader::GetModuleHandleW,
-            Ole::{IDropTarget, OleInitialize, OleUninitialize, RegisterDragDrop, RevokeDragDrop},
+            Ole::{IDropTarget, OleInitialize, RegisterDragDrop, RevokeDragDrop},
             RemoteDesktop::{
                 NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification,
                 WTSUnRegisterSessionNotification,
@@ -183,6 +183,86 @@ pub(super) fn is_tracked(hwnd: isize) -> bool {
 
 pub(super) fn is_animating() -> bool {
     APP.with_borrow(|app| app.as_ref().is_some_and(App::is_animating))
+}
+
+/// Longest wait at shutdown for Explorer to take back every screen edge.
+const RELEASE_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+/// Longest wait at shutdown for the taskbar to come back. Past it this thread
+/// still waits, but no longer answers Explorer, which then waits out its
+/// timeout for this hung thread on each message.
+const GIVE_BACK_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Set once the taskbar was given back during shutdown, so `main` does not
+/// give it back a second time.
+static TASKBAR_GIVEN_BACK: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Whether shutdown already gave the taskbar back.
+pub(crate) fn taskbar_given_back() -> bool {
+    TASKBAR_GIVEN_BACK.load(Ordering::Acquire)
+}
+
+/// Answers messages other threads send to this thread's windows until `done`
+/// or `deadline`. Each change Explorer makes at shutdown (an edge released,
+/// the taskbar shown) is announced to every window and waits for them to
+/// answer; once the message loop has ended nothing answered, and each step
+/// waited out Explorer's timeout for a hung window: 14-17 s to quit.
+/// Only sent messages are handled: no posted message runs app code here.
+fn answer_sent_messages(done: impl Fn() -> bool, deadline: Instant) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        MsgWaitForMultipleObjects, PM_NOREMOVE, PM_QS_SENDMESSAGE, QS_SENDMESSAGE,
+    };
+    let mut msg = MSG::default();
+    while !done() {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        // SAFETY: Waits on and peeks this thread's own queue; peeking with
+        // PM_QS_SENDMESSAGE only answers messages other threads send.
+        unsafe {
+            let _ = MsgWaitForMultipleObjects(None, false, 20, QS_SENDMESSAGE);
+            let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
+        }
+    }
+    true
+}
+
+/// Gives every reserved screen edge back at once. Explorer takes them back
+/// one after another; removed one by one as their windows were destroyed,
+/// the six edges of a two-display setup took 11 s.
+fn release_screen_edges() {
+    muelle_shell::appbar::release_all();
+    let released = answer_sent_messages(
+        || muelle_shell::appbar::held() == 0,
+        Instant::now() + RELEASE_WAIT,
+    );
+    if !released {
+        let left = muelle_shell::appbar::held();
+        muelle_shell::log::line(&format!(
+            "cierre: {left} bordes de pantalla sin liberar tras 5 s"
+        ));
+    }
+}
+
+/// Lets the taskbar takeover finish, then gives the taskbar back, on another
+/// thread while this one answers Explorer.
+fn give_back_taskbar() {
+    let worker = APP.with_borrow_mut(|app| app.as_mut().and_then(|app| app.taskbar_worker.take()));
+    if let Some(worker) = worker {
+        answer_sent_messages(|| worker.is_finished(), Instant::now() + RELEASE_WAIT);
+        let _ = worker.join();
+    }
+    let giving = thread::Builder::new()
+        .name("muelle-taskbar-exit".into())
+        .spawn(muelle_shell::taskbar::give_back_on_exit);
+    match giving {
+        Ok(giving) => {
+            answer_sent_messages(|| giving.is_finished(), Instant::now() + GIVE_BACK_WAIT);
+            let _ = giving.join();
+        }
+        Err(_) => muelle_shell::taskbar::give_back_on_exit(),
+    }
+    TASKBAR_GIVEN_BACK.store(true, Ordering::Release);
 }
 
 /// Main loop. Sleeps while idle (0% CPU) and advances one frame per display
@@ -794,6 +874,10 @@ pub fn run() -> Result<()> {
         startup.elapsed().as_millis()
     ));
     message_loop();
+    // The taskbar first: after the edges are released Explorer is busy
+    // settling them for about 10 s, and showing the taskbar waited for that.
+    give_back_taskbar();
+    release_screen_edges();
     muelle_shell::screen::release_capture_cache();
     // The taskbar's overlay calls go back to Explorer.
     crate::overlays::stop();
@@ -815,27 +899,19 @@ pub fn run() -> Result<()> {
     }
     // Start opened on another display goes back where Windows keeps it.
     muelle_shell::launcher::restore_start_menu();
-    let taking_over = APP.with_borrow_mut(|app| {
-        app.as_mut().and_then(|app| {
+    // Other apps' windows get their system transitions back.
+    APP.with_borrow_mut(|app| {
+        if let Some(app) = app.as_mut() {
             app.restore_transitions();
-            if app.owns_visual {
-                let _ = app.target.SetRoot(None);
-                let _ = app.target.Close();
-                // SAFETY: `app.visual` is owned by this UI thread.
-                unsafe {
-                    let _ = DestroyWindow(app.visual);
-                }
-                app.owns_visual = false;
-            }
-            app.taskbar_worker.take()
-        })
+        }
     });
-    APP.set(None);
-    // SAFETY: Balances `OleInitialize` above, on the same thread.
-    unsafe { OleUninitialize() };
-    // Wait for taskbar takeover to finish before restoring it.
-    if let Some(worker) = taking_over {
-        let _ = worker.join();
+    // The app's own windows, threads and handles are left to Windows, which
+    // reclaims them when the process ends. Destroyed here, each window waited
+    // on Explorer, still busy with the edges just released: 9 s more to quit.
+    // Nothing the app owns outlives the process: its helper processes end
+    // with it, and settings are saved as they change.
+    if let Some(app) = APP.take() {
+        std::mem::forget(app);
     }
     Ok(())
 }
