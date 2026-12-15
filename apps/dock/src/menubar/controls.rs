@@ -682,18 +682,17 @@ pub(super) fn volume_percent(span: VolumeTrack, x: f32, y: f32) -> u8 {
     (((at - span.start) / length).clamp(0.0, 1.0) * 100.0).round() as u8
 }
 
-/// The volume capsule centred under the speaker icon at `center`, kept on
-/// screen.
-pub(super) fn volume_span_under(center: f32, width: f32, scale: f32) -> Span {
+/// The Sound card centred under the speaker icon at `center`, kept on screen.
+pub(super) fn sound_span_under(center: f32, width: f32, scale: f32) -> Span {
     let px = |value: f32| (value * scale).round();
-    let capsule = px(44.0);
+    let card = px(super::sound::SOUND_CARD_WIDTH);
     let margin = px(8.0);
-    let left = (center - capsule / 2.0)
+    let left = (center - card / 2.0)
         .round()
-        .clamp(margin, (width - margin - capsule).max(margin));
+        .clamp(margin, (width - margin - card).max(margin));
     Span {
         left,
-        right: left + capsule,
+        right: left + card,
     }
 }
 

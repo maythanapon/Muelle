@@ -28,7 +28,7 @@ use super::{
     ISLAND_EXPANDED_WIDTH, ITEM_GAP, Island, IslandAction, IslandHit, Look, MONITOR_COLUMN_GAP,
     MONITOR_FONT, MONITOR_TUCK, MenuBar, PANEL_GAP, PANEL_RADIUS, PANEL_SHADOW_MARGIN,
     PLAYER_CARD_WIDTH, SIDE_MARGIN, SQUARES_GAP, Span, animate_scale,
-    controls::{volume_popover_layout, volume_span_under},
+    controls::{sound_span_under, volume_popover_layout},
     glyph, icon_side, icon_time,
     island::{
         IslandGeometry, bubble_panel_span, bubble_surface, bubble_trigger_layout,
@@ -541,7 +541,7 @@ impl MenuBar {
         self.icon_row_span = Span::default();
         if let Some((left, right)) = icon_zone {
             let center = (left + right) / 2.0;
-            let span = volume_span_under(center, width, look.scale);
+            let span = sound_span_under(center, width, look.scale);
             let geometry = IslandGeometry::new(span, height + px(PANEL_GAP), look);
             let theme = look.popup_theme();
             let panel_group = c.CreateContainerVisual()?;
@@ -552,9 +552,11 @@ impl MenuBar {
                 &panel_layers,
                 geometry,
                 px(look.panel_height()),
-                span.width() / 2.0,
+                px(PANEL_RADIUS),
             )?;
-            self.draw_volume_capsule(gfx, &content, geometry)?;
+            // What it is drawn for is what the bar now holds.
+            self.sound = look.sound.clone();
+            self.draw_sound_card(gfx, &content, geometry)?;
             layers.InsertAtTop(&panel_group)?;
             let prev_panel = self.look.as_ref().and_then(|prev| prev.panel);
             if prev_panel != look.panel && system::animations_enabled() {

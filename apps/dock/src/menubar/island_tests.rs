@@ -707,6 +707,110 @@ fn native_volume_slider_hangs_under_the_speaker_while_there_is_an_output() -> Re
 }
 
 #[test]
+#[ignore = "Hidden compositor fixture; synthetic devices, no audio writes"]
+fn native_sound_card_has_both_sections_and_opens_device_lists() -> Result<()> {
+    use anyhow::Context;
+    use muelle_shell::audio_devices::{Device, Flow};
+    use windows::Win32::System::WinRT::{
+        CreateDispatcherQueueController, DQTAT_COM_STA, DQTYPE_THREAD_CURRENT,
+        DispatcherQueueOptions,
+    };
+    // SAFETY: All composition objects stay on this test's STA thread.
+    let _queue = unsafe {
+        CreateDispatcherQueueController(DispatcherQueueOptions {
+            dwSize: size_of::<DispatcherQueueOptions>() as u32,
+            threadType: DQTYPE_THREAD_CURRENT,
+            apartmentType: DQTAT_COM_STA,
+        })?
+    };
+    let device = |name: &str, default: bool| Device {
+        id: format!("id-{name}"),
+        name: name.into(),
+        default,
+    };
+    let gfx = Gfx::new()?;
+    let mut bar = MenuBar::create(&gfx, false, false, true, MenuBarWidgets::default())?;
+    bar.set_visible(false)?;
+    bar.audio = None;
+    bar.mic = None;
+    let volume = Volume {
+        muted: false,
+        level: 2,
+        percent: 40,
+    };
+    bar.status.volume = Some(volume);
+    let mut look = bar.look.clone().context("initial look")?;
+    look.screen = RECT {
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1080,
+    };
+    look.track = None;
+    look.status.volume = Some(volume);
+    look.panel = Some(Island::Volume);
+    look.sound = sound::SoundState {
+        outputs: vec![device("Speakers", true), device("Headphones", false)],
+        inputs: vec![device("USB Mic", true)],
+        mic: Some(Volume {
+            muted: false,
+            level: 3,
+            percent: 70,
+        }),
+        open_list: None,
+    };
+    bar.apply_look(&gfx, look.clone())?;
+    assert_eq!(bar.panel, Some(Island::Volume));
+    let (speaker_left, speaker_right, _) = *bar
+        .zones
+        .iter()
+        .find(|(_, _, action)| *action == Action::Sound)
+        .context("speaker zone")?;
+    let scale = look.scale;
+    assert_eq!(
+        bar.panel_span.width(),
+        (sound::SOUND_CARD_WIDTH * scale).round()
+    );
+    // Centred under the speaker, unless the screen's edge pushes it in.
+    let center = (bar.panel_span.left + bar.panel_span.right) / 2.0;
+    let speaker = (speaker_left + speaker_right) / 2.0;
+    let edge = (8.0 * scale).round();
+    let pushed = bar.panel_span.left <= edge || bar.panel_span.right >= 1920.0 - edge;
+    assert!(pushed || (center - speaker).abs() <= 1.0);
+    let has = |bar: &MenuBar, wanted: &dyn Fn(&IslandAction) -> bool| {
+        bar.island_hits.iter().any(|hit| wanted(&hit.action))
+    };
+    assert!(has(&bar, &|a| matches!(a, IslandAction::Volume(t) if !t.input)));
+    assert!(has(&bar, &|a| matches!(a, IslandAction::Volume(t) if t.input)));
+    assert!(has(&bar, &|a| matches!(a, IslandAction::Mute)));
+    assert!(has(&bar, &|a| matches!(a, IslandAction::MuteMic)));
+    assert!(has(&bar, &|a| matches!(a, IslandAction::ToggleDevices(Flow::Output))));
+    assert!(has(&bar, &|a| matches!(a, IslandAction::ToggleDevices(Flow::Input))));
+    assert!(bar.volume_controls.is_some() && bar.mic_controls.is_some());
+
+    // The output list opens under its section, one row per device.
+    look.sound.open_list = Some(Flow::Output);
+    bar.apply_look(&gfx, look.clone())?;
+    let picks = bar
+        .island_hits
+        .iter()
+        .filter(|hit| matches!(hit.action, IslandAction::PickDevice(Flow::Output, _)))
+        .count();
+    assert_eq!(picks, 2);
+
+    // Without a microphone: no microphone slider or mute.
+    look.sound.open_list = None;
+    look.sound.inputs = Vec::new();
+    look.sound.mic = None;
+    bar.apply_look(&gfx, look.clone())?;
+    assert!(!has(&bar, &|a| matches!(a, IslandAction::MuteMic)));
+    assert!(!has(&bar, &|a| matches!(a, IslandAction::Volume(t) if t.input)));
+    assert!(has(&bar, &|a| matches!(a, IslandAction::Volume(t) if !t.input)));
+    assert!(bar.mic_controls.is_none());
+    Ok(())
+}
+
+#[test]
 #[ignore = "Hidden compositor fixture; synthetic Bluetooth states, no hardware changes"]
 fn native_bluetooth_indicator_appears_only_for_an_enabled_system_radio() -> Result<()> {
     use anyhow::Context;
