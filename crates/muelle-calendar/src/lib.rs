@@ -1,7 +1,11 @@
 //! The user's ICS calendars: reading, time zones, recurrence, the month and
 //! agenda model, the private files, and downloading. Nothing here needs a
 //! window; the dock and Settings both use it.
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
 pub mod ics;
+mod recur;
+pub mod time;
+pub mod zone;
 
 pub use ics::{Component, Error, Property};

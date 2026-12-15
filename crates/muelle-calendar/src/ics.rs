@@ -262,7 +262,9 @@ mod tests {
     #[test]
     fn bom_and_lf_only_accepted() {
         let mut feed = vec![0xEF, 0xBB, 0xBF];
-        feed.extend_from_slice(b"BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:a\nEND:VEVENT\nEND:VCALENDAR\n");
+        feed.extend_from_slice(
+            b"BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:a\nEND:VEVENT\nEND:VCALENDAR\n",
+        );
         let cal = parse(&feed).unwrap();
         assert_eq!(first_event(&cal).get("UID").unwrap().value, "a");
     }
