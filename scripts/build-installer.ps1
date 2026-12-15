@@ -1,4 +1,5 @@
-# Builds the one-step installer: Muelle_<version>_x64-setup.exe.
+# Builds the one-step installer: Muelle_<version>_x64-setup.exe, plus a copy
+# named Muelle_ultimate_<version>_x64-setup.exe for our custom build.
 # Usage: scripts/build-installer.ps1   (from any folder)
 #
 # With TAURI_SIGNING_PRIVATE_KEY (and TAURI_SIGNING_PRIVATE_KEY_PASSWORD) set,
@@ -36,6 +37,15 @@ try {
         if ($LASTEXITCODE) { throw 'tauri build failed' }
     } finally { Pop-Location }
 
-    Get-ChildItem (Join-Path $target 'release/bundle/nsis/*-setup.exe*') |
+    # Our custom build: copy each artifact to Muelle_ultimate_<version>_... so it
+    # is never mistaken for an official release. The original names stay, because
+    # .github/workflows/release.yml expects them.
+    $nsis = Join-Path $target 'release/bundle/nsis'
+    $ultimate = foreach ($file in Get-ChildItem (Join-Path $nsis 'Muelle_*-setup.exe*') -Exclude 'Muelle_ultimate_*') {
+        $copy = Join-Path $nsis ($file.Name -replace '^Muelle_', 'Muelle_ultimate_')
+        Copy-Item $file.FullName $copy -Force -ErrorAction Stop
+        Get-Item $copy
+    }
+    $ultimate |
         Select-Object FullName, @{ n = 'MB'; e = { [math]::Round($_.Length / 1MB, 2) } }
 } finally { Pop-Location }
