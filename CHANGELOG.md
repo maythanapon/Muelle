@@ -8,6 +8,20 @@ copia la sección de la versión que se publica a la release de GitHub.
 
 ## [Unreleased]
 
+### English
+
+- Search can be typed in with an input method such as Microsoft Vietnamese
+  Telex: the word being composed shows in the search box as it is typed, and
+  the results follow it, instead of nothing showing until the word was
+  finished.
+
+### Español
+
+- Se puede escribir en la búsqueda con un método de entrada como el telex
+  vietnamita de Microsoft: la palabra que se compone aparece en el cuadro de
+  búsqueda mientras se escribe, y los resultados la siguen, en vez de no verse
+  nada hasta terminar la palabra.
+
 ## [0.1.40]
 
 ### English

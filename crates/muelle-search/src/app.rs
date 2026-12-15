@@ -30,6 +30,7 @@ use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI,
     SetProcessDpiAwarenessContext,
 };
+use windows::Win32::UI::Input::Ime::ISC_SHOWUICOMPOSITIONWINDOW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SetFocus, VIRTUAL_KEY, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_LBUTTON, VK_NEXT, VK_OEM_COMMA,
     VK_PRIOR, VK_RETURN, VK_SHIFT, VK_TAB, VK_UP,
@@ -42,7 +43,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
     SetForegroundWindow, SetPropW, SetTimer, SetWindowPos, ShowWindow, SystemParametersInfoW,
     TranslateMessage, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CHAR, WM_CLOSE, WM_DESTROY,
-    WM_DPICHANGED, WM_ERASEBKGND, WM_HOTKEY, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_DPICHANGED, WM_ERASEBKGND, WM_HOTKEY, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION,
+    WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP,
     WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONUP, WM_SYSCHAR, WM_SYSCOMMAND,
     WM_TIMER, WNDCLASSW, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
@@ -52,6 +54,7 @@ use crate::contents;
 use crate::dictionary::{self, Definition, Dictionary};
 use crate::history::History;
 use crate::icons::{self, Loaded};
+use crate::ime;
 use crate::index;
 use crate::input::{self, Edit, Typing, key_down};
 use crate::launchpad::{Hidden, Pins, Slot};
@@ -274,6 +277,9 @@ struct App {
     caret_visible: bool,
     last_mouse: (i32, i32),
     typing: Typing,
+    /// How many characters before the caret an input method is still
+    /// composing (see `ime`).
+    composed: usize,
 }
 
 thread_local! {
@@ -453,6 +459,7 @@ fn install(window: HWND, config: Config, config_path: PathBuf, dock: u32) -> Res
         caret_visible: true,
         last_mouse: (0, 0),
         typing: Typing::default(),
+        composed: 0,
     };
     app.sync_hotkey();
     // Start's pins are there for the launcher's first opening.
@@ -977,6 +984,7 @@ impl App {
         }
         self.caret_visible = true;
         self.typing = Typing::default();
+        self.composed = 0;
 
         let mut cursor = POINT::default();
         let mut info = MONITORINFO {
@@ -1261,6 +1269,13 @@ impl App {
         }
     }
 
+    /// The input method's text, in place of what it was composing so far.
+    fn ime_composition(&mut self, composition: ime::Composition) -> Action {
+        self.composed = ime::apply(&mut self.field, self.composed, composition);
+        self.caret_visible = true;
+        self.edited()
+    }
+
     /// The row under a mouse message, if any.
     fn row_under(&self, lparam: LPARAM) -> Option<usize> {
         let (x, y) = self.point_in_results(lparam);
@@ -1451,6 +1466,8 @@ fn animations_on() -> bool {
 }
 
 fn hide(window: HWND) {
+    // A word left half composed would come back on showing.
+    ime::cancel(window);
     // SAFETY: A query on our own window.
     let visible = unsafe { IsWindowVisible(window).as_bool() };
     // The launcher fades out first; asking again meanwhile changes nothing.
@@ -1892,6 +1909,36 @@ fn handle(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<
         }
         WM_KEYUP if wparam.0 == usize::from(VK_CONTROL.0) => Action::Redraw,
         WM_CHAR => with_app(|app| app.character(wparam.0 as u16))?,
+        // Input methods (Vietnamese Telex, Japanese): the field shows what is
+        // being composed, so Windows' floating composition window stays away.
+        WM_IME_SETCONTEXT => {
+            let shown = LPARAM(lparam.0 & !(ISC_SHOWUICOMPOSITIONWINDOW as isize));
+            // SAFETY: Default handling for our own window, with that one flag off.
+            return Some(unsafe { DefWindowProcW(window, message, wparam, shown) });
+        }
+        WM_IME_STARTCOMPOSITION => {
+            let scale = with_app(|app| app.scale)?;
+            ime::place_candidates(
+                window,
+                (render::TEXT_LEFT * scale) as i32,
+                (render::BAR_HEIGHT * scale) as i32,
+            );
+            return Some(LRESULT(0));
+        }
+        // Handled here, not by default: that would also send the result again
+        // as WM_CHAR.
+        WM_IME_COMPOSITION => {
+            let composition = ime::read(window, lparam.0 as u32);
+            with_app(|app| app.ime_composition(composition))?
+        }
+        // Ended without a result (cancelled): what was composing goes.
+        WM_IME_ENDCOMPOSITION => with_app(|app| {
+            if app.composed == 0 {
+                Action::None
+            } else {
+                app.ime_composition(ime::Composition::default())
+            }
+        })?,
         WM_MOUSEMOVE => with_app(|app| {
             let (x, y) = app.point(lparam);
             if app
