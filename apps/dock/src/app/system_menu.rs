@@ -396,7 +396,7 @@ pub(crate) fn show(request: Request, owner: HWND) -> Option<Outside> {
             let choices = crate::shutdown_later::choices_now();
             let mut items = vec![MenuItem::Header(text.shutdown_later.replace('…', ""))];
             for (index, choice) in choices.iter().enumerate() {
-                if index == 5 {
+                if choice.minutes.is_none() && index > 0 && choices[index - 1].minutes.is_some() {
                     items.push(MenuItem::Separator);
                 }
                 items.push(MenuItem::action(

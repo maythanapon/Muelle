@@ -4,7 +4,7 @@
 use chrono::{Duration, NaiveDateTime, Timelike};
 
 /// Delays offered first, in minutes.
-const DELAYS: [i64; 5] = [15, 30, 60, 120, 180];
+const DELAYS: [i64; 4] = [30, 60, 120, 240];
 /// Then this many whole hours, the first at least half an hour away.
 const CLOCK_TIMES: i64 = 6;
 
@@ -138,11 +138,8 @@ mod tests {
         let now_unix = 1_000_000;
         let choices = choices(at(20, 10), now_unix);
         let delays: Vec<i64> = choices.iter().map(|c| c.deadline - now_unix).collect();
-        assert_eq!(
-            &delays[..5],
-            &[15 * 60, 30 * 60, 3_600, 2 * 3_600, 3 * 3_600]
-        );
-        let clock: Vec<_> = choices[5..].iter().map(|c| c.clock.clone()).collect();
+        assert_eq!(&delays[..4], &[30 * 60, 3_600, 2 * 3_600, 4 * 3_600]);
+        let clock: Vec<_> = choices[4..].iter().map(|c| c.clock.clone()).collect();
         // 20:10 → the first whole hour at least half an hour away is 21:00,
         // and the list runs past midnight.
         assert_eq!(
@@ -156,14 +153,14 @@ mod tests {
                 Some("02:00".into()),
             ]
         );
-        assert_eq!(choices[5].deadline - now_unix, 50 * 60);
+        assert_eq!(choices[4].deadline - now_unix, 50 * 60);
     }
 
     #[test]
     fn a_whole_hour_under_half_an_hour_away_is_skipped() {
         let choices = choices(at(20, 40), 0);
-        assert_eq!(choices[5].clock.as_deref(), Some("22:00"));
-        assert_eq!(choices[5].deadline, 80 * 60);
+        assert_eq!(choices[4].clock.as_deref(), Some("22:00"));
+        assert_eq!(choices[4].deadline, 80 * 60);
     }
 
     #[test]
