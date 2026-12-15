@@ -249,8 +249,9 @@ fn press_menu_bar(app: &mut App, window: isize, x: f32, y: f32) -> Result<Option
             }));
         }
         // The battery's power modes, as macOS's battery menu.
-        if let Some((kind @ StatusMenu::Power, anchor)) = bar.status_menu_at(x, y)
-            && super::status_menus::battery_has_menu()
+        if let Some((kind @ (StatusMenu::Power | StatusMenu::Shutdown), anchor)) =
+            bar.status_menu_at(x, y)
+            && (kind == StatusMenu::Shutdown || super::status_menus::battery_has_menu())
         {
             bar.dismiss_island(&gfx)?;
             return Ok(Some(Outside::StatusMenu {
@@ -475,6 +476,13 @@ pub fn menu_bar_monitor_tick() {
 pub fn menu_bar_system_tick() {
     with_app("tarjeta del sistema", |app| match &mut app.menubar {
         Some(bar) => bar.system_tick(&app.gfx),
+        None => Ok(()),
+    });
+}
+
+pub fn menu_bar_shutdown_tick() {
+    with_app("cuenta del apagado", |app| match &mut app.menubar {
+        Some(bar) => bar.shutdown_tick(&app.gfx),
         None => Ok(()),
     });
 }

@@ -473,6 +473,8 @@ impl MenuBar {
             Some(Action::AccessoryIndicator) => {}
             // The app opens the forecast: it holds the weather.
             Some(Action::Rain) => {}
+            // Its menu opens outside the bar (`status_menu_at`).
+            Some(Action::Shutdown) => {}
             // The dock opens it: it knows the apps that are running.
             Some(Action::SystemMenu) => {}
             Some(Action::QuickSettings) => launcher::open_quick_settings_from(origin),
@@ -756,6 +758,7 @@ impl MenuBar {
             sound: self.sound.clone(),
             system: self.system.clone(),
             rain: self.rain,
+            shutdown: self.shutdown_text(),
             library_search: self.library_search.clone(),
             library_search_focused: self.library_search_focused,
             library_selected: self.library_selected,

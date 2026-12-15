@@ -166,6 +166,8 @@ const INPUT_EVERY_MS: u32 = 250;
 const SECONDS_TIMER: usize = 13;
 /// Samples the System card's sensors while it is open.
 const SYSTEM_TIMER: usize = 14;
+/// Counts a scheduled shutdown down, once a second.
+const SHUTDOWN_TIMER: usize = 15;
 const PANEL_CLOSE_MS: u32 = 140;
 const PANEL_CLOSE_FALLBACK_MS: u32 = PANEL_CLOSE_MS + 140;
 const PANEL_CLOSE_DONE: u32 = WM_APP + 36;
@@ -241,6 +243,8 @@ pub(crate) mod glyph {
     pub const BLUETOOTH: char = '\u{E702}';
     /// The bell of the Windows 11 notification center ("Ringer").
     pub const NOTIFICATIONS: char = '\u{EA8F}';
+    /// Segoe Fluent Icons' power button.
+    pub const POWER: char = '\u{E7E8}';
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -270,6 +274,8 @@ enum Action {
     SystemMonitor,
     /// Rain within six hours: the weather forecast.
     Rain,
+    /// A scheduled shutdown's countdown: its menu, to cancel it.
+    Shutdown,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -402,6 +408,8 @@ struct Look {
     system: system_card::SystemState,
     /// Rain now or within six hours, from the weather forecast.
     rain: Option<muelle_weather::RainSoon>,
+    /// Time left until a scheduled shutdown, "1:23:45".
+    shutdown: Option<String>,
     library_search: muelle_search::textfield::TextField,
     library_search_focused: bool,
     library_selected: Option<usize>,
@@ -1031,6 +1039,8 @@ pub struct MenuBar {
     system_sampler: Option<system_card::SystemSampler>,
     /// Set by the app from its weather forecast.
     rain: Option<muelle_weather::RainSoon>,
+    /// When a scheduled shutdown happens, in Unix seconds.
+    shutdown_at: Option<i64>,
     /// Set on a copy of the bar for another display (see `create_mirror`):
     /// it draws what the primary bar reads and reads nothing itself.
     mirror: Option<Mirror>,

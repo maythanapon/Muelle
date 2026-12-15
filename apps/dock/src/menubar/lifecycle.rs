@@ -292,6 +292,7 @@ impl MenuBar {
             system: super::system_card::SystemState::default(),
             system_sampler: None,
             rain: None,
+            shutdown_at: None,
             mirror,
             mirrors: Vec::new(),
             active_display: None,
@@ -899,6 +900,57 @@ impl MenuBar {
         }
         self.rain = rain;
         self.refresh(gfx)
+    }
+
+    /// A shutdown scheduled for `deadline` (Unix seconds), or none: the bar
+    /// counts it down each second.
+    pub fn set_shutdown(&mut self, gfx: &Gfx, deadline: Option<i64>) -> Result<()> {
+        self.shutdown_at = deadline;
+        // SAFETY: A timer on our own window.
+        unsafe {
+            if deadline.is_some() {
+                windows::Win32::UI::WindowsAndMessaging::SetTimer(
+                    Some(self.hwnd),
+                    super::SHUTDOWN_TIMER,
+                    1_000,
+                    None,
+                );
+            } else {
+                let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(
+                    Some(self.hwnd),
+                    super::SHUTDOWN_TIMER,
+                );
+            }
+        }
+        self.refresh(gfx)
+    }
+
+    pub fn shutdown_at(&self) -> Option<i64> {
+        self.shutdown_at
+    }
+
+    /// A second of the countdown; at zero it is over, whatever Windows did.
+    pub fn shutdown_tick(&mut self, gfx: &Gfx) -> Result<()> {
+        let Some(deadline) = self.shutdown_at else {
+            return self.set_shutdown(gfx, None);
+        };
+        if deadline <= muelle_shell::scheduled_shutdown::now() {
+            muelle_shell::scheduled_shutdown::forget();
+            return self.set_shutdown(gfx, None);
+        }
+        let Some(mut look) = self.look.clone() else {
+            return self.refresh(gfx);
+        };
+        look.shutdown = self.shutdown_text();
+        self.apply_look(gfx, look)
+    }
+
+    pub(super) fn shutdown_text(&self) -> Option<String> {
+        self.shutdown_at.map(|deadline| {
+            crate::shutdown_later::countdown_text(
+                deadline - muelle_shell::scheduled_shutdown::now(),
+            )
+        })
     }
 
     /// What clicking the clock opens; `None` for the notification center.

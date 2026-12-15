@@ -2963,3 +2963,31 @@ fn native_rain_badge_sits_beside_the_clock_only_while_rain_is_coming() -> Result
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "Hidden compositor fixture; nothing is scheduled"]
+fn native_shutdown_countdown_sits_left_of_the_clock_while_one_is_pending() -> Result<()> {
+    use anyhow::Context;
+    let _queue = sta_queue()?;
+    let gfx = Gfx::new()?;
+    let mut bar = MenuBar::create(&gfx, false, false, true, MenuBarWidgets::default())?;
+    bar.set_visible(false)?;
+    let mut look = bar.look.clone().context("initial look")?;
+    look.shutdown = None;
+    bar.apply_look(&gfx, look.clone())?;
+    assert!(!bar.zones.iter().any(|(_, _, a)| *a == Action::Shutdown));
+    look.shutdown = Some("1:23:45".into());
+    bar.apply_look(&gfx, look)?;
+    let (left, right, _) = *bar
+        .zones
+        .iter()
+        .find(|(_, _, a)| *a == Action::Shutdown)
+        .context("countdown")?;
+    let (clock_left, _, _) = *bar
+        .zones
+        .iter()
+        .find(|(_, _, a)| *a == Action::Clock)
+        .context("clock")?;
+    assert!(left < right && right <= clock_left);
+    Ok(())
+}

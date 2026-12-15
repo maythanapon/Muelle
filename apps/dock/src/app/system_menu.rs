@@ -55,6 +55,10 @@ const RESTART: u32 = 10;
 const SHUT_DOWN: u32 = 11;
 const LOCK: u32 = 12;
 const SIGN_OUT: u32 = 13;
+const SHUT_DOWN_LATER: u32 = 14;
+const CANCEL_SHUTDOWN: u32 = 15;
+/// In the second menu: one row per time Shut Down Later offers.
+const FIRST_TIME: u32 = 200;
 /// In the second menu: the folder of recent files, then one row per app.
 const RECENT_FILES: u32 = 99;
 const FIRST_APP: u32 = 100;
@@ -89,6 +93,8 @@ pub(crate) struct Request {
     /// The window in front.
     front: isize,
     recent: Vec<String>,
+    /// A scheduled shutdown's deadline, in Unix seconds.
+    shutdown: Option<i64>,
 }
 
 /// Something that ends what the user is doing, or pauses it.
@@ -227,7 +233,7 @@ fn label(name: &str) -> String {
     shorten(name, MENU_TITLE_CHARS).replace('&', "&&")
 }
 
-fn main_items(front: Option<&str>, user: &str) -> Vec<MenuItem> {
+fn main_items(front: Option<&str>, user: &str, shutdown: Option<i64>) -> Vec<MenuItem> {
     let text = text();
     let mut items = vec![
         MenuItem::action(ABOUT, text.system_about),
@@ -252,6 +258,17 @@ fn main_items(front: Option<&str>, user: &str) -> Vec<MenuItem> {
         MenuItem::action(SLEEP, text.system_sleep),
         MenuItem::action(RESTART, text.system_restart),
         MenuItem::action(SHUT_DOWN, text.system_shut_down),
+        match shutdown {
+            Some(deadline) => MenuItem::action(
+                CANCEL_SHUTDOWN,
+                format!(
+                    "{} ({})",
+                    text.shutdown_cancel,
+                    crate::shutdown_later::clock_of(deadline)
+                ),
+            ),
+            None => MenuItem::action(SHUT_DOWN_LATER, text.shutdown_later),
+        },
         MenuItem::Separator,
         MenuItem::action(LOCK, text.system_lock),
         MenuItem::action(
@@ -293,6 +310,7 @@ pub(crate) fn show(request: Request, owner: HWND) -> Option<Outside> {
         shown,
         front,
         recent,
+        shutdown,
     } = request;
     let below = |items: &[MenuItem]| match spring {
         Some(origin) => menu::show_springing(&gfx, owner, items, anchor, look, origin),
@@ -310,7 +328,7 @@ pub(crate) fn show(request: Request, owner: HWND) -> Option<Outside> {
     let user = env::var("USERNAME").unwrap_or_default();
     let front_name = front_target.as_ref().map(|(name, _)| name.as_str());
     let open = |id: &str| Some(Outside::Open(id.to_owned()));
-    match below(&main_items(front_name, &user))? {
+    match below(&main_items(front_name, &user, shutdown))? {
         ABOUT => return open("ms-settings:about"),
         WINDOWS_SETTINGS => return open("ms-settings:"),
         MUELLE_SETTINGS => {
@@ -373,6 +391,23 @@ pub(crate) fn show(request: Request, owner: HWND) -> Option<Outside> {
         SLEEP => Act::Sleep.perform(),
         RESTART => Act::Restart.perform(),
         SHUT_DOWN => Act::ShutDown.perform(),
+        SHUT_DOWN_LATER => {
+            let text = text();
+            let choices = crate::shutdown_later::choices_now();
+            let mut items = vec![MenuItem::Header(text.shutdown_later.replace('…', ""))];
+            for (index, choice) in choices.iter().enumerate() {
+                if index == 5 {
+                    items.push(MenuItem::Separator);
+                }
+                items.push(MenuItem::action(
+                    FIRST_TIME + index as u32,
+                    crate::shutdown_later::label(choice),
+                ));
+            }
+            let index = below(&items)?.checked_sub(FIRST_TIME)? as usize;
+            crate::shutdown_later::schedule(choices.get(index)?.deadline);
+        }
+        CANCEL_SHUTDOWN => crate::shutdown_later::cancel(),
         LOCK => Act::Lock.perform(),
         SIGN_OUT => Act::SignOut.perform(),
         _ => {}
@@ -439,7 +474,16 @@ impl App {
             shown: self.windows.clone(),
             front,
             recent,
+            shutdown: self.menubar.as_ref().and_then(|bar| bar.shutdown_at()),
         })))
+    }
+
+    /// Shows a scheduled shutdown's countdown in the menu bar, or ends it.
+    pub(crate) fn show_shutdown(&mut self, deadline: Option<i64>) -> Result<()> {
+        match &mut self.menubar {
+            Some(bar) => bar.set_shutdown(&self.gfx, deadline),
+            None => Ok(()),
+        }
     }
 
     /// Settles the dock even when a bar cannot redraw its circle: skipping
@@ -504,7 +548,7 @@ mod tests {
     #[test]
     fn the_menu_names_the_app_in_front_only_when_it_can_be_ended() {
         let commands = |front| -> Vec<u32> {
-            main_items(front, "Ana")
+            main_items(front, "Ana", None)
                 .iter()
                 .filter_map(|item| match item {
                     MenuItem::Action { command, .. } => Some(*command),
@@ -519,5 +563,22 @@ mod tests {
             assert!(without.contains(&wanted));
         }
         assert_eq!(label("A & B"), "A && B");
+    }
+
+    #[test]
+    fn shutting_down_later_is_offered_until_one_is_pending_then_cancel() {
+        let commands = |pending| -> Vec<u32> {
+            main_items(None, "Ana", pending)
+                .iter()
+                .filter_map(|item| match item {
+                    MenuItem::Action { command, .. } => Some(*command),
+                    _ => None,
+                })
+                .collect()
+        };
+        let idle = commands(None);
+        assert!(idle.contains(&SHUT_DOWN_LATER) && !idle.contains(&CANCEL_SHUTDOWN));
+        let pending = commands(Some(1_800_000_000));
+        assert!(pending.contains(&CANCEL_SHUTDOWN) && !pending.contains(&SHUT_DOWN_LATER));
     }
 }

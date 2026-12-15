@@ -570,6 +570,13 @@ impl App {
         }
         if let Some(bar) = &mut self.menubar {
             bar.set_clock_target(self.config.menu_bar_clock_target.as_deref());
+            // A shutdown scheduled before Muelle restarted, on this boot.
+            if bar.shutdown_at().is_none()
+                && let Some(deadline) = muelle_shell::scheduled_shutdown::restore()
+                && let Err(error) = bar.set_shutdown(&self.gfx, Some(deadline))
+            {
+                muelle_shell::log::line(&format!("cuenta del apagado: {error:#}"));
+            }
             let pr = |l: &str| super::lifecycle::probe(&format!("menubar apply: {l}"));
             let applied = bar
                 .set_auto_hide(self.config.menu_bar_auto_hide)

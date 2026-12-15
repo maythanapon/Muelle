@@ -29,6 +29,7 @@ pub mod power;
 pub mod power_mode;
 pub mod recycle_bin;
 pub mod sample;
+pub mod scheduled_shutdown;
 pub mod screen;
 pub mod search_link;
 pub mod session;

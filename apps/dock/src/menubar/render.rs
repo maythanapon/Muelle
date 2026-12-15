@@ -355,6 +355,12 @@ impl MenuBar {
             )?,
             Action::Clock,
         ));
+        // A scheduled shutdown, counting down beside the clock.
+        let mut shutdown_label = None;
+        if let Some(left) = &look.shutdown {
+            shutdown_label = Some((items.len(), gfx.text_brush(left, size, false, ink)?));
+            items.push((symbol(&[(glyph::POWER, 1.0)])?, Action::Shutdown));
+        }
         // Rain coming, beside the clock: the forecast's own rain picture,
         // then "Now" or "2h".
         let mut rain_label = None;
@@ -482,6 +488,7 @@ impl MenuBar {
                 .iter()
                 .chain(accessory_labels.iter())
                 .chain(rain_label.iter())
+                .chain(shutdown_label.iter())
                 .find(|(item_index, _)| *item_index == index)
             {
                 right -= label.width;

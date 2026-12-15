@@ -22,6 +22,7 @@ const SETTINGS: u32 = 1;
 const OUTPUT: u32 = 100;
 const INPUT: u32 = 200;
 const MODE: u32 = 300;
+const CANCEL_SHUTDOWN: u32 = 400;
 /// Devices listed per flow; more go through Windows' sound settings.
 const MAX_DEVICES: usize = 50;
 
@@ -37,6 +38,25 @@ pub(super) fn show(gfx: &Gfx, anchor: POINT, look: crate::appearance::Look, kind
             let outputs = audio_devices::devices(Flow::Output);
             let inputs = audio_devices::devices(Flow::Input);
             (sound_items(&outputs, &inputs), outputs, inputs)
+        }
+        StatusMenu::Shutdown => {
+            let text = strings::text();
+            let Some(deadline) = muelle_shell::scheduled_shutdown::restore() else {
+                // It passed, or was cancelled elsewhere, since the click.
+                with_app("apagado ya no pendiente", |app| app.show_shutdown(None));
+                return;
+            };
+            let header = text
+                .shutdown_pending
+                .replace("{time}", &crate::shutdown_later::clock_of(deadline));
+            (
+                vec![
+                    MenuItem::Header(header),
+                    MenuItem::action(CANCEL_SHUTDOWN, text.shutdown_cancel),
+                ],
+                Vec::new(),
+                Vec::new(),
+            )
         }
         StatusMenu::Power => {
             let Some(current) = power_mode::current() else {
@@ -64,6 +84,7 @@ pub(super) fn show(gfx: &Gfx, anchor: POINT, look: crate::appearance::Look, kind
             .map(|device| device.id.clone())
     };
     match command {
+        CANCEL_SHUTDOWN => crate::shutdown_later::cancel(),
         SETTINGS => open(kind),
         command if command >= MODE => {
             let mode = PowerMode::ALL.get((command - MODE) as usize);
@@ -92,7 +113,7 @@ pub(super) fn show(gfx: &Gfx, anchor: POINT, look: crate::appearance::Look, kind
 fn open(kind: StatusMenu) {
     let page = match kind {
         StatusMenu::Sound => "ms-settings:sound",
-        StatusMenu::Power => "ms-settings:powersleep",
+        StatusMenu::Power | StatusMenu::Shutdown => "ms-settings:powersleep",
     };
     if let Err(error) = shell_work::dispatch(ShellAction::Open { id: page.into() }) {
         eprintln!("muelle: operación no iniciada: {error:#}");

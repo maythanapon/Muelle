@@ -39,6 +39,7 @@ mod recovery;
 mod scene;
 mod search_worker;
 mod shell_work;
+mod shutdown_later;
 mod strings;
 mod thumbnails;
 use muelle_shell::tiles;

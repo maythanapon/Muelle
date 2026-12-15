@@ -67,7 +67,7 @@ fn exit(flags: EXIT_WINDOWS_FLAGS) -> Result<()> {
 
 /// Turns on this process's right to shut the PC down, which every signed-in
 /// user holds but Windows leaves off until asked.
-fn allow_shutdown() -> Result<()> {
+pub(crate) fn allow_shutdown() -> Result<()> {
     let mut raw = HANDLE::default();
     // SAFETY: A pseudo handle for this process and a valid output.
     unsafe {
