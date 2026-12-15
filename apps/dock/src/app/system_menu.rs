@@ -419,7 +419,14 @@ impl App {
             .and_then(|bar| bar.bar_at(button).system_menu_origin())
             .filter(|_| system::animations_enabled());
         self.menu_open = true;
-        self.render()?;
+        if let Err(error) = self.render() {
+            // No menu will open, so nothing else would clear `menu_open`, and
+            // the dock would ignore every click until it restarted.
+            if let Err(cleanup) = self.system_menu_closed() {
+                muelle_shell::log::line(&format!("menú del sistema no abierto: {cleanup:#}"));
+            }
+            return Err(error);
+        }
         Ok(Some(Outside::SystemMenu(Request {
             gfx: self.gfx.clone(),
             anchor: POINT {
@@ -435,11 +442,15 @@ impl App {
         })))
     }
 
+    /// Settles the dock even when a bar cannot redraw its circle: skipping
+    /// `after_menu` would leave `menu_open` set and the dock deaf to clicks.
     pub(super) fn system_menu_closed(&mut self) -> Result<()> {
-        if let Some(bar) = &mut self.menubar {
-            bar.each_bar(|bar| bar.set_system_menu(&self.gfx, false))?;
-        }
-        self.after_menu()
+        let circle = match &mut self.menubar {
+            Some(bar) => bar.each_bar(|bar| bar.set_system_menu(&self.gfx, false)),
+            None => Ok(()),
+        };
+        let settled = self.after_menu();
+        circle.and(settled)
     }
 }
 

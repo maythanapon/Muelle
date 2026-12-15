@@ -468,16 +468,21 @@ impl App {
     /// Right-click prepares the menu for the item under the cursor, or the dock
     /// menu when over empty space or a divider.
     pub(super) fn on_right_click(&mut self) -> Result<Option<Outside>> {
+        // Each early return leaves the click without a menu: log why, so a
+        // dock that stops answering right-clicks shows the cause in muelle.log.
         if self.menu_open {
+            muelle_shell::log::line("clic derecho ignorado: ya hay un menú abierto");
             return Ok(None);
         }
         self.close_preview();
         self.close_group_view();
         self.close_folder_stack();
         if self.pointer_at_click()?.is_none() {
+            muelle_shell::log::line("clic derecho ignorado: el puntero no está sobre el dock");
             return Ok(None);
         }
         let Some(stage) = &self.stage else {
+            muelle_shell::log::line("clic derecho ignorado: el dock aún no tiene diseño");
             return Ok(None);
         };
         let state = magnify(
