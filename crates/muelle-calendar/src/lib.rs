@@ -4,10 +4,12 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
 pub mod expand;
+pub mod fetch;
 pub mod ics;
 pub mod model;
 mod recur;
 pub mod store;
+pub mod sync;
 pub mod time;
 pub mod zone;
 
