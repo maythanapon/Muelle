@@ -370,6 +370,11 @@ impl MenuBar {
                     }
                     return self.audio_changed(gfx);
                 }
+                IslandAction::OpenTaskManager => {
+                    self.dismiss_island(gfx)?;
+                    let _ = launcher::open("taskmgr.exe");
+                    return Ok(());
+                }
                 IslandAction::MuteMic => {
                     if let Some(mic) = &mut self.mic {
                         mic.toggle_mute()?;
@@ -497,8 +502,11 @@ impl MenuBar {
             Some(Action::Bluetooth) => {
                 let _ = launcher::open_from("ms-settings:bluetooth", origin);
             }
+            // Its card; Task Manager is the card's last row.
             Some(Action::SystemMonitor) => {
-                let _ = launcher::open_from("taskmgr.exe", origin);
+                if icon_panel_was_open != Some(Island::System) {
+                    self.open_system_panel(gfx)?;
+                }
             }
             Some(Action::HiddenIcons) => launcher::toggle_hidden_icons(anchor),
             Some(Action::InputLanguage) => {} // Opened outside the app borrow.
@@ -657,6 +665,8 @@ impl MenuBar {
                     look.panel = self.panel;
                     // Its own Sound card, read through the lent watches.
                     look.sound = self.sound.clone();
+                    // And its own System card, sampled on this copy.
+                    look.system = self.system.clone();
                     // And its own pressed button.
                     look.held = self.held;
                     self.apply_look(gfx, look)
@@ -737,6 +747,7 @@ impl MenuBar {
                 .map_or_else(media::LibrarySnapshot::default, media::Watch::library),
             library_open: self.library_open,
             sound: self.sound.clone(),
+            system: self.system.clone(),
             library_search: self.library_search.clone(),
             library_search_focused: self.library_search_focused,
             library_selected: self.library_selected,

@@ -25,9 +25,9 @@ use super::{
     DISMISS_ISLAND, HIDE_ANIMATION_DONE, HIDE_ANIMATION_TIMER, INPUT_TIMER, ISLAND_HOVER_TIMER,
     MEDIA_CHANGED, MONITOR_TIMER, MUSIC_FOCUS_LOST, MUSIC_LEVELS_CHANGED, MirrorEvent,
     NOTICE_TIMER, PANEL_CLOSE_DONE, PANEL_CLOSE_TIMER, POINTER_TIMER, PROGRESS_TIMER,
-    REGISTRY_CHANGED, SECONDS_TIMER, SPI_SETWORKAREA, STATUS_CHANGED, TICK, TICK_PENDING,
-    TRACK_GAP_TIMER, TRAY_CHANGED, TRAY_REGISTRY_CHANGED, USAGE_CHANGED, VOLUME_CAPTURE_LOST,
-    VOLUME_TIMER, WM_MOUSELEAVE, WM_POWERBROADCAST,
+    REGISTRY_CHANGED, SECONDS_TIMER, SPI_SETWORKAREA, STATUS_CHANGED, SYSTEM_TIMER, TICK,
+    TICK_PENDING, TRACK_GAP_TIMER, TRAY_CHANGED, TRAY_REGISTRY_CHANGED, USAGE_CHANGED,
+    VOLUME_CAPTURE_LOST, VOLUME_TIMER, WM_MOUSELEAVE, WM_POWERBROADCAST,
 };
 
 /// Where a bar's window takes the pointer and where its popup's hook sees a
@@ -147,6 +147,7 @@ pub(super) unsafe extern "system" fn mirror_proc(
         WM_TIMER if w.0 == HIDE_ANIMATION_TIMER => MirrorEvent::FinishHide(None),
         WM_TIMER if w.0 == VOLUME_TIMER => MirrorEvent::VolumeFlush,
         WM_TIMER if w.0 == PROGRESS_TIMER => MirrorEvent::ProgressTick,
+        WM_TIMER if w.0 == SYSTEM_TIMER => MirrorEvent::SystemTick,
         HIDE_ANIMATION_DONE => MirrorEvent::FinishHide(Some(w.0)),
         PANEL_CLOSE_DONE => MirrorEvent::FinishPanelClose(Some(w.0)),
         DISMISS_ISLAND => MirrorEvent::Dismiss,
@@ -245,6 +246,7 @@ pub(super) unsafe extern "system" fn bar_proc(
         WM_TIMER if w.0 == VOLUME_TIMER => app::menu_bar_volume_flush(),
         WM_TIMER if w.0 == PROGRESS_TIMER => app::menu_bar_progress_tick(),
         WM_TIMER if w.0 == MONITOR_TIMER => app::menu_bar_monitor_tick(),
+        WM_TIMER if w.0 == SYSTEM_TIMER => app::menu_bar_system_tick(),
         WM_TIMER if w.0 == INPUT_TIMER => app::menu_bar_input_tick(),
         WM_TIMER if w.0 == SECONDS_TIMER => app::menu_bar_seconds_tick(),
         WM_TIMER if w.0 == NOTICE_TIMER => app::menu_bar_claude_changed(),

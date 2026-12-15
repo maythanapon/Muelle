@@ -375,6 +375,7 @@ pub fn menu_bar_mirror_event(hwnd: HWND, event: crate::menubar::MirrorEvent) -> 
                 }
                 MirrorEvent::VolumeFlush => bar.flush_volume()?,
                 MirrorEvent::ProgressTick => bar.progress_tick(&gfx)?,
+                MirrorEvent::SystemTick => bar.system_tick(&gfx)?,
                 MirrorEvent::Dismiss => bar.dismiss_island(&gfx)?,
             }
             Ok(())
@@ -462,6 +463,13 @@ pub fn menu_bar_progress_tick() {
 pub fn menu_bar_monitor_tick() {
     with_app("monitor del sistema", |app| match &mut app.menubar {
         Some(bar) => bar.monitor_tick(&app.gfx),
+        None => Ok(()),
+    });
+}
+
+pub fn menu_bar_system_tick() {
+    with_app("tarjeta del sistema", |app| match &mut app.menubar {
+        Some(bar) => bar.system_tick(&app.gfx),
         None => Ok(()),
     });
 }

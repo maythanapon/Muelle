@@ -2835,3 +2835,93 @@ fn native_card_player_has_every_control_and_opens_the_library_under_itself() -> 
     }
     Ok(())
 }
+
+fn system_card_fixture(gfx: &Gfx, gpu: bool) -> Result<(MenuBar, Look)> {
+    use anyhow::Context;
+    use muelle_shell::hardware::{Adapter, AdapterKind, Drive, Gpu, Memory};
+    let mut bar = MenuBar::create(gfx, false, false, true, MenuBarWidgets::default())?;
+    bar.set_visible(false)?;
+    bar.widgets.system_monitor = true;
+    let mut look = bar.look.clone().context("initial look")?;
+    look.screen = RECT {
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1080,
+    };
+    look.track = None;
+    look.widgets.system_monitor = true;
+    look.monitor = Some([
+        "CPU 12%".into(),
+        "RAM 40%".into(),
+        "↑ 1 KB/s".into(),
+        "↓ 2 KB/s".into(),
+    ]);
+    look.panel = Some(Island::System);
+    look.system = system_card::SystemState {
+        cpu_usage: Some(12),
+        gpu: gpu.then(|| Gpu {
+            name: Some("NVIDIA GeForce RTX 4080".into()),
+            usage: Some(5),
+            temperature: Some(41),
+            clock_mhz: Some(210),
+            memory_used: Some(2_000_000_000),
+            memory_total: Some(16_000_000_000),
+        }),
+        memory: Some(Memory {
+            used: 12_000_000_000,
+            total: 32_000_000_000,
+        }),
+        drives: vec![Drive {
+            letter: "C:".into(),
+            label: None,
+            total: 1_000_000_000_000,
+            free: 400_000_000_000,
+        }],
+        adapter: Some(Adapter {
+            name: "Ethernet".into(),
+            kind: AdapterKind::Ethernet,
+            ipv4: vec!["192.168.1.20".into()],
+            gateway: Some("192.168.1.1".into()),
+            link_bps: Some(1_000_000_000),
+            ..Default::default()
+        }),
+        rates: Some((2_000, 1_000)),
+        history: (0..60).map(|second| (second * 100, second * 50)).collect(),
+        ..Default::default()
+    };
+    bar.apply_look(gfx, look.clone())?;
+    Ok((bar, look))
+}
+
+#[test]
+#[ignore = "Hidden compositor fixture; synthetic readings"]
+fn native_system_card_hangs_under_the_readout_with_a_task_manager_link() -> Result<()> {
+    use anyhow::Context;
+    let _queue = sta_queue()?;
+    let gfx = Gfx::new()?;
+    for gpu in [true, false] {
+        let (bar, look) = system_card_fixture(&gfx, gpu)?;
+        let (zone_left, zone_right, _) = *bar
+            .zones
+            .iter()
+            .find(|(_, _, action)| *action == Action::SystemMonitor)
+            .context("monitor zone")?;
+        let center = (zone_left + zone_right) / 2.0;
+        assert!(
+            bar.panel_span.left <= center && center <= bar.panel_span.right,
+            "the card hangs under the readout: {}..{} vs {center}",
+            bar.panel_span.left,
+            bar.panel_span.right
+        );
+        let expected = (system_card::system_card_height(&look.system) * look.scale).round();
+        assert_eq!((look.panel_height() * look.scale).round(), expected);
+        assert!(
+            bar.island_hits
+                .iter()
+                .any(|hit| matches!(hit.action, IslandAction::OpenTaskManager)),
+            "Task Manager link"
+        );
+    }
+    Ok(())
+}

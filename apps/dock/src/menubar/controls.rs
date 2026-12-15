@@ -721,9 +721,10 @@ pub(super) fn volume_percent(span: VolumeTrack, x: f32, y: f32) -> u8 {
 }
 
 /// The Sound card centred under the speaker icon at `center`, kept on screen.
-pub(super) fn sound_span_under(center: f32, width: f32, scale: f32) -> Span {
+/// A card `card_width` wide under an icon at `center`, kept on screen.
+pub(super) fn card_span_under(center: f32, card_width: f32, width: f32, scale: f32) -> Span {
     let px = |value: f32| (value * scale).round();
-    let card = px(super::sound::SOUND_CARD_WIDTH);
+    let card = px(card_width);
     let margin = px(8.0);
     let left = (center - card / 2.0)
         .round()

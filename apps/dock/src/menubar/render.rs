@@ -28,7 +28,7 @@ use super::{
     ISLAND_EXPANDED_WIDTH, ITEM_GAP, Island, IslandAction, IslandHit, Look, MONITOR_COLUMN_GAP,
     MONITOR_FONT, MONITOR_TUCK, MenuBar, PANEL_GAP, PANEL_RADIUS, PANEL_SHADOW_MARGIN,
     PLAYER_CARD_WIDTH, SIDE_MARGIN, SQUARES_GAP, Span, animate_scale,
-    controls::{sound_span_under, volume_popover_layout},
+    controls::{card_span_under, volume_popover_layout},
     glyph, icon_side, icon_time,
     island::{
         IslandGeometry, bubble_panel_span, bubble_surface, bubble_trigger_layout,
@@ -280,6 +280,8 @@ impl MenuBar {
             left_end += name.width;
         }
 
+        // The readout the System card hangs from.
+        let mut monitor_zone = None;
         if let Some(lines) = &look.monitor {
             let brushes = lines
                 .iter()
@@ -322,6 +324,7 @@ impl MenuBar {
             }
             self.zones
                 .push((zone_left - slop, left + slop, Action::SystemMonitor));
+            monitor_zone = Some((zone_left, left));
             left_end = left + px(ITEM_GAP);
         }
 
@@ -537,12 +540,18 @@ impl MenuBar {
         // The icon the open panel hangs from, if it is one of the icons'.
         let icon_zone = match look.panel {
             Some(Island::Volume) => speaker.filter(|_| look.status.volume.is_some()),
+            Some(Island::System) => monitor_zone,
             _ => None,
         };
         self.icon_row_span = Span::default();
         if let Some((left, right)) = icon_zone {
             let center = (left + right) / 2.0;
-            let span = sound_span_under(center, width, look.scale);
+            let card = if look.panel == Some(Island::System) {
+                super::system_card::SYSTEM_CARD_WIDTH
+            } else {
+                super::sound::SOUND_CARD_WIDTH
+            };
+            let span = card_span_under(center, card, width, look.scale);
             let geometry = IslandGeometry::new(span, height + px(PANEL_GAP), look);
             let theme = look.popup_theme();
             let panel_group = c.CreateContainerVisual()?;
@@ -556,8 +565,13 @@ impl MenuBar {
                 px(PANEL_RADIUS),
             )?;
             // What it is drawn for is what the bar now holds.
-            self.sound = look.sound.clone();
-            self.draw_sound_card(gfx, &content, geometry)?;
+            if look.panel == Some(Island::System) {
+                self.system = look.system.clone();
+                self.draw_system_card(gfx, &content, geometry)?;
+            } else {
+                self.sound = look.sound.clone();
+                self.draw_sound_card(gfx, &content, geometry)?;
+            }
             layers.InsertAtTop(&panel_group)?;
             let prev_panel = self.look.as_ref().and_then(|prev| prev.panel);
             if prev_panel != look.panel && system::animations_enabled() {
@@ -945,7 +959,7 @@ impl MenuBar {
                         }
                     }
                 }
-                Island::Volume | Island::Notice => {}
+                Island::Volume | Island::System | Island::Notice => {}
                 Island::Usage => {
                     let anchors = match style {
                         _ if groups.is_some() => draw_groups(
@@ -980,7 +994,7 @@ impl MenuBar {
             let (left, right) = match kind {
                 Island::Music => (span.left, divider.unwrap_or(span.right)),
                 Island::Usage => (divider.unwrap_or(span.left), span.right),
-                Island::Volume | Island::Notice => (span.left, span.right),
+                Island::Volume | Island::System | Island::Notice => (span.left, span.right),
             };
             self.island_hits.push(IslandHit {
                 bounds: (left, 0.0, right, bar_height),
@@ -993,7 +1007,9 @@ impl MenuBar {
             let desired = px(match kind {
                 Island::Music if card => PLAYER_CARD_WIDTH,
                 Island::Music => 360.0,
-                Island::Usage | Island::Volume | Island::Notice => ISLAND_EXPANDED_WIDTH,
+                Island::Usage | Island::Volume | Island::System | Island::Notice => {
+                    ISLAND_EXPANDED_WIDTH
+                }
             });
             if merged {
                 let height = px(look.panel_height());
@@ -1048,7 +1064,7 @@ impl MenuBar {
                     Island::Usage => {
                         self.draw_usage_panel(gfx, &content, geometry, height, look, &providers)?
                     }
-                    Island::Volume | Island::Notice => {}
+                    Island::Volume | Island::System | Island::Notice => {}
                 }
                 layers.InsertAtTop(&panel_group)?;
                 self.animate_merged(gfx, look, &group, &clip, closed)?;
@@ -1149,7 +1165,7 @@ impl MenuBar {
                 Island::Usage => {
                     self.draw_usage_panel(gfx, &content, geometry, height, look, &providers)?
                 }
-                Island::Volume | Island::Notice => {}
+                Island::Volume | Island::System | Island::Notice => {}
             }
             layers.InsertAtTop(&panel_group)?;
             let prev_panel = self.look.as_ref().and_then(|prev| prev.panel);

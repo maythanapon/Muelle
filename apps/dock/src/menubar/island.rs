@@ -101,7 +101,8 @@ pub(super) fn available_panel(
         Island::Music => music,
         Island::Usage => usage,
         Island::Volume => volume,
-        Island::Notice => true,
+        // Opened from the readout, which shows while the card can.
+        Island::System | Island::Notice => true,
     })
 }
 

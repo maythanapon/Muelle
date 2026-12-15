@@ -289,6 +289,8 @@ impl MenuBar {
                 .then(|| AudioWatch::input(hwnd.0 as isize, AUDIO_CHANGED))
                 .flatten(),
             sound: super::sound::SoundState::default(),
+            system: super::system_card::SystemState::default(),
+            system_sampler: None,
             mirror,
             mirrors: Vec::new(),
             active_display: None,
@@ -574,6 +576,7 @@ impl MenuBar {
         // Its own Sound card: the primary's lists are read only when its
         // own card opens.
         look.sound = self.sound.clone();
+        look.system = self.system.clone();
         look.picture = self.picture.as_ref().map(|(file, _)| file.clone());
         look.dim_app = active.is_some_and(|active| active != display);
         // Only the primary bar shows the notices.

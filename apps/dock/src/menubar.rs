@@ -31,6 +31,7 @@ mod render;
 mod sound;
 mod status_menu;
 mod status_tip;
+mod system_card;
 mod usage_capsules;
 mod visibility;
 mod window;
@@ -163,6 +164,8 @@ const INPUT_EVERY_MS: u32 = 250;
 /// Redraws the clock each second while Windows shows seconds in the taskbar
 /// clock; the minute tick still does the rest.
 const SECONDS_TIMER: usize = 13;
+/// Samples the System card's sensors while it is open.
+const SYSTEM_TIMER: usize = 14;
 const PANEL_CLOSE_MS: u32 = 140;
 const PANEL_CLOSE_FALLBACK_MS: u32 = PANEL_CLOSE_MS + 140;
 const PANEL_CLOSE_DONE: u32 = WM_APP + 36;
@@ -394,6 +397,7 @@ struct Look {
     library: media::LibrarySnapshot,
     library_open: bool,
     sound: sound::SoundState,
+    system: system_card::SystemState,
     library_search: muelle_search::textfield::TextField,
     library_search_focused: bool,
     library_selected: Option<usize>,
@@ -486,6 +490,7 @@ impl Look {
             Some(Island::Music) if self.library_open => self.player_height() + LIBRARY_HEIGHT,
             Some(Island::Music) => self.player_height(),
             Some(Island::Volume) => sound::sound_card_height(&self.sound),
+            Some(Island::System) => system_card::system_card_height(&self.system),
             Some(Island::Notice) => NOTICE_HEIGHT,
             Some(Island::Usage) => self.usage_content_height(),
             None => 0.0,
@@ -513,6 +518,8 @@ enum Island {
     /// The volume slider under the speaker icon (issue #55): not opened
     /// from the island, so it has no trigger there.
     Volume,
+    /// The System card under the monitor readout.
+    System,
     /// A Claude Code notice, which stays until it is answered or expires.
     Notice,
 }
@@ -520,7 +527,7 @@ enum Island {
 impl Island {
     /// Whether it hangs under an icon of the bar rather than the island.
     fn hangs_from_icon(self) -> bool {
-        self == Island::Volume
+        matches!(self, Island::Volume | Island::System)
     }
 }
 
@@ -594,6 +601,8 @@ enum IslandAction {
     ToggleDevices(Flow),
     /// Makes the listed device the default for its flow.
     PickDevice(Flow, usize),
+    /// The System card's link to Task Manager.
+    OpenTaskManager,
     Refresh,
     ScrollUsage(i8),
     ToggleLibrary,
@@ -1013,6 +1022,9 @@ pub struct MenuBar {
     /// The default microphone, followed like `audio`.
     mic: Option<AudioWatch>,
     sound: sound::SoundState,
+    /// What the System card shows, and what reads it while it is open.
+    system: system_card::SystemState,
+    system_sampler: Option<system_card::SystemSampler>,
     /// Set on a copy of the bar for another display (see `create_mirror`):
     /// it draws what the primary bar reads and reads nothing itself.
     mirror: Option<Mirror>,
@@ -1061,6 +1073,8 @@ pub enum MirrorEvent {
     VolumeFlush,
     ProgressTick,
     Dismiss,
+    /// A second of the System card, open on this copy.
+    SystemTick,
     /// The secondary display's DPI changed; refresh this copy at its new scale.
     DpiChanged,
 }
