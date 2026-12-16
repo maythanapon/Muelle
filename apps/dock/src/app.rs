@@ -17,7 +17,7 @@
 mod activation;
 mod assets;
 mod backdrops;
-mod calendar;
+pub(crate) mod calendar;
 mod clock;
 mod companion;
 pub(crate) use companion::companion_poke;

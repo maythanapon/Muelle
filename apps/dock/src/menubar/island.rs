@@ -102,7 +102,7 @@ pub(super) fn available_panel(
         Island::Usage => usage,
         Island::Volume => volume,
         // Opened from the readout, which shows while the card can.
-        Island::System | Island::Notice => true,
+        Island::System | Island::Calendar | Island::Notice => true,
     })
 }
 

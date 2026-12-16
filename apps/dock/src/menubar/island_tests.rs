@@ -2991,3 +2991,177 @@ fn native_shutdown_countdown_sits_left_of_the_clock_while_one_is_pending() -> Re
     assert!(left < right && right <= clock_left);
     Ok(())
 }
+
+fn calendar_snapshot() -> std::sync::Arc<muelle_calendar::sync::Snapshot> {
+    use chrono::{Duration, Utc};
+    use muelle_calendar::{
+        expand::{Event, Span},
+        model::FeedStatus,
+        sync::{FeedView, Snapshot},
+    };
+    let now = Utc::now();
+    let feed = |id: &str, color: &str| FeedView {
+        id: id.into(),
+        name: id.to_uppercase(),
+        color: color.into(),
+        status: FeedStatus {
+            ok: true,
+            error: None,
+            last_attempt: Some(now),
+            last_success: Some(now),
+        },
+    };
+    let event = |title: &str, feed: &str, hours: i64| Event {
+        id: title.into(),
+        feed: feed.into(),
+        title: title.into(),
+        span: Span::Timed {
+            start: now + Duration::hours(hours),
+            end: now + Duration::hours(hours + 1),
+        },
+    };
+    std::sync::Arc::new(Snapshot {
+        feeds: vec![feed("google", "#4285F4"), feed("hotmail", "#F4A261")],
+        events: vec![
+            event("Standup", "google", 2),
+            event("Dentist", "hotmail", 26),
+            event("Review", "google", 50),
+        ],
+    })
+}
+
+fn calendar_card_fixture(
+    gfx: &Gfx,
+    snapshot: Option<std::sync::Arc<muelle_calendar::sync::Snapshot>>,
+) -> Result<MenuBar> {
+    use anyhow::Context;
+    let widgets = MenuBarWidgets {
+        calendar: true,
+        ..MenuBarWidgets::default()
+    };
+    let mut bar = MenuBar::create(gfx, false, false, true, widgets)?;
+    bar.set_visible(false)?;
+    bar.set_calendar(gfx, snapshot, &std::collections::HashSet::new())?;
+    let mut look = bar.look.clone().context("initial look")?;
+    look.screen = RECT {
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1080,
+    };
+    look.track = None;
+    bar.apply_look(gfx, look)?;
+    let (left, right, _) = *bar
+        .zones
+        .iter()
+        .find(|(_, _, action)| *action == Action::Clock)
+        .context("clock zone")?;
+    bar.click(gfx, (left + right) / 2.0, 10.0)?;
+    Ok(bar)
+}
+
+fn calendar_hit(bar: &MenuBar, wanted: impl Fn(&IslandAction) -> bool) -> Option<(f32, f32)> {
+    bar.island_hits
+        .iter()
+        .find(|hit| wanted(&hit.action))
+        .map(|hit| {
+            let (left, top, right, bottom) = hit.bounds;
+            ((left + right) / 2.0, (top + bottom) / 2.0)
+        })
+}
+
+#[test]
+#[ignore = "Hidden compositor fixture; synthetic calendar"]
+fn native_calendar_card_hangs_under_the_clock_with_42_days() -> Result<()> {
+    use anyhow::Context;
+    let _queue = sta_queue()?;
+    let gfx = Gfx::new()?;
+    let bar = calendar_card_fixture(&gfx, Some(calendar_snapshot()))?;
+    assert_eq!(bar.panel, Some(Island::Calendar));
+    let look = bar.look.clone().context("look")?;
+    let (left, right, _) = *bar
+        .zones
+        .iter()
+        .find(|(_, _, action)| *action == Action::Clock)
+        .context("clock zone")?;
+    let center = (left + right) / 2.0;
+    assert!(
+        bar.panel_span.left <= center && center <= bar.panel_span.right,
+        "the card hangs under the clock: {}..{} vs {center}",
+        bar.panel_span.left,
+        bar.panel_span.right
+    );
+    let expected = (calendar_card::calendar_card_height(&look.calendar) * look.scale).round();
+    assert_eq!((look.panel_height() * look.scale).round(), expected);
+    let days = bar
+        .island_hits
+        .iter()
+        .filter(|hit| matches!(hit.action, IslandAction::CalendarDay(_)))
+        .count();
+    assert_eq!(days, 42);
+    for wanted in [
+        |a: &IslandAction| matches!(a, IslandAction::OpenWindowsCalendar),
+        |a: &IslandAction| matches!(a, IslandAction::CalendarRefresh),
+        |a: &IslandAction| matches!(a, IslandAction::CalendarSettings),
+        |a: &IslandAction| matches!(a, IslandAction::CalendarMonth(1)),
+        |a: &IslandAction| matches!(a, IslandAction::CalendarToday),
+        |a: &IslandAction| matches!(a, IslandAction::CalendarToggleFeed(1)),
+    ] {
+        assert!(calendar_hit(&bar, wanted).is_some());
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "Hidden compositor fixture; synthetic calendar"]
+fn native_calendar_card_days_and_months_answer_clicks() -> Result<()> {
+    use anyhow::Context;
+    let _queue = sta_queue()?;
+    let gfx = Gfx::new()?;
+    let mut bar = calendar_card_fixture(&gfx, Some(calendar_snapshot()))?;
+    let (x, y) =
+        calendar_hit(&bar, |a| matches!(a, IslandAction::CalendarDay(_))).context("a day")?;
+    let first = bar
+        .island_hits
+        .iter()
+        .find_map(|hit| match hit.action {
+            IslandAction::CalendarDay(day) => Some(day),
+            _ => None,
+        })
+        .context("first day")?;
+    bar.click(&gfx, x, y)?;
+    assert_eq!(bar.calendar.selected, Some(first));
+    assert_eq!(bar.panel, Some(Island::Calendar), "the card stays open");
+    let (x, y) = calendar_hit(&bar, |a| matches!(a, IslandAction::CalendarMonth(1)))
+        .context("next month")?;
+    bar.click(&gfx, x, y)?;
+    // The first cell can be last month's: the card moved there with the
+    // click, and the arrow steps from there; the current month is `None`.
+    let this_month = calendar_card::first_of_month(chrono::Local::now().date_naive());
+    let next = calendar_card::step_month(calendar_card::first_of_month(first), 1);
+    assert_eq!(bar.calendar.month, (next != this_month).then_some(next));
+    assert_eq!(bar.calendar.selected, Some(first), "the day stays chosen");
+    let (x, y) =
+        calendar_hit(&bar, |a| matches!(a, IslandAction::CalendarToday)).context("today")?;
+    bar.click(&gfx, x, y)?;
+    assert_eq!(bar.calendar.month, None);
+    assert_eq!(bar.calendar.selected, None);
+    Ok(())
+}
+
+#[test]
+#[ignore = "Hidden compositor fixture; synthetic calendar"]
+fn native_calendar_card_without_feeds_shows_grid() -> Result<()> {
+    let _queue = sta_queue()?;
+    let gfx = Gfx::new()?;
+    let bar = calendar_card_fixture(&gfx, None)?;
+    assert_eq!(bar.panel, Some(Island::Calendar));
+    let days = bar
+        .island_hits
+        .iter()
+        .filter(|hit| matches!(hit.action, IslandAction::CalendarDay(_)))
+        .count();
+    assert_eq!(days, 42);
+    assert!(calendar_hit(&bar, |a| matches!(a, IslandAction::CalendarToggleFeed(_))).is_none());
+    Ok(())
+}

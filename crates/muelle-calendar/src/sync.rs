@@ -17,7 +17,7 @@ pub struct Snapshot {
     pub events: Vec<Event>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FeedView {
     pub id: String,
     pub name: String,

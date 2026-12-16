@@ -377,6 +377,73 @@ impl MenuBar {
                     let _ = launcher::open("taskmgr.exe");
                     return Ok(());
                 }
+                IslandAction::CalendarMonth(delta) => {
+                    let shown = self.calendar.month.unwrap_or_else(|| {
+                        super::calendar_card::first_of_month(chrono::Local::now().date_naive())
+                    });
+                    let next = super::calendar_card::step_month(shown, delta);
+                    let this =
+                        super::calendar_card::first_of_month(chrono::Local::now().date_naive());
+                    self.calendar.month = (next != this).then_some(next);
+                }
+                IslandAction::CalendarToday => {
+                    self.calendar.month = None;
+                    self.calendar.selected = None;
+                }
+                IslandAction::CalendarDay(day) => {
+                    if self.calendar.selected == Some(day) {
+                        self.calendar.selected = None;
+                    } else {
+                        self.calendar.selected = Some(day);
+                        let this =
+                            super::calendar_card::first_of_month(chrono::Local::now().date_naive());
+                        let month = super::calendar_card::first_of_month(day);
+                        self.calendar.month = (month != this).then_some(month);
+                    }
+                }
+                IslandAction::CalendarToggleFeed(index) => {
+                    let id = self
+                        .calendar
+                        .snapshot
+                        .as_ref()
+                        .and_then(|snapshot| snapshot.feeds.get(index))
+                        .map(|feed| feed.id.clone());
+                    if let Some(id) = id {
+                        if !self.calendar.hidden.remove(&id) {
+                            self.calendar.hidden.insert(id);
+                        }
+                        let dir = muelle_calendar::store::default_dir();
+                        if muelle_calendar::store::save_hidden(&dir, &self.calendar.hidden).is_ok()
+                        {
+                            crate::app::calendar::view_changed();
+                        }
+                    }
+                }
+                IslandAction::CalendarRefresh => {
+                    if !self.calendar.refreshing {
+                        self.calendar.refreshing = true;
+                        crate::app::calendar::request_refresh();
+                    }
+                }
+                IslandAction::CalendarSettings => {
+                    let origin = self.clock_origin();
+                    self.dismiss_island(gfx)?;
+                    if crate::shell_work::dispatch(crate::shell_work::Action::Settings {
+                        page: crate::shell_work::SettingsPage::MenuBar,
+                        point: (origin.x, origin.y),
+                    })
+                    .is_err()
+                    {
+                        crate::shell_work::notify_not_started();
+                    }
+                    return Ok(());
+                }
+                IslandAction::OpenWindowsCalendar => {
+                    let origin = self.clock_origin();
+                    self.dismiss_island(gfx)?;
+                    self.open_clock_target(origin);
+                    return Ok(());
+                }
                 IslandAction::MuteMic => {
                     if let Some(mic) = &mut self.mic {
                         mic.toggle_mute()?;
@@ -481,12 +548,15 @@ impl MenuBar {
             Some(Action::SystemMenu) => {}
             Some(Action::QuickSettings) => launcher::open_quick_settings_from(origin),
             Some(Action::Notifications) => launcher::open_notifications_from(origin),
-            Some(Action::Clock) => match &self.clock_target {
-                // A target that no longer opens (an uninstalled app) falls
-                // back to what the clock always opened.
-                Some(target) if launcher::open_from(target, origin).is_ok() => {}
-                _ => launcher::open_calendar_from(origin),
-            },
+            // The Calendar card, when chosen; a second click closes it.
+            Some(Action::Clock) if self.widgets.calendar => {
+                if icon_panel_was_open != Some(Island::Calendar) {
+                    self.calendar.month = None;
+                    self.calendar.selected = None;
+                    self.open_icon_panel(gfx, Island::Calendar)?;
+                }
+            }
+            Some(Action::Clock) => self.open_clock_target(origin),
             Some(Action::Power) => {
                 let _ = launcher::open_from("ms-settings:powersleep", origin);
             }
@@ -1157,6 +1227,34 @@ pub(super) fn track_gap_left(gone_for: Duration) -> Option<Duration> {
 
 fn should_poll_input(shown: bool, is_mirror: bool, has_indicator: bool) -> bool {
     shown && !is_mirror && has_indicator
+}
+
+impl MenuBar {
+    /// What the clock opens without the Calendar card: its target, or the
+    /// notification center and calendar. A target that no longer opens (an
+    /// uninstalled app) falls back to what the clock always opened.
+    pub(super) fn open_clock_target(&self, origin: launcher::Origin) {
+        match &self.clock_target {
+            Some(target) if launcher::open_from(target, origin).is_ok() => {}
+            _ => launcher::open_calendar_from(origin),
+        }
+    }
+
+    /// Under the clock's centre, for what opens from the clock or its card.
+    pub(super) fn clock_origin(&self) -> launcher::Origin {
+        let x = self
+            .zones
+            .iter()
+            .find(|(_, _, action)| *action == Action::Clock)
+            .map_or(self.bounds.right, |(left, right, _)| {
+                self.bounds.left + ((left + right) / 2.0) as i32
+            });
+        launcher::Origin {
+            hwnd: self.hwnd.0 as isize,
+            x,
+            y: self.bounds.bottom,
+        }
+    }
 }
 
 #[cfg(test)]

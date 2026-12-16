@@ -482,6 +482,7 @@ impl MenuBar {
             items.push((symbol(&[(glyph::WIDGETS, 1.0)])?, Action::Widgets));
         }
         let mut speaker = None;
+        let mut clock = None;
         for (index, (item, action)) in items.iter().enumerate() {
             let zone_right = right;
             if let Some((_, label)) = battery_label
@@ -499,6 +500,9 @@ impl MenuBar {
             place(&layers, item, left, 0.0)?;
             if *action == Action::Sound {
                 speaker = Some((left, left + item.width));
+            }
+            if *action == Action::Clock {
+                clock = Some((left, left + item.width));
             }
             // The battery icon and its percentage form one control.
             // Accessory readings are passive status indicators, not controls.
@@ -569,15 +573,16 @@ impl MenuBar {
         let icon_zone = match look.panel {
             Some(Island::Volume) => speaker.filter(|_| look.status.volume.is_some()),
             Some(Island::System) => monitor_zone,
+            Some(Island::Calendar) => clock,
             _ => None,
         };
         self.icon_row_span = Span::default();
         if let Some((left, right)) = icon_zone {
             let center = (left + right) / 2.0;
-            let card = if look.panel == Some(Island::System) {
-                super::system_card::SYSTEM_CARD_WIDTH
-            } else {
-                super::sound::SOUND_CARD_WIDTH
+            let card = match look.panel {
+                Some(Island::System) => super::system_card::SYSTEM_CARD_WIDTH,
+                Some(Island::Calendar) => super::calendar_card::CALENDAR_CARD_WIDTH,
+                _ => super::sound::SOUND_CARD_WIDTH,
             };
             let span = card_span_under(center, card, width, look.scale);
             let geometry = IslandGeometry::new(span, height + px(PANEL_GAP), look);
@@ -596,6 +601,9 @@ impl MenuBar {
             if look.panel == Some(Island::System) {
                 self.system = look.system.clone();
                 self.draw_system_card(gfx, &content, geometry)?;
+            } else if look.panel == Some(Island::Calendar) {
+                self.calendar = look.calendar.clone();
+                self.draw_calendar_card(gfx, &content, geometry)?;
             } else {
                 self.sound = look.sound.clone();
                 self.draw_sound_card(gfx, &content, geometry)?;
@@ -987,7 +995,7 @@ impl MenuBar {
                         }
                     }
                 }
-                Island::Volume | Island::System | Island::Notice => {}
+                Island::Volume | Island::System | Island::Calendar | Island::Notice => {}
                 Island::Usage => {
                     let anchors = match style {
                         _ if groups.is_some() => draw_groups(
@@ -1022,7 +1030,9 @@ impl MenuBar {
             let (left, right) = match kind {
                 Island::Music => (span.left, divider.unwrap_or(span.right)),
                 Island::Usage => (divider.unwrap_or(span.left), span.right),
-                Island::Volume | Island::System | Island::Notice => (span.left, span.right),
+                Island::Volume | Island::System | Island::Calendar | Island::Notice => {
+                    (span.left, span.right)
+                }
             };
             self.island_hits.push(IslandHit {
                 bounds: (left, 0.0, right, bar_height),
@@ -1035,9 +1045,11 @@ impl MenuBar {
             let desired = px(match kind {
                 Island::Music if card => PLAYER_CARD_WIDTH,
                 Island::Music => 360.0,
-                Island::Usage | Island::Volume | Island::System | Island::Notice => {
-                    ISLAND_EXPANDED_WIDTH
-                }
+                Island::Usage
+                | Island::Volume
+                | Island::System
+                | Island::Calendar
+                | Island::Notice => ISLAND_EXPANDED_WIDTH,
             });
             if merged {
                 let height = px(look.panel_height());
@@ -1092,7 +1104,7 @@ impl MenuBar {
                     Island::Usage => {
                         self.draw_usage_panel(gfx, &content, geometry, height, look, &providers)?
                     }
-                    Island::Volume | Island::System | Island::Notice => {}
+                    Island::Volume | Island::System | Island::Calendar | Island::Notice => {}
                 }
                 layers.InsertAtTop(&panel_group)?;
                 self.animate_merged(gfx, look, &group, &clip, closed)?;
@@ -1193,7 +1205,7 @@ impl MenuBar {
                 Island::Usage => {
                     self.draw_usage_panel(gfx, &content, geometry, height, look, &providers)?
                 }
-                Island::Volume | Island::System | Island::Notice => {}
+                Island::Volume | Island::System | Island::Calendar | Island::Notice => {}
             }
             layers.InsertAtTop(&panel_group)?;
             let prev_panel = self.look.as_ref().and_then(|prev| prev.panel);

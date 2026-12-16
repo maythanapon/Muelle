@@ -44,6 +44,8 @@ pub enum SettingsPage {
     Weather,
     /// The Island page.
     Island,
+    /// The Menu Bar page, where the calendars are set up.
+    MenuBar,
 }
 const MAX_REQUEST_BYTES: u64 = 4 * 1024 * 1024;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -124,6 +126,9 @@ impl Action {
                     }
                     SettingsPage::Island => {
                         command.args(["--section", "island"]);
+                    }
+                    SettingsPage::MenuBar => {
+                        command.args(["--section", "menubar"]);
                     }
                 }
                 let child = command.spawn()?;

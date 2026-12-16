@@ -508,6 +508,7 @@ impl Look {
             Some(Island::Music) => self.player_height(),
             Some(Island::Volume) => sound::sound_card_height(&self.sound),
             Some(Island::System) => system_card::system_card_height(&self.system),
+            Some(Island::Calendar) => calendar_card::calendar_card_height(&self.calendar),
             Some(Island::Notice) => NOTICE_HEIGHT,
             Some(Island::Usage) => self.usage_content_height(),
             None => 0.0,
@@ -537,6 +538,8 @@ enum Island {
     Volume,
     /// The System card under the monitor readout.
     System,
+    /// The Calendar card under the clock.
+    Calendar,
     /// A Claude Code notice, which stays until it is answered or expires.
     Notice,
 }
@@ -544,7 +547,7 @@ enum Island {
 impl Island {
     /// Whether it hangs under an icon of the bar rather than the island.
     fn hangs_from_icon(self) -> bool {
-        matches!(self, Island::Volume | Island::System)
+        matches!(self, Island::Volume | Island::System | Island::Calendar)
     }
 }
 
@@ -620,6 +623,19 @@ enum IslandAction {
     PickDevice(Flow, usize),
     /// The System card's link to Task Manager.
     OpenTaskManager,
+    /// The Calendar card: a month back or ahead.
+    CalendarMonth(i8),
+    /// Back to this month and the upcoming events.
+    CalendarToday,
+    /// A day's events, or back to upcoming on a second click.
+    CalendarDay(chrono::NaiveDate),
+    /// Hides or shows the nth calendar of the snapshot.
+    CalendarToggleFeed(usize),
+    CalendarRefresh,
+    /// Muelle Settings, at the menu bar page.
+    CalendarSettings,
+    /// What the clock opened before the card: its target or Windows' own.
+    OpenWindowsCalendar,
     Refresh,
     ScrollUsage(i8),
     ToggleLibrary,

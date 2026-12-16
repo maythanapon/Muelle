@@ -907,6 +907,69 @@ pub fn long_date() -> String {
     String::from_utf16_lossy(&date[..(len - 1).max(0) as usize])
 }
 
+/// A date in the user's regional language with a Windows date picture,
+/// as "MMMM" for the month's name or "ddd d MMM"; empty on failure.
+#[must_use]
+pub fn format_date(year: i32, month: u32, day: u32, picture: &str) -> String {
+    use windows::{
+        Win32::{Foundation::SYSTEMTIME, Globalization::GetDateFormatEx},
+        core::HSTRING,
+    };
+    let (Ok(year), Ok(month), Ok(day)) = (
+        u16::try_from(year),
+        u16::try_from(month),
+        u16::try_from(day),
+    ) else {
+        return String::new();
+    };
+    let at = SYSTEMTIME {
+        wYear: year,
+        wMonth: month,
+        wDay: day,
+        ..Default::default()
+    };
+    let picture = HSTRING::from(picture);
+    let mut date = [0u16; 96];
+    // SAFETY: The time, picture and buffer live for the call, which returns
+    // the length written including the terminator (0 on failure).
+    let len = unsafe {
+        GetDateFormatEx(
+            None,
+            Default::default(),
+            Some(&at),
+            &picture,
+            Some(&mut date),
+            None,
+        )
+    };
+    String::from_utf16_lossy(&date[..(len - 1).max(0) as usize])
+}
+
+/// A time of day in the user's regional format, without seconds.
+#[must_use]
+pub fn format_time(hour: u32, minute: u32) -> String {
+    use windows::Win32::{
+        Foundation::SYSTEMTIME,
+        Globalization::{GetTimeFormatEx, TIME_NOSECONDS},
+    };
+    let (Ok(hour), Ok(minute)) = (u16::try_from(hour), u16::try_from(minute)) else {
+        return String::new();
+    };
+    let at = SYSTEMTIME {
+        wYear: 2000,
+        wMonth: 1,
+        wDay: 1,
+        wHour: hour,
+        wMinute: minute,
+        ..Default::default()
+    };
+    let mut time = [0u16; 32];
+    // SAFETY: The time and buffer live for the call, which returns the
+    // length written including the terminator (0 on failure).
+    let len = unsafe { GetTimeFormatEx(None, TIME_NOSECONDS, Some(&at), None, Some(&mut time)) };
+    String::from_utf16_lossy(&time[..(len - 1).max(0) as usize])
+}
+
 /// Current time in the user's regional format, e.g. "19:42" or "7:42 PM",
 /// or "19:42:05" with `seconds`.
 #[must_use]
