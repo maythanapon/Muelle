@@ -209,6 +209,8 @@ export interface Config {
   weatherLocationMode?: WeatherLocationMode;
   weatherCity?: WeatherCity | null;
   menuBarSystemMonitor?: boolean;
+  /** The Calendar card under the menu bar's clock; its calendars live apart, in calendar.json. */
+  menuBarCalendar?: boolean;
   /** The menu bar on every display, not only the primary one. */
   menuBarAllDisplays?: boolean;
   /** As on macOS, the bar of a display not in use dims. */
@@ -413,3 +415,24 @@ export const rebuildSearchIndex = () => invoke<void>("rebuild_search_index");
 export const clearSearchHistory = () => invoke<void>("clear_search_history");
 /** The section Settings was started to show, if any. */
 export const initialSection = () => invoke<string | null>("initial_section");
+
+/** A calendar of the Calendar card; its link stays on the Rust side. */
+export interface CalendarEntry {
+  id: string;
+  name: string;
+  color: string;
+  enabled: boolean;
+  hasLink: boolean;
+}
+
+/** A calendar to save: an empty `id` is new, a null `link` keeps the saved one. */
+export interface CalendarEdit {
+  id: string;
+  name: string;
+  color: string;
+  enabled: boolean;
+  link: string | null;
+}
+
+export const loadCalendarFeeds = () => invoke<CalendarEntry[]>("calendar_feeds");
+export const saveCalendarFeeds = (edits: CalendarEdit[]) => invoke<CalendarEntry[]>("save_calendar_feeds", { edits });

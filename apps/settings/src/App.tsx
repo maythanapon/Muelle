@@ -1,4 +1,5 @@
 import { getVersion } from "@tauri-apps/api/app";
+import { CalendarSettings } from "./CalendarSettings";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -53,7 +54,7 @@ import {
 import { Card, FeatureTile, FeatureTiles, Row, Segmented, Select, Slider, SubRow, Toggle, VisualChoices } from "./controls";
 import {
   AccessoriesTilePreview, DisplaysTilePreview, DockClockPreview, DockDensityPreview, DockItemPreview, DockPreview, dockWidgets, HidingPreview, HoverPreview,
-  IslandPreview, MascotPreview, MenuIconPreview, MonitorTilePreview, MusicTilePreview, MusicVisualizerPreview, NotificationsTilePreview, PlayerStylePreview, SettingIcon,
+  IslandPreview, MascotPreview, MenuIconPreview, MonitorTilePreview, CalendarTilePreview, MusicTilePreview, MusicVisualizerPreview, NotificationsTilePreview, PlayerStylePreview, SettingIcon,
   SpeedPreview, ThemePreview, UsageGaugePreview, UsageTilePreview, IconStylePreview, TintSwatches,
 } from "./visuals";
 import { type SectionId, SectionIcon } from "./icons";
@@ -1010,9 +1011,13 @@ export function App() {
                     <FeatureTile key="ai" label={t.aiUsage} hint={t.aiUsageHint} preview={<UsageTilePreview />} checked={config.aiUsage} onChange={(aiUsage) => update({ aiUsage })} />
                     <FeatureTile key="accessories" label={t.accessoryBattery} hint={t.accessoryBatteryHint} preview={<AccessoriesTilePreview />} checked={config.accessoryBattery} onChange={(accessoryBattery) => update({ accessoryBattery })} />
                     <FeatureTile key="monitor" label={t.menuBarSystemMonitor} hint={t.menuBarSystemMonitorHint} preview={<MonitorTilePreview />} checked={config.menuBarSystemMonitor ?? false} onChange={(menuBarSystemMonitor) => update({ menuBarSystemMonitor })} />
+                    <FeatureTile key="calendar" label={t.menuBarCalendar} hint={t.menuBarCalendarHint} preview={<CalendarTilePreview />} checked={config.menuBarCalendar ?? false} onChange={(menuBarCalendar) => update({ menuBarCalendar })} />
                     <FeatureTile key="notifications" label={t.menuBarNotifications} hint={t.menuBarNotificationsHint} preview={<NotificationsTilePreview />} checked={config.menuBarNotifications ?? false} onChange={(menuBarNotifications) => update({ menuBarNotifications })} />
                     <FeatureTile key="displays" label={t.menuBarAllDisplays} hint={t.menuBarAllDisplaysHint} preview={<DisplaysTilePreview />} checked={config.menuBarAllDisplays ?? true} onChange={(menuBarAllDisplays) => update({ menuBarAllDisplays })} />
                   </FeatureTiles>
+                </SubRow>
+                <SubRow label={t.calendarCalendars} hint={t.calendarCalendarsHint} stacked open={config.menuBar && (config.menuBarCalendar ?? false)}>
+                  <CalendarSettings t={t} />
                 </SubRow>
                 <SubRow label={t.menuBarDimInactive} hint={t.menuBarDimInactiveHint} open={config.menuBar && (config.menuBarAllDisplays ?? true)}>
                   <Toggle

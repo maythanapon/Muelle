@@ -2358,6 +2358,7 @@ name = "muelle-settings"
 version = "0.1.40"
 dependencies = [
  "base64 0.23.1",
+ "muelle-calendar",
  "muelle-config",
  "muelle-shell",
  "png",

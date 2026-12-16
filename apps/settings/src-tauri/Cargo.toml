@@ -11,6 +11,7 @@ workspace = true
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+muelle-calendar.workspace = true
 muelle-config.workspace = true
 muelle-shell.workspace = true
 serde.workspace = true

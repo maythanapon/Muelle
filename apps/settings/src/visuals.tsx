@@ -321,6 +321,16 @@ export function MonitorTilePreview() {
   </BarStrip>;
 }
 
+/** The clock with the month hanging under it. */
+export function CalendarTilePreview() {
+  return <span className="mini-calendar">
+    <span className="mini-calendar-head"><b>10:56</b></span>
+    <span className="mini-calendar-grid">
+      {Array.from({ length: 14 }, (_, day) => <i key={day} data-today={day === 9 ? "" : undefined} data-event={day === 3 || day === 11 ? "" : undefined} />)}
+    </span>
+  </span>;
+}
+
 /** The bell at the bar's end, after the clock. */
 export function NotificationsTilePreview() {
   return <BarStrip>

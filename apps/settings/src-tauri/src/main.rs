@@ -7,6 +7,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod calendar;
 mod diagnostics;
 mod navigation;
 mod search;
@@ -510,6 +511,8 @@ fn main() {
             install_update,
             open_release_notes,
             open_repository,
+            calendar::calendar_feeds,
+            calendar::save_calendar_feeds,
             diagnostics::diagnostics,
             diagnostics::import_settings,
             weather::locate_weather,

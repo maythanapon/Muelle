@@ -14,7 +14,7 @@ pub fn section_from(args: impl IntoIterator<Item = String>) -> Option<String> {
     args.into_iter()
         .skip_while(|arg| arg != SECTION_ARG)
         .nth(1)
-        .filter(|section| matches!(section.as_str(), "search" | "island"))
+        .filter(|section| matches!(section.as_str(), "search" | "island" | "menubar"))
 }
 
 #[derive(Serialize)]
@@ -100,7 +100,7 @@ mod tests {
     #[test]
     fn only_a_known_section_can_be_asked_for() {
         let args = |text: &str| text.split(' ').map(str::to_owned).collect::<Vec<_>>();
-        for section in ["search", "island"] {
+        for section in ["search", "island", "menubar"] {
             assert_eq!(
                 section_from(args(&format!("app --section {section}"))).as_deref(),
                 Some(section)
