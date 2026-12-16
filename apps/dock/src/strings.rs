@@ -68,6 +68,8 @@ pub struct Strings {
     pub calendar_today: &'static str,
     pub calendar_upcoming: &'static str,
     pub calendar_no_events: &'static str,
+    /// Events that do not fit the screen, as "+3 more".
+    pub calendar_more: &'static str,
     pub calendar_all_day: &'static str,
     pub calendar_synced: &'static str,
     pub calendar_sync_failed: &'static str,

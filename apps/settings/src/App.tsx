@@ -192,10 +192,11 @@ export function App() {
           .catch(() => alive && setUpdateState({ kind: "error" }));
       })
       .catch((error) => alive && setFailed(String(error)));
-    // The search window's "settings" result opens this app at its page, and
-    // the island's menu at the Island page.
+    // The search window's "settings" result opens this app at its page, the
+    // island's menu at the Island page, and the Calendar card's Calendar
+    // settings at the Menu Bar page.
     const openSection = (wanted: string | null) => {
-      if (alive && (wanted === "search" || wanted === "island")) setSection(wanted);
+      if (alive && (wanted === "search" || wanted === "island" || wanted === "menubar")) setSection(wanted);
     };
     initialSection().then(openSection).catch(() => { });
     const shown = listen<string>("show-section", ({ payload }) => openSection(payload));

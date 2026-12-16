@@ -49,6 +49,7 @@ pub(super) const TEXT: Strings = Strings {
     calendar_today: "Hoje",
     calendar_upcoming: "Próximos",
     calendar_no_events: "Sem eventos",
+    calendar_more: "mais {}",
     calendar_all_day: "Dia inteiro",
     calendar_synced: "Sincronizado {}",
     calendar_sync_failed: "{}: falha na sincronização",

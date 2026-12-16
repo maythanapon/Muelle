@@ -1359,7 +1359,7 @@ test("reset keeps the folders and keywords the user added to search", async () =
 });
 
 test("Settings opens at the search page only when asked to", async () => {
-  for (const [wanted, title] of [["search", "search"], ["elsewhere", "dock"], [null, "dock"]]) {
+  for (const [wanted, title] of [["search", "search"], ["island", "island"], ["menubar", "menubar"], ["elsewhere", "dock"], [null, "dock"]]) {
     const view = fixture("dock", {}, async () => { }, { section: wanted });
     const cleanup = await view.mount();
     assert.equal(view.body().key, title, String(wanted));

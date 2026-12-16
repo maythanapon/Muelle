@@ -31,6 +31,8 @@ const CHIPS: f32 = 32.0;
 const HEADING: f32 = 22.0;
 const ROW: f32 = 36.0;
 const EMPTY_ROW: f32 = 24.0;
+/// "+3 more", under the rows that fit.
+const MORE: f32 = 20.0;
 const STATUS: f32 = 20.0;
 const BUTTONS: f32 = 34.0;
 const FOOTER: f32 = 28.0;
@@ -127,18 +129,35 @@ fn rows(state: &CalendarState, now: DateTime<Utc>) -> Vec<&Event> {
     }
 }
 
-/// The card's height for what it shows, in logical pixels.
-pub(super) fn calendar_card_height(state: &CalendarState) -> f32 {
-    height_for(feeds(state).len(), rows(state, Utc::now()).len())
+/// The card's height for what it shows, in logical pixels, within `room`
+/// (the screen under the bar).
+pub(super) fn calendar_card_height(state: &CalendarState, room: f32) -> f32 {
+    let feeds = feeds(state).len();
+    let (shown, more) = fit(feeds, rows(state, Utc::now()).len(), room);
+    height_for(feeds, shown, more > 0)
 }
 
-fn height_for(feeds: usize, rows: usize) -> f32 {
+/// How many of `total` rows fit in `room`, and how many a "+N more" line
+/// counts instead: a busy day must not push the buttons off the screen.
+fn fit(feeds: usize, total: usize, room: f32) -> (usize, usize) {
+    if height_for(feeds, total, false) <= room {
+        return (total, 0);
+    }
+    (0..total)
+        .rev()
+        .find(|shown| height_for(feeds, *shown, true) <= room)
+        .map_or((0, total), |shown| (shown, total - shown))
+}
+
+fn height_for(feeds: usize, rows: usize, more: bool) -> f32 {
     let calendars = if feeds > 0 { CHIPS + STATUS } else { 0.0 };
     let list = if rows > 0 {
         rows as f32 * ROW
+    } else if more {
+        0.0
     } else {
         EMPTY_ROW
-    };
+    } + if more { MORE } else { 0.0 };
     PADDING
         + HEADER
         + WEEKDAYS
@@ -350,12 +369,24 @@ fn disc(
     )
 }
 
+impl super::Look {
+    /// The screen under the bar, in logical pixels: the most the card takes.
+    pub(super) fn calendar_room(&self) -> f32 {
+        let available = (self.screen.bottom - self.screen.top) as f32 / self.scale
+            - super::HEIGHT
+            - super::PANEL_GAP
+            - super::PANEL_SHADOW_MARGIN;
+        available.max(0.0)
+    }
+}
+
 impl MenuBar {
     pub(super) fn draw_calendar_card(
         &mut self,
         gfx: &Gfx,
         layers: &VisualCollection,
         geometry: IslandGeometry,
+        room: f32,
     ) -> Result<()> {
         let state = self.calendar.clone();
         let today = Local::now().date_naive();
@@ -615,8 +646,10 @@ impl MenuBar {
             0.7,
         )?;
         top += HEADING;
-        let list = rows(&state, now);
-        if list.is_empty() {
+        let mut list = rows(&state, now);
+        let (shown, more) = fit(feeds.len(), list.len(), room);
+        list.truncate(shown);
+        if list.is_empty() && more == 0 {
             let empty = if feeds.is_empty() {
                 text.calendar_not_set_up
             } else {
@@ -680,6 +713,22 @@ impl MenuBar {
                 0.6,
             )?;
             top += ROW;
+        }
+
+        if more > 0 {
+            label(
+                gfx,
+                layers,
+                geometry,
+                &text.calendar_more.replace("{}", &more.to_string()),
+                11.0,
+                false,
+                ink,
+                Some(inner),
+                (left + px(10.0), px(top + 2.0)),
+                0.6,
+            )?;
+            top += MORE;
         }
 
         // How the last sync went.
@@ -871,10 +920,25 @@ mod tests {
 
     #[test]
     fn height_follows_agenda_rows() {
-        let none = height_for(2, 0);
-        assert_eq!(height_for(2, 3) - none, 3.0 * ROW - EMPTY_ROW);
-        assert_eq!(height_for(2, 5) - height_for(2, 4), ROW);
-        assert!(height_for(0, 0) < none, "no calendars: no chips or status");
+        let none = height_for(2, 0, false);
+        assert_eq!(height_for(2, 3, false) - none, 3.0 * ROW - EMPTY_ROW);
+        assert_eq!(height_for(2, 5, false) - height_for(2, 4, false), ROW);
+        assert_eq!(height_for(2, 5, true) - height_for(2, 5, false), MORE);
+        assert!(
+            height_for(0, 0, false) < none,
+            "no calendars: no chips or status"
+        );
+    }
+
+    #[test]
+    fn rows_that_do_not_fit_the_screen_become_a_more_line() {
+        assert_eq!(fit(2, 3, 2000.0), (3, 0), "room for all");
+        let room = height_for(2, 5, true);
+        assert_eq!(fit(2, 20, room), (5, 15));
+        assert_eq!(fit(2, 20, room + ROW - 1.0), (5, 15));
+        assert!(height_for(2, 5, true) <= room);
+        assert_eq!(fit(0, 0, 100.0), (0, 0), "nothing to fit");
+        assert_eq!(fit(2, 4, 10.0), (0, 4), "no room at all: only the count");
     }
 
     #[test]

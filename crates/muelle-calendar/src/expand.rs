@@ -132,9 +132,12 @@ fn uid(component: &Component) -> Result<&str, Error> {
 fn latest_revisions(calendar: &Component) -> Result<Vec<&Component>, Error> {
     let mut latest: BTreeMap<(String, String), &Component> = BTreeMap::new();
     for event in calendar.children_named("VEVENT") {
-        let uid = uid(event)?.to_owned();
+        // An event with no UID or start cannot be placed: it goes alone,
+        // as the gadget dropped it, and the feed's other events stay.
+        let Ok(uid) = uid(event) else { continue };
+        let uid = uid.to_owned();
         if event.get("DTSTART").is_none() {
-            return Err(Error::Syntax("DTSTART"));
+            continue;
         }
         let rid = event
             .get("RECURRENCE-ID")
@@ -632,15 +635,20 @@ mod tests {
     }
 
     #[test]
-    fn blank_uid_or_missing_start_rejected() {
-        assert!(matches!(
-            one("UID: \r\nDTSTART:20260310T100000Z\r\n"),
-            Err(Error::Syntax(_))
-        ));
-        assert!(matches!(
-            one("UID:a\r\nSUMMARY:x\r\n"),
-            Err(Error::Syntax(_))
-        ));
+    fn blank_uid_or_missing_start_skips_only_that_event() {
+        // As the gadget: the bad event goes, the feed and its other events stay.
+        for bad in [
+            "UID: \r\nDTSTART:20260310T100000Z\r\n",
+            "UID:a\r\nSUMMARY:x\r\n",
+            "DTSTART:20260310T100000Z\r\n",
+        ] {
+            let events = one(&format!(
+                "{bad}END:VEVENT\r\nBEGIN:VEVENT\r\nUID:good\r\nDTSTART:20260311T100000Z\r\nSUMMARY:Good\r\n"
+            ))
+            .unwrap();
+            assert_eq!(events.len(), 1, "{bad:?}");
+            assert_eq!(events[0].title, "Good");
+        }
     }
 
     #[test]

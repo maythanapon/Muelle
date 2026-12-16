@@ -603,7 +603,7 @@ impl MenuBar {
                 self.draw_system_card(gfx, &content, geometry)?;
             } else if look.panel == Some(Island::Calendar) {
                 self.calendar = look.calendar.clone();
-                self.draw_calendar_card(gfx, &content, geometry)?;
+                self.draw_calendar_card(gfx, &content, geometry, look.calendar_room())?;
             } else {
                 self.sound = look.sound.clone();
                 self.draw_sound_card(gfx, &content, geometry)?;

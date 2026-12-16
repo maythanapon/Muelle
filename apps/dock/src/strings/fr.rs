@@ -85,6 +85,7 @@ pub(super) const TEXT: Strings = Strings {
     calendar_today: "Aujourd’hui",
     calendar_upcoming: "À venir",
     calendar_no_events: "Aucun événement",
+    calendar_more: "{} de plus",
     calendar_all_day: "Toute la journée",
     calendar_synced: "Synchronisé {}",
     calendar_sync_failed: "{} : échec de la synchronisation",

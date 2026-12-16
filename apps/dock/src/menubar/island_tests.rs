@@ -3091,7 +3091,8 @@ fn native_calendar_card_hangs_under_the_clock_with_42_days() -> Result<()> {
         bar.panel_span.left,
         bar.panel_span.right
     );
-    let expected = (calendar_card::calendar_card_height(&look.calendar) * look.scale).round();
+    let expected =
+        (calendar_card::calendar_card_height(&look.calendar, 2000.0) * look.scale).round();
     assert_eq!((look.panel_height() * look.scale).round(), expected);
     let days = bar
         .island_hits
@@ -3163,5 +3164,51 @@ fn native_calendar_card_without_feeds_shows_grid() -> Result<()> {
         .count();
     assert_eq!(days, 42);
     assert!(calendar_hit(&bar, |a| matches!(a, IslandAction::CalendarToggleFeed(_))).is_none());
+    Ok(())
+}
+
+#[test]
+#[ignore = "Hidden compositor fixture; synthetic calendar"]
+fn native_calendar_card_busy_day_stays_on_the_screen() -> Result<()> {
+    use anyhow::Context;
+    use chrono::{Duration, Utc};
+    use muelle_calendar::expand::{Event, Span};
+    let _queue = sta_queue()?;
+    let gfx = Gfx::new()?;
+    let mut snapshot = (*calendar_snapshot()).clone();
+    let now = Utc::now();
+    // More than any screen holds, whatever the display and its scale.
+    snapshot.events = (0..100)
+        .map(|n| Event {
+            id: format!("busy-{n}"),
+            feed: "google".into(),
+            title: format!("Busy {n}"),
+            span: Span::Timed {
+                start: now,
+                end: now + Duration::minutes(1),
+            },
+        })
+        .collect();
+    let mut bar = calendar_card_fixture(&gfx, Some(std::sync::Arc::new(snapshot)))?;
+    let today = chrono::Local::now().date_naive();
+    let (x, y) = calendar_hit(
+        &bar,
+        |a| matches!(a, IslandAction::CalendarDay(day) if *day == today),
+    )
+    .context("today's cell")?;
+    bar.click(&gfx, x, y)?;
+    assert_eq!(bar.calendar.selected, Some(today));
+    let (_, bottom) = bar
+        .island_hits
+        .iter()
+        .find(|hit| matches!(hit.action, IslandAction::OpenWindowsCalendar))
+        .map(|hit| (hit.bounds.1, hit.bounds.3))
+        .context("the last row")?;
+    let look = bar.look.clone().context("look")?;
+    let screen = (look.screen.bottom - look.screen.top) as f32;
+    assert!(
+        bottom <= screen,
+        "the card's last row is on screen: {bottom} > {screen}"
+    );
     Ok(())
 }

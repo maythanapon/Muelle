@@ -508,7 +508,9 @@ impl Look {
             Some(Island::Music) => self.player_height(),
             Some(Island::Volume) => sound::sound_card_height(&self.sound),
             Some(Island::System) => system_card::system_card_height(&self.system),
-            Some(Island::Calendar) => calendar_card::calendar_card_height(&self.calendar),
+            Some(Island::Calendar) => {
+                calendar_card::calendar_card_height(&self.calendar, self.calendar_room())
+            }
             Some(Island::Notice) => NOTICE_HEIGHT,
             Some(Island::Usage) => self.usage_content_height(),
             None => 0.0,

@@ -49,6 +49,7 @@ pub(super) const TEXT: Strings = Strings {
     calendar_today: "今天",
     calendar_upcoming: "即将到来",
     calendar_no_events: "没有日程",
+    calendar_more: "还有 {} 项",
     calendar_all_day: "全天",
     calendar_synced: "已同步 {}",
     calendar_sync_failed: "{}：同步失败",
