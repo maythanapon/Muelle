@@ -1320,7 +1320,7 @@ impl Gfx {
         bold: bool,
         ink: Ink,
     ) -> Result<LabelBrush> {
-        self.draw_text_brush(text, scale, font_size, bold, ink, None)
+        self.draw_text_brush(Face::Interface, text, scale, font_size, bold, ink, None)
     }
 
     /// Single line, elided to the available physical width.
@@ -1333,7 +1333,33 @@ impl Gfx {
         ink: Ink,
         max_width: f32,
     ) -> Result<LabelBrush> {
-        self.draw_text_brush(text, scale, font_size, bold, ink, Some(max_width))
+        self.draw_text_brush(
+            Face::Interface,
+            text,
+            scale,
+            font_size,
+            bold,
+            ink,
+            Some(max_width),
+        )
+    }
+
+    /// Text in `face`, elided to `max_width` physical pixels when given.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "A label needs its face, text, scale, size, weight, ink and width"
+    )]
+    pub fn face_brush(
+        &self,
+        face: Face,
+        text: &str,
+        scale: f32,
+        font_size: f32,
+        bold: bool,
+        ink: Ink,
+        max_width: Option<f32>,
+    ) -> Result<LabelBrush> {
+        self.draw_text_brush(face, text, scale, font_size, bold, ink, max_width)
     }
 
     fn single_line_layout(
@@ -1452,8 +1478,13 @@ impl Gfx {
         Ok(hit.textPosition + if is_trailing.as_bool() { hit.length } else { 0 })
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "A label needs its face, text, scale, size, weight, ink and width"
+    )]
     fn draw_text_brush(
         &self,
+        face: Face,
         text: &str,
         scale: f32,
         font_size: f32,
@@ -1478,7 +1509,7 @@ impl Gfx {
         // SAFETY: Strings and structures passed to each call remain alive for its duration.
         let (layout, metrics) = unsafe {
             let format = self.dwrite.CreateTextFormat(
-                text_font(),
+                face.family(),
                 None,
                 weight,
                 DWRITE_FONT_STYLE_NORMAL,
@@ -1882,6 +1913,24 @@ fn draw_image_in(
     Ok(())
 }
 
+/// The typeface of a label.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Face {
+    /// Muelle's interface font.
+    Interface,
+    /// The Calendar card's font, Leelawadee UI, which sets Thai as well as Latin.
+    Calendar,
+}
+
+impl Face {
+    fn family(self) -> windows::core::PCWSTR {
+        match self {
+            Self::Interface => text_font(),
+            Self::Calendar => w!("Leelawadee UI"),
+        }
+    }
+}
+
 /// The interface font: Segoe UI Variable on Windows 11, Segoe UI on
 /// Windows 10, which does not have it.
 fn text_font() -> windows::core::PCWSTR {
@@ -1911,6 +1960,22 @@ fn battery_fill_color(percent: u8, charging: bool, saver: bool, ink: Ink) -> D2D
 
 const fn rgb(r: f32, g: f32, b: f32, a: f32) -> D2D1_COLOR_F {
     D2D1_COLOR_F { r, g, b, a }
+}
+
+#[cfg(test)]
+mod face_tests {
+    use super::*;
+
+    fn name(face: Face) -> String {
+        // SAFETY: Every family is a static, nul-terminated literal.
+        unsafe { face.family().to_string() }.unwrap_or_default()
+    }
+
+    #[test]
+    fn the_calendar_face_is_leelawadee_ui_and_the_interface_keeps_segoe() {
+        assert_eq!(name(Face::Calendar), "Leelawadee UI");
+        assert!(name(Face::Interface).starts_with("Segoe UI"));
+    }
 }
 
 #[cfg(test)]

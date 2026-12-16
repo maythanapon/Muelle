@@ -8,7 +8,7 @@ use super::{
     paint::{add_rounded_box, add_visual, rgba},
 };
 use crate::{
-    gfx::{Gfx, Ink},
+    gfx::{Face, Gfx, Ink},
     strings,
 };
 use anyhow::Result;
@@ -330,10 +330,15 @@ fn label(
     (x, y): (f32, f32),
     opacity: f32,
 ) -> Result<(f32, f32)> {
-    let brush = match max_width {
-        Some(max) => gfx.text_brush_fitted(text, geometry.scale, size, bold, ink, max)?,
-        None => gfx.text_brush_sized(text, geometry.scale, size, bold, ink)?,
-    };
+    let brush = gfx.face_brush(
+        Face::Calendar,
+        text,
+        geometry.scale,
+        size,
+        bold,
+        ink,
+        max_width,
+    )?;
     add_visual(
         &gfx.compositor,
         layers,
@@ -408,7 +413,15 @@ impl MenuBar {
             format_date(month.year(), month.month(), 1, "MMMM"),
             month.year()
         );
-        let title = gfx.text_brush_sized(&title, geometry.scale, 14.0, true, ink)?;
+        let title = gfx.face_brush(
+            Face::Calendar,
+            &title,
+            geometry.scale,
+            14.0,
+            true,
+            ink,
+            None,
+        )?;
         let middle = px(top + HEADER / 2.0);
         add_visual(
             c,
@@ -420,8 +433,15 @@ impl MenuBar {
             title.height,
         )?;
         let arrow = px(26.0);
-        let today_label =
-            gfx.text_brush_sized(text.calendar_today, geometry.scale, 12.0, false, ink)?;
+        let today_label = gfx.face_brush(
+            Face::Calendar,
+            text.calendar_today,
+            geometry.scale,
+            12.0,
+            false,
+            ink,
+            None,
+        )?;
         let next_left = right - arrow;
         let today_width = today_label.width + px(14.0);
         let today_left = next_left - today_width - px(2.0);
@@ -478,8 +498,15 @@ impl MenuBar {
         let cell_width = inner / 7.0;
         for (index, day) in cells.iter().take(7).enumerate() {
             let name = format_date(day.year(), day.month(), day.day(), "ddd");
-            let brush =
-                gfx.text_brush_fitted(&name, geometry.scale, 10.5, false, ink, cell_width)?;
+            let brush = gfx.face_brush(
+                Face::Calendar,
+                &name,
+                geometry.scale,
+                10.5,
+                false,
+                ink,
+                Some(cell_width),
+            )?;
             add_visual(
                 c,
                 layers,
@@ -517,12 +544,14 @@ impl MenuBar {
                     Some(geometry.border()),
                 )?;
             }
-            let number = gfx.text_brush_sized(
+            let number = gfx.face_brush(
+                Face::Calendar,
                 &day.day().to_string(),
                 geometry.scale,
                 12.0,
                 is_today,
                 if is_today { Ink::Light } else { ink },
+                None,
             )?;
             add_visual(
                 c,
@@ -599,13 +628,14 @@ impl MenuBar {
                     },
                     None,
                 )?;
-                let name = gfx.text_brush_fitted(
+                let name = gfx.face_brush(
+                    Face::Calendar,
                     &feed.name,
                     geometry.scale,
                     11.0,
                     false,
                     ink,
-                    chip_width - px(26.0),
+                    Some(chip_width - px(26.0)),
                 )?;
                 add_visual(
                     c,
@@ -788,13 +818,14 @@ impl MenuBar {
                 .map(|glyph| gfx.glyph_brush(&[(glyph, 1.0)], geometry.scale * 0.6, ink))
                 .transpose()?;
             let icon_width = icon.as_ref().map_or(0.0, |icon| icon.width + px(4.0));
-            let words = gfx.text_brush_fitted(
+            let words = gfx.face_brush(
+                Face::Calendar,
                 name,
                 geometry.scale,
                 11.5,
                 false,
                 ink,
-                button_width - icon_width - px(12.0),
+                Some(button_width - icon_width - px(12.0)),
             )?;
             let start = (x + (button_width - icon_width - words.width) / 2.0).round();
             let opacity = if enabled { 0.9 } else { 0.4 };
@@ -884,6 +915,19 @@ impl MenuBar {
 mod tests {
     use super::*;
     use muelle_calendar::model::FeedStatus;
+
+    #[test]
+    fn every_card_label_is_set_in_the_calendar_face() {
+        let source = include_str!("calendar_card.rs");
+        let drawing = source.split("mod tests {").next().unwrap();
+        for interface in ["text_brush_sized(", "text_brush_fitted(", "text_brush("] {
+            assert!(
+                !drawing.contains(&format!(".{interface}")),
+                "the card draws {interface} in the interface face"
+            );
+        }
+        assert!(drawing.contains("Face::Calendar"));
+    }
 
     fn feed(name: &str, ok: bool, minutes_ago: i64, now: DateTime<Utc>) -> FeedView {
         FeedView {
