@@ -1,12 +1,10 @@
 //! The menu under the menu bar's circle, as macOS's Apple menu: this PC and
-//! its settings, recent apps, Force Quit, and sleeping, restarting, shutting
-//! down, locking and signing out.
+//! its settings, Force Quit, and sleeping, restarting and shutting down.
 //!
 //! Whatever can lose unsaved work asks first, with "No" selected.
 
 use std::{
     collections::HashSet,
-    env,
     sync::atomic::{AtomicBool, Ordering},
     thread,
 };
@@ -45,25 +43,17 @@ use super::{App, MENU_TITLE_CHARS, Outside, preferences::explorer_id, shorten};
 const ABOUT: u32 = 1;
 const WINDOWS_SETTINGS: u32 = 2;
 const MUELLE_SETTINGS: u32 = 3;
-const STORE: u32 = 4;
-const RECENT: u32 = 5;
 const FORCE_FRONT: u32 = 6;
 const FORCE: u32 = 7;
 const TASK_MANAGER: u32 = 8;
 const SLEEP: u32 = 9;
 const RESTART: u32 = 10;
 const SHUT_DOWN: u32 = 11;
-const LOCK: u32 = 12;
-const SIGN_OUT: u32 = 13;
 const SHUT_DOWN_LATER: u32 = 14;
 const CANCEL_SHUTDOWN: u32 = 15;
 /// In the second menu: one row per time Shut Down Later offers.
 const FIRST_TIME: u32 = 200;
-/// In the second menu: the folder of recent files, then one row per app.
-const RECENT_FILES: u32 = 99;
 const FIRST_APP: u32 = 100;
-/// Apps listed in Recent Items.
-const RECENT_SHOWN: usize = 10;
 /// Icon pixels asked for; the menu scales them to its rows.
 const ICON_PIXELS: u32 = 32;
 /// Space between the menu bar and the menu.
@@ -92,7 +82,6 @@ pub(crate) struct Request {
     shown: Vec<TrackedWindow>,
     /// The window in front.
     front: isize,
-    recent: Vec<String>,
     /// A scheduled shutdown's deadline, in seconds since the PC started.
     shutdown: Option<u64>,
 }
@@ -102,8 +91,6 @@ enum Act {
     Sleep,
     Restart,
     ShutDown,
-    Lock,
-    SignOut,
     ForceQuit(String, PreparedEndTask),
 }
 
@@ -112,10 +99,9 @@ impl Act {
     fn question(&self) -> Option<String> {
         let text = text();
         match self {
-            Self::Sleep | Self::Lock => None,
+            Self::Sleep => None,
             Self::Restart => Some(text.system_ask_restart.into()),
             Self::ShutDown => Some(text.system_ask_shut_down.into()),
-            Self::SignOut => Some(text.system_ask_sign_out.into()),
             Self::ForceQuit(name, _) => Some(text.system_ask_force_quit.replace("{app}", name)),
         }
     }
@@ -125,8 +111,6 @@ impl Act {
             Self::Sleep => session::sleep(),
             Self::Restart => session::restart(),
             Self::ShutDown => session::shut_down(),
-            Self::Lock => session::lock(),
-            Self::SignOut => session::sign_out(),
             Self::ForceQuit(_, target) => {
                 if let Err(error) = target.terminate() {
                     muelle_shell::log::line(&format!("forzar salida: {error}"));
@@ -233,16 +217,13 @@ fn label(name: &str) -> String {
     shorten(name, MENU_TITLE_CHARS).replace('&', "&&")
 }
 
-fn main_items(front: Option<&str>, user: &str, shutdown: Option<u64>) -> Vec<MenuItem> {
+fn main_items(front: Option<&str>, shutdown: Option<u64>) -> Vec<MenuItem> {
     let text = text();
     let mut items = vec![
         MenuItem::action(ABOUT, text.system_about),
         MenuItem::Separator,
         MenuItem::action(WINDOWS_SETTINGS, text.system_windows_settings),
         MenuItem::action(MUELLE_SETTINGS, text.system_muelle_settings),
-        MenuItem::action(STORE, text.system_store),
-        MenuItem::Separator,
-        MenuItem::action(RECENT, text.system_recent),
         MenuItem::Separator,
     ];
     if let Some(name) = front {
@@ -269,13 +250,6 @@ fn main_items(front: Option<&str>, user: &str, shutdown: Option<u64>) -> Vec<Men
             ),
             None => MenuItem::action(SHUT_DOWN_LATER, text.shutdown_later),
         },
-        MenuItem::Separator,
-        MenuItem::action(LOCK, text.system_lock),
-        MenuItem::action(
-            SIGN_OUT,
-            text.system_sign_out
-                .replace("{user}", &user.replace('&', "&&")),
-        ),
     ]);
     items
 }
@@ -309,7 +283,6 @@ pub(crate) fn show(request: Request, owner: HWND) -> Option<Outside> {
         windows,
         shown,
         front,
-        recent,
         shutdown,
     } = request;
     let below = |items: &[MenuItem]| match spring {
@@ -325,10 +298,9 @@ pub(crate) fn show(request: Request, owner: HWND) -> Option<Outside> {
             let target = PreparedEndTask::capture(&app.id, &app.windows, &peers)?;
             Some((describe(&app.id).0, target))
         });
-    let user = env::var("USERNAME").unwrap_or_default();
     let front_name = front_target.as_ref().map(|(name, _)| name.as_str());
     let open = |id: &str| Some(Outside::Open(id.to_owned()));
-    match below(&main_items(front_name, &user, shutdown))? {
+    match below(&main_items(front_name, shutdown))? {
         ABOUT => return open("ms-settings:about"),
         WINDOWS_SETTINGS => return open("ms-settings:"),
         MUELLE_SETTINGS => {
@@ -337,28 +309,7 @@ pub(crate) fn show(request: Request, owner: HWND) -> Option<Outside> {
                 point: anchor,
             });
         }
-        STORE => return open("ms-windows-store:"),
         TASK_MANAGER => return open("taskmgr.exe"),
-        RECENT => {
-            let text = text();
-            let mut items = vec![MenuItem::Header(text.system_recent.replace('…', ""))];
-            if recent.is_empty() {
-                items.push(disabled(FIRST_APP, text.system_no_recent.into()));
-            }
-            for (index, id) in recent.iter().enumerate() {
-                let (name, icon) = describe(id);
-                items.push(app_row(index, &name, icon, true));
-            }
-            items.push(MenuItem::Separator);
-            items.push(MenuItem::action(RECENT_FILES, text.system_recent_files));
-            return match below(&items)? {
-                RECENT_FILES => open("shell:recent"),
-                command => {
-                    let id = recent.get(command.checked_sub(FIRST_APP)? as usize)?;
-                    open(id)
-                }
-            };
-        }
         FORCE_FRONT => {
             let (name, target) = front_target.take()?;
             Act::ForceQuit(name, target).perform();
@@ -408,8 +359,6 @@ pub(crate) fn show(request: Request, owner: HWND) -> Option<Outside> {
             crate::shutdown_later::schedule(choices.get(index)?.deadline);
         }
         CANCEL_SHUTDOWN => crate::shutdown_later::cancel(),
-        LOCK => Act::Lock.perform(),
-        SIGN_OUT => Act::SignOut.perform(),
         _ => {}
     }
     None
@@ -441,27 +390,13 @@ impl App {
         let front = tracker::foreground_window();
         // Other desktops too: an app is ended with all of its windows.
         let windows = self.tracker.list_with_workspaces(true);
-        let recent = self
-            .roster
-            .recent()
-            .iter()
-            .take(RECENT_SHOWN)
-            .cloned()
-            .collect();
         let spring = self
             .menubar
             .as_mut()
             .and_then(|bar| bar.bar_at(button).system_menu_origin())
             .filter(|_| system::animations_enabled());
         self.menu_open = true;
-        if let Err(error) = self.render() {
-            // No menu will open, so nothing else would clear `menu_open`, and
-            // the dock would ignore every click until it restarted.
-            if let Err(cleanup) = self.system_menu_closed() {
-                muelle_shell::log::line(&format!("menú del sistema no abierto: {cleanup:#}"));
-            }
-            return Err(error);
-        }
+        self.render()?;
         Ok(Some(Outside::SystemMenu(Request {
             gfx: self.gfx.clone(),
             anchor: POINT {
@@ -473,7 +408,6 @@ impl App {
             windows,
             shown: self.windows.clone(),
             front,
-            recent,
             shutdown: self.menubar.as_ref().and_then(|bar| bar.shutdown_at()),
         })))
     }
@@ -486,15 +420,11 @@ impl App {
         }
     }
 
-    /// Settles the dock even when a bar cannot redraw its circle: skipping
-    /// `after_menu` would leave `menu_open` set and the dock deaf to clicks.
     pub(super) fn system_menu_closed(&mut self) -> Result<()> {
-        let circle = match &mut self.menubar {
-            Some(bar) => bar.each_bar(|bar| bar.set_system_menu(&self.gfx, false)),
-            None => Ok(()),
-        };
-        let settled = self.after_menu();
-        circle.and(settled)
+        if let Some(bar) = &mut self.menubar {
+            bar.each_bar(|bar| bar.set_system_menu(&self.gfx, false))?;
+        }
+        self.after_menu()
     }
 }
 
@@ -539,8 +469,7 @@ mod tests {
     #[test]
     fn only_what_loses_work_asks_first() {
         assert!(Act::Sleep.question().is_none());
-        assert!(Act::Lock.question().is_none());
-        for act in [Act::Restart, Act::ShutDown, Act::SignOut] {
+        for act in [Act::Restart, Act::ShutDown] {
             assert!(act.question().is_some_and(|asked| !asked.is_empty()));
         }
     }
@@ -548,7 +477,7 @@ mod tests {
     #[test]
     fn the_menu_names_the_app_in_front_only_when_it_can_be_ended() {
         let commands = |front| -> Vec<u32> {
-            main_items(front, "Ana", None)
+            main_items(front, None)
                 .iter()
                 .filter_map(|item| match item {
                     MenuItem::Action { command, .. } => Some(*command),
@@ -559,8 +488,11 @@ mod tests {
         assert!(commands(Some("Notes")).contains(&FORCE_FRONT));
         let without = commands(None);
         assert!(!without.contains(&FORCE_FRONT));
-        for wanted in [FORCE, SLEEP, RESTART, SHUT_DOWN, LOCK, SIGN_OUT] {
+        for wanted in [FORCE, SLEEP, RESTART, SHUT_DOWN] {
             assert!(without.contains(&wanted));
+        }
+        for removed in [4u32, 5, 12, 13] {
+            assert!(!without.contains(&removed));
         }
         assert_eq!(label("A & B"), "A && B");
     }
@@ -568,7 +500,7 @@ mod tests {
     #[test]
     fn shutting_down_later_is_offered_until_one_is_pending_then_cancel() {
         let commands = |pending| -> Vec<u32> {
-            main_items(None, "Ana", pending)
+            main_items(None, pending)
                 .iter()
                 .filter_map(|item| match item {
                     MenuItem::Action { command, .. } => Some(*command),

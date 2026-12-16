@@ -12,9 +12,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VIRTUAL_KEY, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GWL_EXSTYLE, GetWindowLongW, GetWindowThreadProcessId, HWND_TOPMOST,
-    IsWindowVisible, PostMessageW, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SetWindowPos, WS_EX_TOPMOST,
+    BeginDeferWindowPos, DeferWindowPos, EndDeferWindowPos, EnumWindows, GWL_EXSTYLE,
+    GetWindowLongW, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SetWindowPos, WS_EX_TOPMOST,
 };
 use windows::core::{BOOL, PWSTR};
 
@@ -100,26 +100,110 @@ fn user_name() -> String {
     }
 }
 
-/// Puts the dock and the menu bar back above the launcher, as Launchpad leaves
-/// them on screen.
-pub(super) fn raise(dock: u32) {
-    unsafe extern "system" fn above(window: HWND, dock: LPARAM) -> BOOL {
-        // SAFETY: Queries and a queued change of order; nothing waits on the
-        // other process.
+/// Whether `launcher` (and optional `mirror` behind it) must be repositioned
+/// to stay strictly below the lowest visible topmost Dock window.
+/// Positions are top-to-bottom indices from `EnumWindows` (smaller = higher).
+fn needs_reordering(
+    lowest_dock: Option<usize>,
+    launcher: Option<usize>,
+    mirror: Option<usize>,
+    has_mirror: bool,
+) -> bool {
+    let Some(dock_pos) = lowest_dock else {
+        return false;
+    };
+    let launcher_below_dock = launcher.is_some_and(|pos| pos > dock_pos);
+    let mirror_below_launcher = !has_mirror
+        || match (launcher, mirror) {
+            (Some(launcher_pos), Some(mirror_pos)) => mirror_pos > launcher_pos,
+            _ => false,
+        };
+    !(launcher_below_dock && mirror_below_launcher)
+}
+
+/// Keeps the launcher (and its wallpaper mirror) directly behind the Dock's
+/// lowest visible topmost window, without touching or reversing the Dock's own
+/// internal Z-order (for example weather/clock cards above the Dock glass,
+/// issue #242).
+pub(super) fn place_below_dock(dock: u32, launcher: HWND, mirror: Option<HWND>) {
+    struct Scan {
+        dock: u32,
+        launcher: HWND,
+        mirror: Option<HWND>,
+        index: usize,
+        launcher_pos: Option<usize>,
+        mirror_pos: Option<usize>,
+        lowest_dock: Option<(usize, HWND)>,
+    }
+
+    unsafe extern "system" fn inspect(window: HWND, param: LPARAM) -> BOOL {
+        // SAFETY: `param` points to `scan` for the duration of `EnumWindows`.
+        let scan = unsafe { &mut *(param.0 as *mut Scan) };
+        let pos = scan.index;
+        scan.index += 1;
+        if window == scan.launcher {
+            scan.launcher_pos = Some(pos);
+            return true.into();
+        }
+        if scan.mirror == Some(window) {
+            scan.mirror_pos = Some(pos);
+            return true.into();
+        }
+        // SAFETY: Read-only Win32 queries on an enumerated window handle.
         unsafe {
             let mut process = 0;
             GetWindowThreadProcessId(window, Some(&mut process));
             let topmost = GetWindowLongW(window, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0;
-            if process == dock.0 as u32 && topmost && IsWindowVisible(window).as_bool() {
-                let flags = SWP_ASYNCWINDOWPOS | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE;
-                let _ = SetWindowPos(window, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
+            if process == scan.dock && topmost && IsWindowVisible(window).as_bool() {
+                scan.lowest_dock = Some((pos, window));
             }
         }
         true.into()
     }
-    // SAFETY: The callback only reads the number passed to it.
+
+    let mut scan = Scan {
+        dock,
+        launcher,
+        mirror,
+        index: 0,
+        launcher_pos: None,
+        mirror_pos: None,
+        lowest_dock: None,
+    };
+    // SAFETY: `scan` lives until `EnumWindows` returns synchronously.
     unsafe {
-        let _ = EnumWindows(Some(above), LPARAM(dock as isize));
+        let _ = EnumWindows(Some(inspect), LPARAM((&raw mut scan) as isize));
+    }
+    let Some((dock_pos, anchor)) = scan.lowest_dock else {
+        return;
+    };
+    if !needs_reordering(
+        Some(dock_pos),
+        scan.launcher_pos,
+        scan.mirror_pos,
+        mirror.is_some(),
+    ) {
+        return;
+    }
+    let flags = SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE;
+    let count = if mirror.is_some() { 2 } else { 1 };
+    // SAFETY: `launcher` and `mirror` belong to this UI thread; moving them
+    // directly behind `anchor` keeps them in the topmost band while leaving
+    // every Dock window untouched in its exact relative Z-order.
+    unsafe {
+        let deferred = BeginDeferWindowPos(count)
+            .and_then(|hdwp| DeferWindowPos(hdwp, launcher, Some(anchor), 0, 0, 0, 0, flags))
+            .and_then(|hdwp| match mirror {
+                Some(behind) => DeferWindowPos(hdwp, behind, Some(launcher), 0, 0, 0, 0, flags),
+                None => Ok(hdwp),
+            })
+            .and_then(|hdwp| EndDeferWindowPos(hdwp));
+        if deferred.is_err() {
+            let _ = SetWindowPos(launcher, Some(anchor), 0, 0, 0, 0, flags);
+            if let Some(behind) = mirror {
+                let _ = SetWindowPos(behind, Some(launcher), 0, 0, 0, 0, flags);
+            }
+        }
     }
 }
 
@@ -598,5 +682,121 @@ impl App {
             Choice::AccountSettings => return Action::Open("ms-settings:yourinfo".into()),
         };
         Action::Session(power)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::System::Threading::GetCurrentProcessId;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DestroyWindow, HWND_TOPMOST, RegisterClassW,
+        SW_SHOWNOACTIVATE, ShowWindow, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+    };
+    use windows::core::w;
+
+    #[test]
+    fn needs_reordering_skips_work_when_launcher_and_mirror_are_already_below_dock() {
+        assert!(!needs_reordering(None, Some(0), Some(1), true));
+        assert!(!needs_reordering(Some(2), Some(3), None, false));
+        assert!(!needs_reordering(Some(2), Some(3), Some(4), true));
+        // Launcher above Dock, or mirror above launcher, requires reordering.
+        assert!(needs_reordering(Some(2), Some(1), Some(4), true));
+        assert!(needs_reordering(Some(2), Some(3), Some(2), true));
+        assert!(needs_reordering(Some(2), Some(3), None, true));
+    }
+
+    #[test]
+    fn place_below_dock_preserves_dock_card_z_order_across_repeated_calls()
+    -> windows::core::Result<()> {
+        unsafe extern "system" fn proc(
+            hwnd: HWND,
+            msg: u32,
+            wparam: WPARAM,
+            lparam: LPARAM,
+        ) -> windows::Win32::Foundation::LRESULT {
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+
+        let class = w!("MuelleLaunchZOrderTest");
+        // SAFETY: Test-local off-screen 1x1 topmost windows destroyed before returning.
+        let (card, dock_visual, launcher, mirror) = unsafe {
+            let instance = GetModuleHandleW(None)?;
+            RegisterClassW(&WNDCLASSW {
+                lpfnWndProc: Some(proc),
+                hInstance: instance.into(),
+                lpszClassName: class,
+                ..Default::default()
+            });
+            let style = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+            let make = || {
+                let hwnd = CreateWindowExW(
+                    style,
+                    class,
+                    None,
+                    WS_POPUP,
+                    -32_000,
+                    -32_000,
+                    1,
+                    1,
+                    None,
+                    None,
+                    Some(instance.into()),
+                    None,
+                )?;
+                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                Ok::<HWND, windows::core::Error>(hwnd)
+            };
+            let dock_visual = make()?;
+            let card = make()?;
+            let launcher = make()?;
+            let mirror = make()?;
+            // Initial stack: launcher > mirror > card > dock_visual.
+            let flags = SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE;
+            let _ = SetWindowPos(dock_visual, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
+            let _ = SetWindowPos(card, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
+            let _ = SetWindowPos(mirror, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
+            let _ = SetWindowPos(launcher, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
+            (card, dock_visual, launcher, mirror)
+        };
+
+        let pid = unsafe { GetCurrentProcessId() };
+        // Repeat 13 times (same parity as 1 initial + 12 timer ticks).
+        for _ in 0..13 {
+            place_below_dock(pid, launcher, Some(mirror));
+        }
+
+        let order = {
+            struct Collector {
+                targets: [HWND; 4],
+                seen: Vec<HWND>,
+            }
+            unsafe extern "system" fn collect(hwnd: HWND, param: LPARAM) -> BOOL {
+                let state = unsafe { &mut *(param.0 as *mut Collector) };
+                if state.targets.contains(&hwnd) {
+                    state.seen.push(hwnd);
+                }
+                true.into()
+            }
+            let mut state = Collector {
+                targets: [card, dock_visual, launcher, mirror],
+                seen: Vec::with_capacity(4),
+            };
+            unsafe {
+                let _ = EnumWindows(Some(collect), LPARAM((&raw mut state) as isize));
+            }
+            state.seen
+        };
+
+        unsafe {
+            let _ = DestroyWindow(mirror);
+            let _ = DestroyWindow(launcher);
+            let _ = DestroyWindow(card);
+            let _ = DestroyWindow(dock_visual);
+        }
+
+        assert_eq!(order, vec![card, dock_visual, launcher, mirror]);
+        Ok(())
     }
 }

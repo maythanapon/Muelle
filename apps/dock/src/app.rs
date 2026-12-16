@@ -949,6 +949,9 @@ pub(crate) struct App {
     assets_for: Option<(f32, crate::appearance::Look, u32, DockEdge)>,
     /// The tiles the assets were drawn with (`StageKey::tiles`).
     tiles_for: Option<IconTiles>,
+    /// Measured icon artwork bounds/palette per `(id, variant)` so resizing or
+    /// re-styling enclosed tiles never re-scans source pixels on the UI thread.
+    glyphs: HashMap<(String, &'static str), Option<crate::tiles::Glyph>>,
     placeholder: Option<CompositionSurfaceBrush>,
     remove_label: Option<LabelBrush>,
     config: Config,

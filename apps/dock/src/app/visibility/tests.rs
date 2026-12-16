@@ -100,6 +100,7 @@ impl Fixture {
             assets: HashMap::new(),
             assets_for: None,
             tiles_for: None,
+            glyphs: HashMap::new(),
             placeholder: None,
             remove_label: None,
             config,
@@ -153,6 +154,7 @@ impl Fixture {
             mascot: None,
             companion: super::super::companion::State::default(),
             weather: super::super::weather::State::default(),
+            calendar: super::super::calendar::State::default(),
             clock: super::super::clock::State::default(),
             // Initial registration notifications establish the baseline after
             // the queue starts, without playing a startup charging/saver act.

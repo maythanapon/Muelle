@@ -322,7 +322,7 @@ impl App {
             || self.stage.as_ref().map_or(1.0, |stage| stage.scale),
             |monitor| monitor.scale,
         );
-        let icon_px = self.config.icon_size as f32 * scale;
+        let icon_px = self.config.effective_icon_size() as f32 * scale;
         Some(FlightTarget {
             slot: edge_fallback_slot(screen, self.position_on(screen), icon_px, aspect),
             behind: bar,

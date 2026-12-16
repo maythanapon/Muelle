@@ -1437,12 +1437,12 @@ fn show(window: HWND, launcher: bool) {
 /// Puts the dock back above the launcher, now and for a moment afterwards: a
 /// dock that was hidden slides in only once the launcher is in front.
 fn keep_below_dock(window: HWND) {
-    let dock = with_app(|app| {
+    let target = with_app(|app| {
         app.raises = RAISE_TIMES;
-        app.dock
+        (app.dock, app.mirror.as_ref().map(Mirror::hwnd))
     });
-    if let Some(dock) = dock {
-        launch::raise(dock);
+    if let Some((dock, mirror)) = target {
+        launch::place_below_dock(dock, window, mirror);
         // SAFETY: A timer on our own window.
         unsafe {
             SetTimer(Some(window), RAISE_TIMER, RAISE_EVERY_MS, None);
@@ -1864,11 +1864,11 @@ fn handle(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<
             Action::Redraw
         })?,
         WM_TIMER if wparam.0 == RAISE_TIMER => {
-            let (dock, left) = with_app(|app| {
+            let (dock, mirror, left) = with_app(|app| {
                 app.raises = app.raises.saturating_sub(1);
-                (app.dock, app.raises)
+                (app.dock, app.mirror.as_ref().map(Mirror::hwnd), app.raises)
             })?;
-            launch::raise(dock);
+            launch::place_below_dock(dock, window, mirror);
             if left == 0 {
                 // SAFETY: Our own timer.
                 unsafe {

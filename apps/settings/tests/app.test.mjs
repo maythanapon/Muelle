@@ -1821,3 +1821,51 @@ test("sliders render the tactile pill track, ticks, vertical handle, and safe ed
     assert.ok(html.includes('<output class="slider-value" aria-hidden="true">8</output>'));
   } finally { cleanupSearch(); }
 });
+
+test("enclosed tile icon scale shows only for squircle styles outside compact spacing and resets cleanly", async () => {
+  for (const [iconTiles, iconTileStyle, dockDensity, expectedOpen] of [
+    [false, "light", "normal", false],
+    [false, "light", "spacious", false],
+    [true, "light", "compact", false],
+    [true, "dark", "compact", false],
+    [true, "tinted", "compact", false],
+    [true, "light", "normal", true],
+    [true, "dark", "normal", true],
+    [true, "tinted", "spacious", true],
+  ]) {
+    const view = fixture("dock", { iconTiles, iconTileStyle, dockDensity, iconTileScale: 100 });
+    const cleanup = await view.mount();
+    const scaleRow = () => [...elements(view.body())].find((node) => node.props.label === texts.en.iconTileScale && "open" in node.props);
+    try {
+      assert.equal(scaleRow().props.open, expectedOpen, `${iconTiles}/${iconTileStyle}/${dockDensity}`);
+    } finally { cleanup(); }
+  }
+
+  const view = fixture("dock", { iconTiles: true, iconTileStyle: "light", dockDensity: "normal", iconTileScale: 100 });
+  const cleanup = await view.mount();
+  const scaleRow = () => [...elements(view.body())].find((node) => node.props.label === texts.en.iconTileScale && "open" in node.props);
+  const resetButton = () => [...elements(view.body())].find((node) => node.type === "button" && node.props.children === texts.en.iconTileScaleReset);
+  try {
+    assert.equal(resetButton().props.disabled, true);
+    view.change(texts.en.iconTileScale, 115);
+    view.fire(32); await settle();
+    assert.deepEqual(view.calls, [{ iconTileScale: 115 }]);
+    assert.equal(resetButton().props.disabled, false);
+
+    // Switching to Compact hides the control without clearing the saved scale.
+    view.change(texts.en.dockDensity, "compact");
+    view.fire(32); await settle();
+    assert.equal(scaleRow().props.open, false);
+    assert.deepEqual(view.calls.at(-1), { dockDensity: "compact" });
+
+    // Returning to Spacious shows the saved 115% and lets Reset restore 100%.
+    view.change(texts.en.dockDensity, "spacious");
+    view.fire(32); await settle();
+    assert.equal(scaleRow().props.open, true);
+    assert.equal(resetButton().props.disabled, false);
+    resetButton().props.onClick();
+    view.fire(32); await settle();
+    assert.deepEqual(view.calls.at(-1), { iconTileScale: 100 });
+    assert.equal(resetButton().props.disabled, true);
+  } finally { cleanup(); }
+});

@@ -632,6 +632,23 @@ input:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
+.slider-with-reset {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.slider-with-reset .slider {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+}
+
+.slider-with-reset .push {
+  flex: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .slider-track,
   .slider-fill,

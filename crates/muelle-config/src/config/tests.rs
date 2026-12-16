@@ -412,6 +412,78 @@ fn max_scale_should_be_one_when_magnification_is_off() {
 }
 
 #[test]
+fn icon_tile_scale_applies_only_to_enclosed_icons_outside_compact_density() {
+    let mut config = Config {
+        icon_size: 48,
+        icon_tiles: true,
+        icon_tile_style: IconTileStyle::Light,
+        dock_density: DockDensity::Normal,
+        icon_tile_scale: 120,
+        ..Config::default()
+    };
+    assert!(config.icon_tile_scale_active());
+    assert_eq!(config.effective_icon_size(), 58);
+
+    config.dock_density = DockDensity::Spacious;
+    config.icon_tile_style = IconTileStyle::Dark;
+    assert!(config.icon_tile_scale_active());
+    assert_eq!(config.effective_icon_size(), 58);
+
+    config.icon_tile_style = IconTileStyle::Tinted;
+    assert!(config.icon_tile_scale_active());
+    assert_eq!(config.effective_icon_size(), 58);
+
+    // Compact mode excludes the scale while keeping the saved preference.
+    config.dock_density = DockDensity::Compact;
+    assert!(!config.icon_tile_scale_active());
+    assert_eq!(config.effective_icon_size(), 48);
+    assert_eq!(config.icon_tile_scale, 120);
+
+    // Original icons exclude the scale in Normal and Spacious too.
+    config.dock_density = DockDensity::Spacious;
+    config.icon_tiles = false;
+    assert!(!config.icon_tile_scale_active());
+    assert_eq!(config.effective_icon_size(), 48);
+    assert_eq!(config.icon_tile_scale, 120);
+}
+
+#[test]
+fn icon_tile_scale_clamps_and_never_shrinks_magnification_below_one() {
+    let low = Config {
+        icon_size: 24,
+        icon_tiles: true,
+        dock_density: DockDensity::Normal,
+        icon_tile_scale: 10,
+        ..Config::default()
+    }
+    .sanitized();
+    assert_eq!(low.icon_tile_scale, ICON_TILE_SCALE_RANGE.0);
+    assert_eq!(low.effective_icon_size(), ICON_SIZE_RANGE.0);
+
+    let high = Config {
+        icon_size: 88,
+        icon_tiles: true,
+        dock_density: DockDensity::Spacious,
+        icon_tile_scale: 300,
+        magnification: true,
+        magnified_size: 90,
+        ..Config::default()
+    }
+    .sanitized();
+    assert_eq!(high.icon_tile_scale, ICON_TILE_SCALE_RANGE.1);
+    assert_eq!(high.effective_icon_size(), ICON_SIZE_RANGE.1);
+    assert_eq!(high.max_scale(), 1.0);
+}
+
+#[test]
+fn missing_icon_tile_scale_in_old_config_defaults_to_100() -> Result<(), serde_json::Error> {
+    let config: Config = serde_json::from_str(r#"{"iconTiles":true}"#)?;
+    assert_eq!(config.icon_tile_scale, DEFAULT_ICON_TILE_SCALE);
+    assert_eq!(config.effective_icon_size(), config.icon_size);
+    Ok(())
+}
+
+#[test]
 fn genie_should_be_on_by_default() {
     assert!(Config::default().genie);
     assert_eq!(Config::default().genie_speed, GenieSpeed::Fast);

@@ -160,6 +160,8 @@ export interface Config {
   /** Tiles chosen by hand from an icon's menu: `#rrggbb`, or `none` to keep
    * that icon as it is. Keyed by the Dock item's id. */
   iconTileColors?: Record<string, string>;
+  /** Percentage scale for enclosed squircle Dock icons outside Compact spacing (#236). */
+  iconTileScale?: number;
   dockAutoHideSpeed: DockAutoHideSpeed;
   showStart: boolean;
   /** A tap of the Windows key opens Start on the display with the pointer. */
@@ -271,6 +273,7 @@ export interface Config {
 }
 
 export const ICON_SIZE = { min: 24, max: 96 } as const;
+export const ICON_TILE_SCALE = { min: 75, max: 125, default: 100 } as const;
 export const DOCK_EDGE_GAP = { min: 0, max: 32 } as const;
 export const DOCK_WINDOW_GAP = { min: 0, max: 32 } as const;
 export const USAGE_SPACING = { min: 0, max: 48 } as const;

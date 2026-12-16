@@ -116,6 +116,14 @@ impl DesktopCorner {
         Ok(())
     }
 
+    /// Live window and bounds when currently visible, for atomic Z-order placement.
+    pub fn visible_placement(&self) -> Option<(HWND, RECT)> {
+        self.visible
+            .then_some(self.rect)
+            .flatten()
+            .map(|rect| (self.hwnd, rect))
+    }
+
     /// Keeps the corner above sibling topmost windows after dock placement.
     pub fn raise(&self) {
         if !self.visible {

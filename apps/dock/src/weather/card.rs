@@ -123,6 +123,7 @@ pub struct Card {
 impl Card {
     pub fn new(gfx: &Gfx, key: Key, model: &dyn Face) -> Result<Self> {
         let root = surface(gfx, key, model)?;
+        apply_crop(&root, key)?;
         let visible = key
             .visible_bounds()
             .ok_or_else(|| anyhow::anyhow!("weather outside monitor"))?;
@@ -143,7 +144,6 @@ impl Card {
         };
         let view = Self { hwnd, target, key };
         view.target.SetRoot(&root)?;
-        view.crop(key)?;
         view.caption(key, model)?;
         // Appears with the Dock while startup keeps it out of view.
         crate::app::startup_cloak(hwnd);
@@ -156,10 +156,11 @@ impl Card {
 
     pub fn update(&mut self, gfx: &Gfx, key: Key, model: &dyn Face) -> Result<()> {
         if !self.key.same_surface(key) {
+            let next = surface(gfx, key, model)?;
+            apply_crop(&next, key)?;
             let previous = self.target.Root()?.cast()?;
-            self.target.SetRoot(&surface(gfx, key, model)?)?;
+            self.target.SetRoot(&next)?;
             super::close_tree(&previous);
-            self.crop(key)?;
         }
         if self.key.revision != key.revision
             || self.key.language != key.language
@@ -195,16 +196,8 @@ impl Card {
         Ok(())
     }
     fn crop(&self, key: Key) -> Result<()> {
-        let visible = key
-            .visible_bounds()
-            .ok_or_else(|| anyhow::anyhow!("weather outside monitor"))?;
-        let full = key.placement.bounds;
-        self.target.Root()?.SetOffset(Vector3::new(
-            (full.left - visible.left) as f32,
-            (full.top - visible.top) as f32,
-            0.0,
-        ))?;
-        Ok(())
+        let root: ContainerVisual = self.target.Root()?.cast()?;
+        apply_crop(&root, key)
     }
     fn caption(&self, key: Key, model: &dyn Face) -> Result<()> {
         unsafe {
@@ -377,6 +370,19 @@ fn sky_tile(gfx: &Gfx, model: &Model, root: &ContainerVisual, size: Vector2) -> 
     sky.SetBrush(&tint)?;
     root.Children()?.InsertAtTop(&sky)?;
     Ok(Ink::Light)
+}
+
+fn apply_crop(root: &ContainerVisual, key: Key) -> Result<()> {
+    let visible = key
+        .visible_bounds()
+        .ok_or_else(|| anyhow::anyhow!("weather outside monitor"))?;
+    let full = key.placement.bounds;
+    root.SetOffset(Vector3::new(
+        (full.left - visible.left) as f32,
+        (full.top - visible.top) as f32,
+        0.0,
+    ))?;
+    Ok(())
 }
 
 fn surface(gfx: &Gfx, key: Key, model: &dyn Face) -> Result<ContainerVisual> {

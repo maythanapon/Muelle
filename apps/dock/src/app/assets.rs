@@ -26,8 +26,21 @@ impl App {
         // Names kept while their icons are drawn again on other tiles.
         let mut kept = std::collections::HashMap::new();
         if self.assets_for != Some((scale, look, wanted, edge)) {
-            self.assets.clear();
-            self.remove_label = None;
+            let labels_valid =
+                self.assets_for
+                    .is_some_and(|(prev_scale, prev_look, _, prev_edge)| {
+                        prev_scale == scale && prev_look.light == light && prev_edge == edge
+                    });
+            if labels_valid {
+                for (id, asset) in self.assets.drain() {
+                    if asset.drawn_for.is_empty() && window_of(&id).is_none() {
+                        kept.insert(id, (asset.label, asset.label_text));
+                    }
+                }
+            } else {
+                self.assets.clear();
+                self.remove_label = None;
+            }
             self.placeholder = None;
             self.assets_for = Some((scale, look, wanted, edge));
             self.tiles_for = tiles;
@@ -187,7 +200,15 @@ impl App {
                 .and_then(|visual| {
                     let image = visual.unbadged.as_ref().unwrap_or(&visual.icon);
                     let side = wanted.min(image.width);
-                    let tiled = tiled_icon(&self.config, id, image, side);
+                    let glyph = if self.config.icon_tiles {
+                        *self
+                            .glyphs
+                            .entry((id.clone(), variant))
+                            .or_insert_with(|| crate::tiles::Glyph::measure(image))
+                    } else {
+                        None
+                    };
+                    let tiled = tiled_icon(&self.config, id, image, glyph, side);
                     self.gfx
                         .icon_brush(tiled.as_ref().unwrap_or(image), side)
                         .inspect_err(|error| eprintln!("muelle: icono de `{id}`: {error:#}"))
@@ -215,6 +236,8 @@ impl App {
         }
         self.assets
             .retain(|id, _| entries.iter().any(|entry| entry.id.as_ref() == Some(id)));
+        self.glyphs
+            .retain(|(id, _), _| entries.iter().any(|entry| entry.id.as_ref() == Some(id)));
         let windows = &self.windows;
         let explorer = explorer_id();
         // The apps in groups keep their icons: their group's tile and its
@@ -245,6 +268,7 @@ impl App {
         }
         for id in &loaded {
             self.assets.remove(id);
+            self.glyphs.retain(|(key_id, _), _| key_id != id);
             self.names.remove(id);
         }
         // A group's tile and label show its apps' icons and names.
@@ -307,6 +331,7 @@ fn tiled_icon(
     config: &muelle_config::Config,
     id: &str,
     image: &IconImage,
+    glyph: Option<crate::tiles::Glyph>,
     side: u32,
 ) -> Option<IconImage> {
     if !config.icon_tiles {
@@ -317,7 +342,7 @@ fn tiled_icon(
         Some(IconPlate::Color(color)) => Some(color),
         None => None,
     };
-    let glyph = crate::tiles::Glyph::measure(image)?;
+    let glyph = glyph?;
     let style = crate::tiles::Style::of(config);
     Some(crate::tiles::compose(image, &glyph, side, chosen, style))
 }

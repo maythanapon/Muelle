@@ -647,6 +647,7 @@ pub fn run() -> Result<()> {
             assets: HashMap::new(),
             assets_for: None,
             tiles_for: None,
+            glyphs: HashMap::new(),
             placeholder: None,
             remove_label: None,
             config,
