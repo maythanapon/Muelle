@@ -230,19 +230,32 @@ pub fn screen_rect(hwnd: isize) -> Option<(RECT, bool)> {
 /// while it is minimized.
 #[must_use]
 pub fn visible_rect(hwnd: isize) -> Option<RECT> {
-    let window = HWND(hwnd as *mut _);
-    let (whole, _) = screen_rect(hwnd)?;
+    screen_rect(hwnd)?;
+    frame_rect(HWND(hwnd as *mut _))
+}
+
+/// A window's frame without its invisible resize borders, or its whole
+/// rectangle when DWM cannot tell.
+fn frame_rect(window: HWND) -> Option<RECT> {
+    let mut whole = RECT::default();
     let mut rect = RECT::default();
-    // SAFETY: `rect` is a valid output of the attribute's size.
-    let framed = unsafe {
-        DwmGetWindowAttribute(
+    // SAFETY: Read-only queries; `rect` is a valid output of the attribute's size.
+    unsafe {
+        GetWindowRect(window, &mut whole).ok()?;
+        let framed = DwmGetWindowAttribute(
             window,
             DWMWA_EXTENDED_FRAME_BOUNDS,
             (&raw mut rect).cast(),
             size_of::<RECT>() as u32,
-        )
-    };
-    Some(if framed.is_ok() { rect } else { whole })
+        );
+        Some(if framed.is_ok() { rect } else { whole })
+    }
+}
+
+/// Whether the visible part of `window` shows on `screen`. A window
+/// maximized on the next display reaches in only by its resize border.
+fn reaches_into(window: HWND, screen: RECT) -> bool {
+    frame_rect(window).is_some_and(|frame| intersects(frame, screen))
 }
 
 /// Whether the program `app_id` (an executable path, as `normalize_id`
@@ -630,8 +643,7 @@ fn top_window_on(screen: RECT) -> Option<HWND> {
             {
                 continue;
             }
-            let mut rect = RECT::default();
-            if GetWindowRect(hwnd, &mut rect).is_err() || !intersects(rect, screen) {
+            if !reaches_into(hwnd, screen) {
                 continue;
             }
             let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
@@ -1486,6 +1498,67 @@ mod tests {
             let _ = UnregisterClassW(class, Some(instance.into()));
             result
         }
+    }
+
+    /// A window maximized on one display overflows into the next one by its
+    /// invisible resize border. Taken as that display's top window, it hid
+    /// a game left full screen there and brought the dock back over it.
+    #[test]
+    #[ignore = "requires an interactive Windows desktop; only shows a test window"]
+    fn resize_border_does_not_reach_into_the_next_display() -> windows::core::Result<()> {
+        use windows::{
+            Win32::UI::WindowsAndMessaging::{
+                CreateWindowExW, DestroyWindow, SW_SHOWNOACTIVATE, ShowWindow, WS_OVERLAPPEDWINDOW,
+            },
+            core::w,
+        };
+
+        struct Fixture(HWND);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                // SAFETY: The test owns this window for its entire lifetime.
+                unsafe {
+                    let _ = DestroyWindow(self.0);
+                }
+            }
+        }
+        // SAFETY: The test owns the window; the queries only read it.
+        unsafe {
+            let window = Fixture(CreateWindowExW(
+                WS_EX_NOACTIVATE,
+                w!("STATIC"),
+                w!("Muelle resize border test"),
+                WS_OVERLAPPEDWINDOW,
+                100,
+                100,
+                400,
+                300,
+                None,
+                None,
+                None,
+                None,
+            )?);
+            let _ = ShowWindow(window.0, SW_SHOWNOACTIVATE);
+            let mut whole = RECT::default();
+            GetWindowRect(window.0, &mut whole)?;
+            let Some(frame) = frame_rect(window.0) else {
+                panic!("a shown window has a frame");
+            };
+            assert!(
+                whole.right > frame.right,
+                "needs an invisible resize border"
+            );
+            // The next display starts where the visible frame ends.
+            let next = RECT {
+                left: frame.right,
+                top: 0,
+                right: frame.right + 1000,
+                bottom: 2000,
+            };
+            assert!(intersects(whole, next));
+            assert!(!reaches_into(window.0, next));
+        }
+        Ok(())
     }
 
     #[test]
