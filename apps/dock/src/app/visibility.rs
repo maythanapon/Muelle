@@ -489,7 +489,7 @@ impl App {
             Some("botón del ratón pulsado")
         } else if monitor_at(point).is_none_or(|monitor| monitor.screen != screen) {
             Some("el puntero ya no está en esa pantalla")
-        } else if tracker::foreground_is_fullscreen(screen) {
+        } else if tracker::display_is_fullscreen(screen) {
             Some("pantalla completa")
         } else {
             None
@@ -690,11 +690,14 @@ impl App {
             bar_fullscreen || tracker::display_is_fullscreen(monitor.screen);
         self.sync_desktop_corner_state(monitor, !bar_display_fullscreen);
         let mut mirror_fullscreen = self.update_dock_mirrors_fullscreen()?;
-        let fullscreen = self.dock_monitor().map_or(bar_fullscreen, |dock| {
+        // Like the bar, the dock follows what its display shows: a game left
+        // full screen while the user works on another display must not get
+        // the always-on-top dock drawn over it.
+        let fullscreen = self.dock_monitor().map_or(bar_display_fullscreen, |dock| {
             if dock.screen == monitor.screen {
-                bar_fullscreen
+                bar_display_fullscreen
             } else {
-                tracker::foreground_is_fullscreen(dock.screen)
+                tracker::display_is_fullscreen(dock.screen)
             }
         });
         if let Some(bar) = &mut self.menubar {
@@ -749,12 +752,15 @@ impl App {
         }
         // Windows sometimes omits the shell event when a full-screen app
         // closes or switches desktops. Poll only while our UI is hidden.
+        // A game left full screen behind another display's work sends no
+        // event when it closes either, so this covers every hidden surface.
+        let poll = fullscreen
+            || mirror_fullscreen
+            || (bar_display_fullscreen
+                && (self.desktop_corner.is_some() || self.menubar.is_some()));
         // SAFETY: `self.input` is a live window on this UI thread.
         unsafe {
-            if fullscreen
-                || (bar_display_fullscreen && self.desktop_corner.is_some())
-                || ((bar_display_fullscreen || mirror_fullscreen) && self.menubar.is_some())
-            {
+            if poll {
                 SetTimer(
                     Some(self.input),
                     FULLSCREEN_TIMER,
@@ -788,10 +794,7 @@ impl App {
                 return Err(error);
             }
         }
-        if !fullscreen
-            && (!bar_display_fullscreen || self.desktop_corner.is_none())
-            && (!bar_fullscreen || self.menubar.is_none())
-        {
+        if !poll {
             // SAFETY: This UI thread owns the timer.
             unsafe {
                 let _ = KillTimer(Some(self.input), FULLSCREEN_TIMER);

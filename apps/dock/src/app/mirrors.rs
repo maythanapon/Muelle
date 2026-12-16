@@ -171,7 +171,7 @@ impl DockMirror {
             target,
             appbar,
             stage: None,
-            fullscreen: tracker::foreground_is_fullscreen(screen),
+            fullscreen: tracker::display_is_fullscreen(screen),
             hovering: false,
             cursor: 0.0,
             amount: Spring::at(0.0, HOVER_OMEGA),
@@ -606,8 +606,8 @@ impl App {
         mirror.target.SetRoot(&stage.scene.root)?;
         super::lifecycle::probe("mirror: SetRoot done");
         mirror.stage = Some(stage);
-        mirror.fullscreen = tracker::foreground_is_fullscreen(screen);
-        super::lifecycle::probe("mirror: foreground_is_fullscreen done");
+        mirror.fullscreen = tracker::display_is_fullscreen(screen);
+        super::lifecycle::probe("mirror: display_is_fullscreen done");
         mirror.place_windows()?;
         super::lifecycle::probe("mirror: place_windows done");
         mirror.render(self.drag.as_ref())?;
@@ -657,7 +657,7 @@ impl App {
     pub(super) fn update_dock_mirrors_fullscreen(&mut self) -> Result<bool> {
         let mut any_full = false;
         for mirror in &mut self.dock_mirrors {
-            let full = tracker::foreground_is_fullscreen(mirror.screen);
+            let full = tracker::display_is_fullscreen(mirror.screen);
             any_full |= full;
             if mirror.fullscreen != full {
                 mirror.fullscreen = full;

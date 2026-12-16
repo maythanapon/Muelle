@@ -608,7 +608,7 @@ impl App {
                 .inspect(|()| pr("picture set"))
                 .and_then(|()| {
                     let covered = primary_monitor()
-                        .is_some_and(|monitor| tracker::foreground_is_fullscreen(monitor.screen));
+                        .is_some_and(|monitor| tracker::display_is_fullscreen(monitor.screen));
                     bar.set_visible(!covered)
                 })
                 .inspect(|()| pr("visible set"))
