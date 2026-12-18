@@ -17,8 +17,9 @@ use windows::{
             Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent},
             WindowsAndMessaging::{
                 GetCursorPos, HWND_TOPMOST, KillTimer, PostMessageW, SWP_HIDEWINDOW,
-                SWP_NOACTIVATE, SWP_SHOWWINDOW, SetTimer, SetWindowPos, SetWindowsHookExW,
-                UnhookWindowsHookEx, WH_MOUSE_LL,
+                SWP_NOACTIVATE, SWP_NOCOPYBITS, SWP_NOMOVE, SWP_NOREDRAW, SWP_NOSIZE,
+                SWP_SHOWWINDOW, SetTimer, SetWindowPos, SetWindowsHookExW, UnhookWindowsHookEx,
+                WH_MOUSE_LL,
             },
         },
     },
@@ -28,7 +29,6 @@ use windows_numerics::{Vector2, Vector3};
 
 use crate::{edge_watch, gfx::Gfx};
 
-use windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, SetWindowRgn};
 use windows::core::Interface;
 
 use muelle_config::ClockFormat;
@@ -37,7 +37,7 @@ use super::{
     Action, ExitAnimation, HIDE_ANIMATION_DONE, HIDE_ANIMATION_TIMER, HIDE_FALLBACK_MS, HIDE_MS,
     ISLAND_HOVER_DELAY_MS, ISLAND_HOVER_TIMER, Island, IslandAction, MenuBar, PANEL_CLOSE_DONE,
     PANEL_CLOSE_FALLBACK_MS, PANEL_CLOSE_MS, PANEL_CLOSE_TIMER, POINTER_CHECK_MS, POINTER_TIMER,
-    REVEAL_MS, WINDOW_HEIGHT,
+    REVEAL_MS, SHRINK_WINDOW,
     controls::primary_button_pressed,
     merged::Reveal,
     status_tip::{StatusTip, Tip},
@@ -734,39 +734,99 @@ impl MenuBar {
         if on_screen {
             crate::app::startup_cloak(self.hwnd);
         }
-        let show = if on_screen {
-            SWP_SHOWWINDOW
-        } else {
-            SWP_HIDEWINDOW
+        // Keep the HWND tightly sized to `self.visual_height` (the ~28 logical
+        // px bar strip while idle, expanding only while a popup is open) so
+        // window-capture tools never snap to an invisible 620 px topmost box
+        // covering the top half of the screen (issue #250).
+        let target_rect = RECT {
+            left: bounds.left,
+            top: bounds.top,
+            right: bounds.right,
+            bottom: bounds.top + self.visual_height.max(bar_height),
         };
-        let scale = self.scale;
-        let window_height = self.visual_height.max((WINDOW_HEIGHT * scale) as i32);
-        let zone = RECT {
-            bottom: bounds.top + window_height,
-            ..bounds
-        };
-        let placed = crate::app::already_placed(self.hwnd, zone, on_screen);
+        // Calls that would change nothing are skipped: they block the UI thread
+        // while Explorer resizes the work areas (see `already_placed`).
+        let hwnd = self.hwnd;
+        let in_place = |rect| crate::app::already_placed(hwnd, rect, on_screen);
         // SAFETY: Our own live window.
         unsafe {
-            if !placed {
-                SetWindowPos(
-                    self.hwnd,
-                    Some(HWND_TOPMOST),
-                    bounds.left,
-                    bounds.top,
-                    bounds.right - bounds.left,
-                    window_height,
-                    SWP_NOACTIVATE | show,
-                )?;
-            }
-            let size = (bounds.right - bounds.left, self.visual_height);
-            if self.region != size {
-                let region = CreateRectRgn(0, 0, size.0, size.1);
-                if SetWindowRgn(self.hwnd, Some(region), true) != 0 {
-                    self.region = size;
+            if !on_screen {
+                self.pending_shrink = false;
+                let unchanged = self.placed_window == Some((target_rect, false));
+                let flags = if unchanged {
+                    SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOREDRAW | SWP_HIDEWINDOW
                 } else {
-                    let _ = DeleteObject(region.into());
+                    SWP_NOACTIVATE | SWP_NOREDRAW | SWP_NOCOPYBITS | SWP_HIDEWINDOW
+                };
+                if !in_place(target_rect) {
+                    SetWindowPos(
+                        self.hwnd,
+                        Some(HWND_TOPMOST),
+                        target_rect.left,
+                        target_rect.top,
+                        target_rect.right - target_rect.left,
+                        target_rect.bottom - target_rect.top,
+                        flags,
+                    )?;
                 }
+                self.placed_window = Some((target_rect, false));
+            } else if let Some((prev, true)) = self.placed_window
+                && prev.left == target_rect.left
+                && prev.top == target_rect.top
+                && prev.right == target_rect.right
+                && target_rect.bottom < prev.bottom
+            {
+                // When shrinking after a popup closes, let WinRT's `Compositor`
+                // commit the bar-only visual tree on this turn before reducing
+                // the HWND height, avoiding the 1-frame DWM resize flicker.
+                if !in_place(prev) {
+                    SetWindowPos(
+                        self.hwnd,
+                        Some(HWND_TOPMOST),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOREDRAW,
+                    )?;
+                }
+                if !self.pending_shrink {
+                    self.pending_shrink = true;
+                    let _ = PostMessageW(Some(self.hwnd), SHRINK_WINDOW, WPARAM(0), LPARAM(0));
+                }
+            } else if self.placed_window == Some((target_rect, true)) {
+                self.pending_shrink = false;
+                if !in_place(target_rect) {
+                    SetWindowPos(
+                        self.hwnd,
+                        Some(HWND_TOPMOST),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOREDRAW,
+                    )?;
+                }
+            } else {
+                self.pending_shrink = false;
+                let was_shown = matches!(self.placed_window, Some((_, true)));
+                let show_flag = if was_shown {
+                    windows::Win32::UI::WindowsAndMessaging::SET_WINDOW_POS_FLAGS(0)
+                } else {
+                    SWP_SHOWWINDOW
+                };
+                if !in_place(target_rect) {
+                    SetWindowPos(
+                        self.hwnd,
+                        Some(HWND_TOPMOST),
+                        target_rect.left,
+                        target_rect.top,
+                        target_rect.right - target_rect.left,
+                        target_rect.bottom - target_rect.top,
+                        SWP_NOACTIVATE | SWP_NOREDRAW | SWP_NOCOPYBITS | show_flag,
+                    )?;
+                }
+                self.placed_window = Some((target_rect, true));
             }
             if on_screen && (self.auto_hide || self.panel.is_some()) {
                 // TrackMouseEvent may report a leave immediately after showing
@@ -790,6 +850,48 @@ impl MenuBar {
         edge_watch::set_menu_bar(self.hwnd, (self.visible && hidden).then_some(bounds));
         self.release_music_if_hidden();
         self.sync_outside_click_hook()
+    }
+
+    /// Completes a deferred HWND height shrink queued by [`Self::place`] once
+    /// WinRT's `Compositor` has committed the bar-only visual tree.
+    pub fn finish_window_shrink(&mut self) -> Result<()> {
+        if !self.pending_shrink {
+            return Ok(());
+        }
+        self.pending_shrink = false;
+        let bounds = self.bounds;
+        let bar_height = bounds.bottom - bounds.top;
+        if bar_height <= 0 {
+            return Ok(());
+        }
+        let hidden = self.auto_hide && !self.revealed;
+        let on_screen = self.visible && (!hidden || self.hide_until.is_some());
+        if !on_screen {
+            return Ok(());
+        }
+        let target_rect = RECT {
+            left: bounds.left,
+            top: bounds.top,
+            right: bounds.right,
+            bottom: bounds.top + self.visual_height.max(bar_height),
+        };
+        if self.placed_window == Some((target_rect, true)) {
+            return Ok(());
+        }
+        // SAFETY: Our own live window on the UI thread.
+        unsafe {
+            SetWindowPos(
+                self.hwnd,
+                Some(HWND_TOPMOST),
+                target_rect.left,
+                target_rect.top,
+                target_rect.right - target_rect.left,
+                target_rect.bottom - target_rect.top,
+                SWP_NOACTIVATE | SWP_NOREDRAW | SWP_NOCOPYBITS,
+            )?;
+        }
+        self.placed_window = Some((target_rect, true));
+        Ok(())
     }
 
     /// The edge watcher has verified the pointer's dwell on this bar.

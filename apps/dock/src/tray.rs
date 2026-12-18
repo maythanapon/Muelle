@@ -13,6 +13,7 @@ pub fn registry_path() -> windows::core::PCWSTR {
 
 use muelle_shell::icons::IconImage;
 use std::{
+    collections::HashMap,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicIsize, Ordering},
@@ -23,7 +24,7 @@ use std::{
 use windows::Win32::{
     Foundation::{HWND, LPARAM, WPARAM},
     System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize},
-    UI::WindowsAndMessaging::PostMessageW,
+    UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow, PostMessageW},
 };
 
 #[derive(Clone)]
@@ -84,6 +85,7 @@ impl Watch {
             pending: Arc::new(AtomicBool::new(false)),
         };
         let events = signal.clone();
+        let requeue = signal.clone();
         let pending = signal.pending.clone();
         std::thread::Builder::new()
             .name("tray-icons".into())
@@ -94,6 +96,7 @@ impl Watch {
                     return;
                 }
                 if let Ok(mut client) = native::Client::new(events) {
+                    let mut live_buttons: HashMap<u64, native::Button> = HashMap::new();
                     let mut last_scan = Instant::now() - Duration::from_secs(1);
                     let mut retry = None;
                     while !stop.load(Ordering::Acquire) {
@@ -112,6 +115,7 @@ impl Watch {
                             break;
                         }
                         // Coalesce provider bursts without delaying user actions.
+                        let mut deferred_refresh = false;
                         if matches!(command, Command::Refresh) {
                             let wait =
                                 Duration::from_millis(250).saturating_sub(last_scan.elapsed());
@@ -122,6 +126,7 @@ impl Watch {
                                 {
                                     Ok(next @ Command::Invoke(_, _)) => {
                                         command = next;
+                                        deferred_refresh = true;
                                         break;
                                     }
                                     Ok(Command::Refresh) => {}
@@ -132,6 +137,20 @@ impl Watch {
                         }
                         if stop.load(Ordering::Acquire) {
                             break;
+                        }
+                        // Fast path: invoke the live bound button immediately without
+                        // paying for a full registry + EnumWindows + UIA rescan while
+                        // the user's click foreground right is still active (#239).
+                        if let Command::Invoke(id, context) = command
+                            && let Some(button) = live_buttons.get(&id)
+                        {
+                            if native::Client::invoke(button, context).is_ok() {
+                                if deferred_refresh {
+                                    requeue.refresh();
+                                }
+                                continue;
+                            }
+                            live_buttons.remove(&id);
                         }
                         let records = registry::records();
                         let owners = registry::owners(&records);
@@ -154,6 +173,7 @@ impl Watch {
                             .iter()
                             .filter_map(|r| registry::location(r, &owners).map(|rect| (r.id, rect)))
                             .collect();
+                        let mut next_buttons = HashMap::new();
                         let mut icons = Vec::new();
                         for record in records {
                             let Some((_, rect)) = locations.iter().find(|(id, _)| *id == record.id)
@@ -178,6 +198,7 @@ impl Watch {
                             {
                                 continue;
                             }
+                            next_buttons.insert(record.id, button.clone());
                             if let Command::Invoke(id, context) = command
                                 && id == record.id
                                 && let Err(error) = native::Client::invoke(button, context)
@@ -210,6 +231,7 @@ impl Watch {
                                 },
                             ));
                         }
+                        live_buttons = next_buttons;
                         icons.sort_by_key(|(left, _)| *left);
                         let icons: Vec<_> = icons.into_iter().map(|(_, i)| i).collect();
                         let changed = icons.len() != old.icons().len()
@@ -260,6 +282,13 @@ impl Watch {
         self.signal.refresh();
     }
     pub fn invoke(&self, id: u64, context: bool) {
+        // Grant foreground permission synchronously while the click event is
+        // still the system's last input, before dispatching to the UIA worker
+        // thread (#206, #239).
+        // SAFETY: Process-wide foreground handoff with no pointer arguments.
+        unsafe {
+            let _ = AllowSetForegroundWindow(ASFW_ANY);
+        }
         let _ = self.signal.sender.try_send(Command::Invoke(id, context));
     }
 }

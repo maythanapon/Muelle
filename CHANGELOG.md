@@ -10,10 +10,139 @@ copia la sección de la versión que se publica a la release de GitHub.
 
 ### English
 
+- Persian is now available in Settings, the Dock, search and weather, with
+  right-to-left layout like Arabic, and the README has a Persian edition
+  (README.fa.md).
+- The Hidden Icons hover tooltip is moved below the flyout on more
+  setups: Windows 10's classic tooltip is recognised, a flyout opened
+  straight from Explorer is adopted, the tooltip is re-checked a few
+  times while it settles, and if moving it is refused it is hidden
+  instead of covering the icon (follow-up to #258).
+
+### Español
+
+- El persa ya está disponible en Ajustes, el Dock, la búsqueda y el clima,
+  con diseño de derecha a izquierda como el árabe, y el README tiene una
+  edición en persa (README.fa.md).
+- El tooltip al pasar el cursor sobre los iconos ocultos se mueve debajo
+  del panel en más configuraciones: se reconoce el tooltip clásico de
+  Windows 10, se adopta un panel abierto directamente desde Explorer, el
+  tooltip se vuelve a comprobar unas veces mientras se asienta y, si el
+  movimiento es rechazado, se oculta en lugar de cubrir el icono
+  (continuación de #258).
+
+## [0.1.43]
+
+### English
+
+- Minimizing a window with the genie effect no longer flashes the desktop on
+  most minimizes, also on 120 and 240 Hz displays: everything the window's
+  stand-in needs is now ready while the window is still at the front, so it
+  shows in under a third of the time it took in 0.1.42. An empty,
+  click-through window waits for it on the dock's display while the genie is
+  on, and steps aside while an app is full screen there.
+- USB accessory monitoring now finds compatible mouse and headset batteries
+  more reliably and keeps their readings up to date in the menu bar.
+- OpenCode 2.6.3 and newer desktop builds are detected through their renamed
+  Windows executables, restoring the OpenCode Go usage display.
+- Enclosed Dock icons can be resized from 75% to 125%, and the System gear in
+  Settings has a smaller, balanced glyph.
+- Dark media and AI usage popups are now on by default.
+- Arabic settings now keep the window controls on the left while moving the
+  sidebar and content to right-to-left layout.
+- The Dock's glass gains a subtle, continuous highlight sweep that pauses
+  while hidden or while Windows animations are disabled.
+- The website Dock has smoother magnification and an optional ambient video
+  background around the hero Dock.
+
+### Español
+
+- Al minimizar una ventana con el efecto genio, el escritorio ya no parpadea
+  en la mayoría de los casos, también en pantallas de 120 y 240 Hz: todo lo
+  que necesita la ventana que la sustituye está listo mientras la ventana
+  sigue al frente, así que aparece en menos de un tercio del tiempo que
+  tardaba en 0.1.42. Una ventana vacía, que no recibe clics, la espera en la
+  pantalla del dock mientras el genio está activado y se aparta cuando una app
+  está en pantalla completa allí.
+- La batería de ratones y auriculares compatibles ahora se detecta con mayor
+  fiabilidad por USB y se mantiene actualizada en la barra superior.
+- OpenCode 2.6.3 y las versiones nuevas se detectan por sus ejecutables de
+  Windows renombrados, recuperando el uso de OpenCode Go.
+- Los iconos con fondo en el Dock pueden ajustarse entre 75 % y 125 %, y el
+  engranaje de Sistema en Ajustes tiene un tamaño más equilibrado.
+- Los popups oscuros de multimedia y uso de IA están activados por defecto.
+- En árabe, Ajustes mantiene los controles de ventana a la izquierda y mueve
+  la barra lateral y el contenido a la dirección de derecha a izquierda.
+- El vidrio del Dock tiene un reflejo suave que se desplaza continuamente y se
+  pausa al ocultarse o si Windows tiene desactivadas las animaciones.
+- El Dock del sitio web tiene una amplificación más suave y un vídeo ambiental
+  opcional alrededor del Dock del héroe.
+
+## [0.1.42]
+
+### English
+
+- Minimizing a window with the genie effect flashes the desktop far less
+  often before the animation starts, most of all on 120 and 144 Hz displays:
+  the window that stands in for it is now ready before the minimize, so it
+  shows in about a third of the time it took.
+
+### Español
+
+- Al minimizar una ventana con el efecto genio, el escritorio parpadea mucho
+  menos antes de que empiece la animación, sobre todo en pantallas de 120 y
+  144 Hz: la ventana que la sustituye ya está lista antes de minimizar, así
+  que aparece en un tercio del tiempo que tardaba.
+
+### English
+
+- Input languages and IME modes use a single compact badge (showing the IME
+  glyph directly, such as `中` or `A`, or the language code such as `EN`) with
+  optically centered text, keeping neighboring menu bar icons in place without
+  excess horizontal padding.
+
+### Español
+
+- El idioma y el modo de entrada usan un único indicador compacto (mostrando
+  directamente el símbolo del IME como `中` o `A`, o el código de idioma como
+  `EN`) centrado visualmente, manteniendo fijos los iconos vecinos sin márgenes
+  excesivos.
+
+### English
+
+- In the Hidden Icons flyout, hovering an icon no longer puts its tooltip
+  over the icon itself, where it blocked the click: the tooltip now appears
+  below the flyout.
+
+### Español
+
+- En el panel de iconos ocultos, al pasar el cursor sobre un icono su
+  descripción ya no aparece sobre el propio icono, donde bloqueaba el clic:
+  ahora se muestra debajo del panel.
+
+## [0.1.41]
+
+### English
+
 - Search can be typed in with an input method such as Microsoft Vietnamese
   Telex: the word being composed shows in the search box as it is typed, and
   the results follow it, instead of nothing showing until the word was
   finished.
+- Drag an app or shortcut onto the Dock to pin it where you drop it. Microsoft
+  Store apps are supported, and custom shortcut icons are preserved.
+- Adjust tiled icon size from 75% to 125% in Settings when icon tiles are
+  enabled and Dock spacing is Normal or Spacious.
+- Media and AI usage popups can use a dark style that matches the Dynamic
+  Island.
+- The system menu no longer includes Microsoft Store, Recent Items, Lock, or
+  Sign out.
+- The System icon in Settings now uses the corrected gear graphic.
+- Liquid Glass has more refined reflections and depth in light and dark
+  appearances.
+- The Start menu is positioned relative to the menu bar without overlapping it
+  on Windows 10.
+- Weather and clock cards remain visible while Muelle recovers the desktop
+  backdrop (#242).
 
 ### Español
 
@@ -21,6 +150,22 @@ copia la sección de la versión que se publica a la release de GitHub.
   vietnamita de Microsoft: la palabra que se compone aparece en el cuadro de
   búsqueda mientras se escribe, y los resultados la siguen, en vez de no verse
   nada hasta terminar la palabra.
+- Arrastra una aplicación o un acceso directo al Dock para anclarlo donde lo
+  sueltes. Se admiten aplicaciones de Microsoft Store y se conservan los iconos
+  personalizados de los accesos directos.
+- Ajusta el tamaño de los iconos con mosaico entre 75 % y 125 % en Ajustes si
+  están activados y el espaciado del Dock es Normal o Amplio.
+- Los recuadros de contenido multimedia y uso de IA pueden usar un estilo
+  oscuro a juego con la Isla Dinámica.
+- El menú del sistema ya no incluye Microsoft Store, Elementos recientes,
+  Bloquear ni Cerrar sesión.
+- Se corrigió el icono de engranaje de Sistema en Ajustes.
+- Liquid Glass tiene reflejos y profundidad más refinados, con apariencias
+  claras y oscuras ajustadas por separado.
+- El menú Inicio se posiciona respecto a la barra superior sin superponerse
+  con ella en Windows 10.
+- Las tarjetas del clima y del reloj siguen visibles mientras Muelle recupera
+  el fondo de escritorio (#242).
 
 ## [0.1.40]
 

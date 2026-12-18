@@ -12,14 +12,14 @@ use windows::Win32::{
         Input::KeyboardAndMouse::GetCapture,
         WindowsAndMessaging::{
             DefWindowProcW, EVENT_OBJECT_CLOAKED, EVENT_OBJECT_CREATE, EVENT_OBJECT_LOCATIONCHANGE,
-            EVENT_OBJECT_SHOW, EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_FOREGROUND,
-            EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND, HMENU,
-            KillTimer, MA_ACTIVATE, MA_NOACTIVATE, OBJID_WINDOW, PostMessageW, PostQuitMessage,
-            SPI_SETDESKWALLPAPER, SetTimer, WM_CAPTURECHANGED, WM_DESTROY, WM_DISPLAYCHANGE,
-            WM_DPICHANGED, WM_DWMCOLORIZATIONCOLORCHANGED, WM_INITMENUPOPUP, WM_LBUTTONDOWN,
-            WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
-            WM_RBUTTONUP, WM_SETTINGCHANGE, WM_THEMECHANGED, WM_TIMER, WM_WTSSESSION_CHANGE,
-            WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+            EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_SHOW, EVENT_OBJECT_UNCLOAKED,
+            EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART,
+            EVENT_SYSTEM_MOVESIZEEND, HMENU, KillTimer, MA_ACTIVATE, MA_NOACTIVATE, OBJID_WINDOW,
+            PostMessageW, PostQuitMessage, SPI_SETDESKWALLPAPER, SetTimer, WM_CAPTURECHANGED,
+            WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DWMCOLORIZATIONCOLORCHANGED,
+            WM_INITMENUPOPUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
+            WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_THEMECHANGED,
+            WM_TIMER, WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
         },
     },
 };
@@ -35,10 +35,10 @@ use super::{
     HSHELL_WINDOWCREATED, HSHELL_WINDOWDESTROYED, LAST_FRONT, LATE_STARTUP_TIMER, LEAVE_TIMER,
     MASCOT_TIMER, MENU_BAR_START, Outside, PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMEAUTOMATIC,
     PBT_POWERSETTINGCHANGE, PINS_CHANGED, PINS_DELAY_MS, PINS_TIMER, PREVIEW_TIMER,
-    REFRESH_DELAY_MS, REFRESH_TIMER, SHELL_HOOK, SPI_SETWORKAREA, SPRING_TIMER, START_FROM_KEY,
-    STARTUP_CHECKED, SWITCHER_TIMER, SYNC_DELAY_MS, SYNC_TIMER, Surface, TASKBAR_CREATED,
-    TASKBAR_DELAY_MS, TASKBAR_PREFS_CHANGED, TASKBAR_TAKEN, TASKBAR_TIMER, TRIM_TIMER,
-    UPDATE_TIMER, WELCOME_TIMER, WM_MOUSELEAVE, WM_POWERBROADCAST, app_busy,
+    REFRESH_DELAY_MS, REFRESH_TIMER, SHELL_HOOK, SPI_SETWORKAREA, SPRING_TIMER, STAND_IN_TIMER,
+    START_FROM_KEY, STARTUP_CHECKED, SWITCHER_TIMER, SYNC_DELAY_MS, SYNC_TIMER, Surface,
+    TASKBAR_CREATED, TASKBAR_DELAY_MS, TASKBAR_PREFS_CHANGED, TASKBAR_TAKEN, TASKBAR_TIMER,
+    TRIM_TIMER, UPDATE_TIMER, WELCOME_TIMER, WM_MOUSELEAVE, WM_POWERBROADCAST, app_busy,
     feedback::query_bin_in_background,
     lifecycle::{is_tracked, main_window},
     with_app, with_app_then,
@@ -110,7 +110,7 @@ pub(super) unsafe extern "system" fn on_win_event(
         if child == 0 {
             launcher::follow_hidden_icons(hwnd);
             launcher::follow_panel(hwnd);
-            launcher::hide_hidden_icons_tooltip(hwnd);
+            launcher::handle_hidden_icons_tooltip(hwnd);
             taskbar::hide_ghost_popup(hwnd);
             // An auto-hidden taskbar sliding in under the pointer (#230).
             if taskbar::is_exposed(hwnd) && !app_busy() {
@@ -139,11 +139,14 @@ pub(super) unsafe extern "system" fn on_win_event(
         if child == 0 && hwnd.0 as isize == tracker::foreground_window() {
             unsafe { SetTimer(Some(main_window()), FULLSCREEN_TIMER, SYNC_DELAY_MS, None) };
         }
-    } else if event == EVENT_OBJECT_CREATE || event == EVENT_OBJECT_SHOW {
+    } else if event == EVENT_OBJECT_CREATE
+        || event == EVENT_OBJECT_SHOW
+        || event == EVENT_OBJECT_NAMECHANGE
+    {
         if child == 0 {
             launcher::follow_hidden_icons(hwnd);
             launcher::follow_panel(hwnd);
-            launcher::hide_hidden_icons_tooltip(hwnd);
+            launcher::handle_hidden_icons_tooltip(hwnd);
         }
     } else if event == EVENT_SYSTEM_MOVESIZEEND {
         if app_busy() {
@@ -239,6 +242,7 @@ fn press_menu_bar(app: &mut App, window: isize, x: f32, y: f32) -> Result<Option
     let Some(primary) = &mut app.menubar else {
         return Ok(None);
     };
+    let mut opened_notifications = false;
     let outside = primary.with_bar(&gfx, window, |bar| {
         if let Some(anchor) = bar.input_switcher_anchor(x, y) {
             bar.dismiss_island(&gfx)?;
@@ -261,9 +265,13 @@ fn press_menu_bar(app: &mut App, window: isize, x: f32, y: f32) -> Result<Option
                 kind,
             }));
         }
+        opened_notifications = bar.notifications_at(x, y);
         bar.click(&gfx, x, y)?;
         Ok(None)
     })?;
+    if opened_notifications {
+        primary.mark_notifications_seen(&gfx)?;
+    }
     Ok(outside.flatten())
 }
 
@@ -376,6 +384,7 @@ pub fn menu_bar_mirror_event(hwnd: HWND, event: crate::menubar::MirrorEvent) -> 
                 MirrorEvent::IslandHover => {}
                 MirrorEvent::FinishHide(epoch) => bar.finish_hide(&gfx, epoch)?,
                 MirrorEvent::FinishPanelClose(epoch) => bar.finish_panel_close(&gfx, epoch)?,
+                MirrorEvent::FinishWindowShrink => bar.finish_window_shrink()?,
                 MirrorEvent::Scroll(point, delta) => {
                     used = bar.scroll_usage_at(&gfx, point, delta)?
                 }
@@ -639,7 +648,7 @@ pub fn group_view_tick() {
         // Capture from a background popup does not guarantee mouse-move
         // delivery once the pointer leaves it. Poll only its active press.
         if let Some(view) = &app.group_view
-            && let Some((id, point)) = view.drag_started()?
+            && let Some((id, point)) = view.drag_started_from_tick()?
         {
             app.start_group_drag(id, point)?;
         }
@@ -663,7 +672,7 @@ pub fn folder_stack_tick() {
             return Ok(None);
         }
         if let Some(view) = &app.folder_stack
-            && let Some(path) = view.drag_started()?
+            && let Some(path) = view.drag_started_from_tick()?
         {
             app.close_folder_stack();
             return Ok(Some(Outside::DragFile(path)));
@@ -679,8 +688,10 @@ pub fn folder_stack_press() {
     });
 }
 
-pub fn folder_stack_moved() {
-    with_app_then("arrastrar desde carpeta", App::folder_stack_moved);
+pub fn folder_stack_moved(primary_down: bool) {
+    with_app_then("arrastrar desde carpeta", |app| {
+        app.folder_stack_moved(primary_down)
+    });
 }
 
 pub fn folder_stack_release() {
@@ -704,8 +715,10 @@ pub fn folder_stack_press_lost() {
     });
 }
 
-pub fn group_view_moved() {
-    with_app("arrastre desde un grupo", App::group_view_moved);
+pub fn group_view_moved(primary_down: bool) {
+    with_app("arrastre desde un grupo", |app| {
+        app.group_view_moved(primary_down)
+    });
 }
 
 pub fn group_view_release() {
@@ -749,6 +762,15 @@ pub fn menu_bar_finish_panel_close(completed_epoch: Option<usize>) {
     with_app("cerrar panel", |app| match &mut app.menubar {
         Some(bar) => bar.finish_panel_close(&app.gfx, completed_epoch),
         None => Ok(()),
+    });
+}
+
+pub fn menu_bar_finish_window_shrink() {
+    with_app("ajustar altura de barra superior", |app| {
+        match &mut app.menubar {
+            Some(bar) => bar.finish_window_shrink(),
+            None => Ok(()),
+        }
     });
 }
 
@@ -988,6 +1010,9 @@ unsafe extern "system" fn wndproc_inner(hwnd: HWND, msg: u32, w: WPARAM, l: LPAR
                 app.weather_environment_changed(matches!(msg, WM_DISPLAYCHANGE | WM_DPICHANGED));
                 Ok(())
             });
+            // Animation effects can be toggled while the dock idles: re-apply the setting now
+            // instead of waiting for a frame that may never come.
+            with_app("brillo del dock", |app| app.sync_dock_shimmer());
             if matches!(msg, WM_DISPLAYCHANGE | WM_DPICHANGED) {
                 DISPLAYS_CHANGED.store(true, Ordering::Relaxed);
                 with_app("pantalla de la mascota", |app| {
@@ -1060,6 +1085,13 @@ unsafe extern "system" fn wndproc_inner(hwnd: HWND, msg: u32, w: WPARAM, l: LPAR
         }
         WM_TIMER if w.0 == FULLSCREEN_TIMER => {
             with_app("pantalla completa", App::update_fullscreen);
+        }
+        WM_TIMER if w.0 == STAND_IN_TIMER => {
+            // SAFETY: `hwnd` is this live window on its owning UI thread.
+            unsafe {
+                let _ = KillTimer(Some(hwnd), STAND_IN_TIMER);
+            }
+            with_app("genio", App::ready_stand_in);
         }
         WM_TIMER if w.0 == super::tint::TIMER => {
             // SAFETY: `hwnd` is this live window on its owning UI thread.

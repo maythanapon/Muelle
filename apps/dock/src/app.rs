@@ -110,15 +110,15 @@ pub use events::{
     group_view_release, group_view_tick, menu_bar_accessories_changed, menu_bar_accessories_reset,
     menu_bar_audio_changed, menu_bar_bluetooth_changed, menu_bar_check_pointer,
     menu_bar_claude_changed, menu_bar_clicked, menu_bar_dismiss_island, menu_bar_finish_hide,
-    menu_bar_finish_panel_close, menu_bar_input_tick, menu_bar_island_hover_tick,
-    menu_bar_media_changed, menu_bar_mirror_event, menu_bar_monitor_tick, menu_bar_music_char,
-    menu_bar_music_focus_lost, menu_bar_music_key, menu_bar_music_levels_changed,
-    menu_bar_pointer_moved, menu_bar_progress_tick, menu_bar_registry_changed, menu_bar_scrolled,
-    menu_bar_seconds_tick, menu_bar_shutdown_tick, menu_bar_slider_press, menu_bar_slider_release,
-    menu_bar_system_tick, menu_bar_tick, menu_bar_tray_changed, menu_bar_tray_context,
-    menu_bar_volume_flush, multi_window_view_dismiss, multi_window_view_middle_click,
-    multi_window_view_press, multi_window_view_release, multi_window_view_scroll,
-    multi_window_view_tick,
+    menu_bar_finish_panel_close, menu_bar_finish_window_shrink, menu_bar_input_tick,
+    menu_bar_island_hover_tick, menu_bar_media_changed, menu_bar_mirror_event,
+    menu_bar_monitor_tick, menu_bar_music_char, menu_bar_music_focus_lost, menu_bar_music_key,
+    menu_bar_music_levels_changed, menu_bar_pointer_moved, menu_bar_progress_tick,
+    menu_bar_registry_changed, menu_bar_scrolled, menu_bar_seconds_tick, menu_bar_shutdown_tick,
+    menu_bar_slider_press, menu_bar_slider_release, menu_bar_system_tick, menu_bar_tick,
+    menu_bar_tray_changed, menu_bar_tray_context, menu_bar_volume_flush, multi_window_view_dismiss,
+    multi_window_view_middle_click, multi_window_view_press, multi_window_view_release,
+    multi_window_view_scroll, multi_window_view_tick,
 };
 pub(crate) use input::primary_button_down;
 pub(crate) use lifecycle::taskbar_given_back;
@@ -273,7 +273,7 @@ const CALENDAR_TIMER: usize = 27;
 const BACKDROP_STARTUP_TIMER: usize = 22;
 const TINT_TIMER: usize = 24;
 /// Startup work that does not have to delay the Dock's first frame.
-const LATE_STARTUP_TIMER: usize = 25;
+const LATE_STARTUP_TIMER: usize = 28;
 /// Checks whether the work-area changes of startup have settled (see
 /// `App::reveal_when_settled`).
 const REVEAL_TIMER: usize = 26;
@@ -375,6 +375,12 @@ const WELCOME_TRIES: u8 = 10;
 /// The break reminder's minute, only while it is on.
 const BREAK_TIMER: usize = 18;
 const BREAK_CHECK_MS: u32 = 60_000;
+/// Readies the genie's stand-in for the window at the front once the focus
+/// settles (`flight::stand_in`). Not on the focus change itself: Windows
+/// hands the focus on inside a minimize, often before the dock hears of the
+/// minimize, and the window going down must keep its waiting thumbnail.
+const STAND_IN_TIMER: usize = 25;
+const STAND_IN_DELAY_MS: u32 = 100;
 const DRAG_POLL_MS: u32 = 16;
 
 /// Screen-edge strip that reveals a hidden dock, in physical pixels.
@@ -603,9 +609,11 @@ pub(crate) enum Outside {
 }
 
 /// The per-app tiles chosen by hand, when every icon is on a tile (#195).
-/// What every tile is made of, and the colors chosen for single ones.
+/// What every tile is made of, its tile scale percentage, and the colors
+/// chosen for single ones.
 type IconTiles = (
     crate::tiles::Style,
+    u32,
     std::collections::BTreeMap<String, String>,
 );
 

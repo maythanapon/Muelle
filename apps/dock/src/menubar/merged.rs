@@ -71,10 +71,14 @@ fn predominant(image: &IconImage) -> Option<[f32; 3]> {
     (total > 0.0).then(|| sum.map(|channel| channel / total))
 }
 
-/// The popup's colour: the artwork's, dark enough for light text, or pale
-/// enough for dark text in the light theme.
-pub(super) fn tint_of(artwork: Option<&IconImage>, light: bool) -> [u8; 3] {
-    let colour = artwork.and_then(predominant);
+/// The popup's colour: the artwork's (or generated gradient cover's) colour,
+/// dark enough for light text, or pale enough for dark text in the light theme.
+pub(super) fn tint_of(
+    artwork: Option<&IconImage>,
+    fallback: Option<[f32; 3]>,
+    light: bool,
+) -> [u8; 3] {
+    let colour = artwork.and_then(predominant).or(fallback);
     let mixed = match (colour, light) {
         (None, false) => NAVY,
         (None, true) => [244.0, 247.0, 252.0],
@@ -97,6 +101,7 @@ fn opaque([red, green, blue]: [u8; 3]) -> Color {
 pub(super) fn tint_panel(
     gfx: &Gfx,
     look: &Look,
+    light: bool,
     content: &VisualCollection,
     size: Vector2,
     radius: f32,
@@ -105,7 +110,7 @@ pub(super) fn tint_panel(
     let c = &gfx.compositor;
     let line = look.scale.round().max(1.0);
     let edge = tint.map(|channel| {
-        if look.light {
+        if light {
             channel.saturating_sub(28)
         } else {
             channel.saturating_add(28)
@@ -162,7 +167,7 @@ pub(super) fn merged_surface(
     if let Some(tint) = tint {
         // A hairline edge: a paler silhouette with the fill just inside it.
         let edge = tint.map(|channel| {
-            if look.light {
+            if theme.light {
                 channel.saturating_sub(28)
             } else {
                 channel.saturating_add(28)
@@ -357,8 +362,42 @@ mod tests {
             height: 2,
             bgra,
         };
-        let [red, green, blue] = tint_of(Some(&image), false);
+        let fallback = Some(crate::gfx::media::cover_palette_color(0));
+        let [red, green, blue] = tint_of(Some(&image), fallback, false);
         assert!(red > 60 && red > green + 30 && red > blue + 30 && red <= 78);
-        assert_eq!(tint_of(None, false), [13, 27, 52]);
+        assert_eq!(tint_of(None, None, false), [13, 27, 52]);
+        assert_eq!(tint_of(None, None, true), [244, 247, 252]);
+    }
+
+    #[test]
+    fn gradient_fallback_tints_follow_the_generated_cover_palette() {
+        // Preset 0 is warm sunset terracotta -> rose -> deep plum.
+        let terracotta_dark = tint_of(None, Some(crate::gfx::media::cover_palette_color(0)), false);
+        assert!(
+            terracotta_dark[0] > terracotta_dark[1]
+                && terracotta_dark[0] > terracotta_dark[2]
+                && terracotta_dark != [13, 27, 52],
+            "expected warm dark tint for terracotta gradient, got {terracotta_dark:?}"
+        );
+        // Preset 7 is abyssal navy -> emerald teal.
+        let teal_dark = tint_of(None, Some(crate::gfx::media::cover_palette_color(7)), false);
+        assert!(
+            teal_dark[2] > teal_dark[0] && teal_dark != terracotta_dark,
+            "expected distinct cool teal dark tint, got {teal_dark:?}"
+        );
+        // Every preset stays legible in both dark and light popup themes.
+        for palette in 0..12 {
+            let colour = crate::gfx::media::cover_palette_color(palette);
+            let dark = tint_of(None, Some(colour), false);
+            let light = tint_of(None, Some(colour), true);
+            assert!(
+                dark.into_iter().max().unwrap_or(0) <= 78,
+                "palette {palette} too bright for dark popup: {dark:?}"
+            );
+            assert!(
+                light.into_iter().min().unwrap_or(0) >= 200,
+                "palette {palette} too dark for light popup: {light:?}"
+            );
+        }
     }
 }

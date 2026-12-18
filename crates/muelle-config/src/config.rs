@@ -26,6 +26,7 @@ pub enum Language {
     Pt,
     Ru,
     Ko,
+    Fa,
     /// Follow the Windows display language. Also what a language added by a
     /// newer version reads as, so the file stays valid for older versions
     /// (serde requires this fallback to be the last variant).
@@ -69,9 +70,9 @@ pub struct Config {
     /// Tiles the user chose from an app's menu, by Dock id: `"#rrggbb"`, or
     /// `"none"` for the app's own icon. See `Config::icon_plate`.
     pub icon_tile_colors: std::collections::BTreeMap<String, String>,
-    /// Percentage scale applied to Dock icon size when enclosed squircle tiles
-    /// are enabled in Normal or Spacious spacing (issue #236). Saved independently
-    /// so switching to Original or Compact does not discard the preference.
+    /// Percentage scale applied to the rounded tile margin and inner artwork
+    /// inside each fixed Dock slot when squircle tiles are enabled. Saved
+    /// independently so switching to Original does not discard the preference.
     pub icon_tile_scale: u32,
     pub magnification: bool,
     /// Side of the icon under the cursor, in logical pixels.
@@ -222,6 +223,9 @@ pub struct Config {
     /// The grown notch takes the colour of what is playing, as a solid shape,
     /// instead of the theme's material.
     pub menu_bar_island_cover_tint: bool,
+    /// Media and AI usage popups use the same deep dark surface and light ink
+    /// as the island itself, regardless of the active Muelle theme.
+    pub menu_bar_island_dark_popups: bool,
     /// Claude Code notices (finished, permission request) in the menu bar;
     /// installs hooks in Claude Code's settings.
     pub menu_bar_island_ai_notices: bool,
@@ -481,29 +485,19 @@ impl Config {
             .map_or(self.dock_position, |(_, pos)| *pos)
     }
 
-    /// Whether the enclosed-tile Dock icon scale currently applies: only when
-    /// squircle tiles are enabled and Dock spacing is not Compact (issue #236).
+    /// Whether the enclosed-tile margin and inner artwork scale currently
+    /// applies: whenever squircle tiles are enabled, across all Dock densities.
     #[must_use]
     pub const fn icon_tile_scale_active(&self) -> bool {
-        self.icon_tiles && !matches!(self.dock_density, DockDensity::Compact)
+        self.icon_tiles
     }
 
-    /// Resting Dock icon side in logical pixels, accounting for `icon_tile_scale`
-    /// when enclosed squircle tiles are active outside Compact spacing.
+    /// Resting Dock icon slot side in logical pixels. Controlled exclusively by
+    /// `icon_size`; `icon_tile_scale` adjusts the squircle tile and inner art
+    /// inside this slot without changing Dock height.
     #[must_use]
     pub fn effective_icon_size(&self) -> u32 {
-        let base = self.icon_size.clamp(ICON_SIZE_RANGE.0, ICON_SIZE_RANGE.1);
-        if !self.icon_tile_scale_active() {
-            return base;
-        }
-        let scale = self
-            .icon_tile_scale
-            .clamp(ICON_TILE_SCALE_RANGE.0, ICON_TILE_SCALE_RANGE.1);
-        if scale == DEFAULT_ICON_TILE_SCALE {
-            return base;
-        }
-        let scaled = (u64::from(base) * u64::from(scale) + 50) / 100;
-        (scaled as u32).clamp(ICON_SIZE_RANGE.0, ICON_SIZE_RANGE.1)
+        self.icon_size.clamp(ICON_SIZE_RANGE.0, ICON_SIZE_RANGE.1)
     }
 
     /// Scale of the icon under the cursor (1.0 = no magnification).
@@ -591,6 +585,7 @@ impl Default for Config {
             menu_bar_clock_size: 13,
             menu_bar_island_merged: false,
             menu_bar_island_cover_tint: false,
+            menu_bar_island_dark_popups: true,
             menu_bar_island_ai_notices: false,
             menu_bar_clock_target: None,
             menu_bar_circle: true,

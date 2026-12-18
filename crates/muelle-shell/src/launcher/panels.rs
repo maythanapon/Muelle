@@ -285,7 +285,8 @@ fn move_start(host: HWND, anchor: StartAnchor) -> windows::core::Result<()> {
     ) else {
         return Ok(());
     };
-    let at = start_position(size, home, primary.screen, to.screen, anchor);
+    let min_top = (!crate::system::is_windows_11()).then_some(to.work_top);
+    let at = start_position(size, home, primary.screen, to.screen, anchor, min_top);
     if current == at {
         return Ok(());
     }
@@ -503,22 +504,31 @@ fn place_start(window: HWND, anchor: StartAnchor) -> windows::core::Result<()> {
 /// there; its foot as far off the display's bottom as Windows leaves it, over
 /// the taskbar. Above a bottom dock the foot rests on the anchor instead, if
 /// that is higher, so the menu clears the dock; the host's empty top may
-/// then reach past the display.
+/// then reach past the display. When `min_top` is set (Windows 10, where
+/// fullscreen Start fills its host all the way to the top edge), the host is
+/// not lifted above `min_top` so it never covers the menu bar or leaves a
+/// blank strip above the dock (issue #251).
 fn start_position(
     size: (i32, i32),
     home: (i32, i32),
     primary: RECT,
     to: RECT,
     anchor: StartAnchor,
+    min_top: Option<i32>,
 ) -> (i32, i32) {
     let (width, height) = size;
     let x = to.left + (to.right - to.left - width) / 2;
-    let foot = to.bottom - (primary.bottom - (home.1 + height));
+    let default_foot = to.bottom - (primary.bottom - (home.1 + height));
     let foot = match anchor.side {
-        Side::Above => foot.min(anchor.y),
-        Side::Left | Side::Right => foot,
+        Side::Above => default_foot.min(anchor.y),
+        Side::Left | Side::Right => default_foot,
     };
-    (x, foot - height)
+    let mut y = foot - height;
+    if let Some(top_limit) = min_top {
+        let default_y = default_foot - height;
+        y = y.max(top_limit.min(default_y));
+    }
+    (x, y)
 }
 
 /// Signed physical coordinates, including displays left/above the primary.
@@ -702,12 +712,26 @@ mod tests {
         let anchor = |x, y, side| StartAnchor { x, y, side };
         // A bottom dock on the right display: its foot on the anchor.
         assert_eq!(
-            start_position(size, home, primary, right, anchor(5349, 1986, Side::Above)),
+            start_position(
+                size,
+                home,
+                primary,
+                right,
+                anchor(5349, 1986, Side::Above),
+                None,
+            ),
             (3840, -41)
         );
         // No dock there: as high off the bottom as over the taskbar.
         assert_eq!(
-            start_position(size, home, primary, right, anchor(5760, 2159, Side::Above)),
+            start_position(
+                size,
+                home,
+                primary,
+                right,
+                anchor(5760, 2159, Side::Above),
+                None,
+            ),
             (3840, 49)
         );
         // Back on the primary without a dock: home.
@@ -717,18 +741,117 @@ mod tests {
                 home,
                 primary,
                 primary,
-                anchor(1920, 2159, Side::Above)
+                anchor(1920, 2159, Side::Above),
+                None,
             ),
             (0, 49)
         );
         // Side docks: only the display changes.
         assert_eq!(
-            start_position(size, home, primary, right, anchor(3960, 1080, Side::Right)),
+            start_position(
+                size,
+                home,
+                primary,
+                right,
+                anchor(3960, 1080, Side::Right),
+                None,
+            ),
             (3840, 49)
         );
         assert_eq!(
-            start_position(size, home, primary, right, anchor(7560, 1080, Side::Left)),
+            start_position(
+                size,
+                home,
+                primary,
+                right,
+                anchor(7560, 1080, Side::Left),
+                None,
+            ),
             (3840, 49)
+        );
+    }
+
+    #[test]
+    fn windows_10_start_does_not_lift_over_the_menu_bar() {
+        let rect = |left, top, right, bottom| RECT {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        let primary = rect(0, 0, 1920, 1080);
+        let right = rect(1920, 0, 3840, 1080);
+        let menu_bar = 35;
+        // Fullscreen Start fills the work area below the menu bar (y = 35..1018).
+        let home = (0, menu_bar);
+        let fullscreen = (1920, 983);
+        // Clicking the magnified Start icon on a bottom dock must keep Start
+        // at home rather than shifting it up over the menu bar (issue #251).
+        assert_eq!(
+            start_position(
+                fullscreen,
+                home,
+                primary,
+                primary,
+                StartAnchor {
+                    x: 400,
+                    y: 980,
+                    side: Side::Above,
+                },
+                Some(menu_bar),
+            ),
+            (0, menu_bar)
+        );
+        // Moving to a secondary display still centres horizontally while
+        // staying below that display's menu bar.
+        assert_eq!(
+            start_position(
+                fullscreen,
+                home,
+                primary,
+                right,
+                StartAnchor {
+                    x: 2320,
+                    y: 980,
+                    side: Side::Above,
+                },
+                Some(menu_bar),
+            ),
+            (1920, menu_bar)
+        );
+        // A shorter Start host still clears the dock without crossing work_top.
+        assert_eq!(
+            start_position(
+                (640, 700),
+                (0, 318),
+                primary,
+                primary,
+                StartAnchor {
+                    x: 400,
+                    y: 980,
+                    side: Side::Above,
+                },
+                Some(menu_bar),
+            ),
+            (640, 280)
+        );
+        // On a smaller secondary display, keep Start's foot on that display.
+        let large = rect(0, 0, 3840, 2160);
+        let small = rect(3840, 0, 5760, 1080);
+        assert_eq!(
+            start_position(
+                (3840, 2027),
+                (0, 49),
+                large,
+                small,
+                StartAnchor {
+                    x: 4800,
+                    y: 1000,
+                    side: Side::Above,
+                },
+                Some(35),
+            ),
+            (2880, -1031)
         );
     }
 
@@ -756,6 +879,7 @@ mod tests {
                 y: 1000,
                 side: Side::Above,
             },
+            None,
         );
         assert_eq!((x, y), (2880, -1031));
         // The menu, in the host's middle, is in the display's middle, and

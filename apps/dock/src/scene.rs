@@ -1,5 +1,7 @@
-//! Dock visual tree: shadow, glass, specular border, dividers, icons, indicators,
-//! and labels. It is built once per configuration; only its elements move per frame.
+//! Dock visual tree: shadow, glass, specular border, dock-only shimmer, dividers,
+//! icons, indicators, and labels. It is built once per configuration; only its
+//! elements move per frame. The shimmer is a soft gradient sweep driven by the
+//! compositor, started only on a visible dock and stopped as soon as it hides.
 
 #[cfg(test)]
 #[path = "scene/material_tests.rs"]
@@ -12,6 +14,7 @@ use muelle_core::{
     frame::{DockEdge, Frame as DockFrame},
     layout::{ItemKind, Layout, Rect},
     magnify::Magnified,
+    shimmer,
 };
 use windows::{
     Foundation::TimeSpan,
@@ -19,8 +22,9 @@ use windows::{
         Color,
         Composition::{
             AnimationIterationBehavior, CompositionBrush, CompositionColorSpace,
-            CompositionRoundedRectangleGeometry, CompositionStretch, CompositionSurfaceBrush,
-            ContainerVisual, ShapeVisual, SpriteVisual, Visual,
+            CompositionLinearGradientBrush, CompositionRoundedRectangleGeometry,
+            CompositionStretch, CompositionSurfaceBrush, ContainerVisual, ShapeVisual,
+            SpriteVisual, Vector2KeyFrameAnimation, Visual,
         },
     },
     core::{Interface, h},
@@ -34,6 +38,7 @@ use crate::{
 use muelle_shell::{
     app_badges::Badge,
     icons::IconImage,
+    system::animations_enabled,
     taskband::{Progress, ProgressState},
 };
 
@@ -57,15 +62,61 @@ pub struct Theme {
     indicator: Color,
 }
 
-/// Highlights at opposing edges and a quiet centre approximate curved glass.
-/// These compositor stops are allocated only when a surface is built.
-const LENS_COATING: [(f32, Color); 5] = [
-    (0.0, rgba(255, 255, 255, 76)),
-    (0.22, rgba(255, 255, 255, 12)),
-    (0.48, rgba(255, 255, 255, 0)),
-    (0.76, rgba(0, 0, 0, 24)),
-    (1.0, rgba(255, 255, 255, 48)),
+/// Curved-glass surface optics tuned per palette: a tight upper meniscus
+/// catchlight, a crystal-clear quiet centre, subtle lower curvature depth,
+/// and an opposing bottom internal reflection. Allocated only when a surface
+/// is built; zero screen capture or per-frame shader cost.
+const LENS_COATING_LIGHT: [(f32, Color); 6] = [
+    (0.0, rgba(255, 255, 255, 108)),
+    (0.14, rgba(255, 255, 255, 26)),
+    (0.42, rgba(255, 255, 255, 0)),
+    (0.76, rgba(16, 24, 38, 18)),
+    (0.92, rgba(255, 255, 255, 28)),
+    (1.0, rgba(255, 255, 255, 86)),
 ];
+
+const LENS_COATING_DARK: [(f32, Color); 6] = [
+    (0.0, rgba(235, 245, 255, 72)),
+    (0.15, rgba(225, 238, 255, 14)),
+    (0.44, rgba(225, 238, 255, 0)),
+    (0.76, rgba(0, 4, 12, 34)),
+    (0.92, rgba(215, 234, 255, 22)),
+    (1.0, rgba(235, 246, 255, 60)),
+];
+
+/// Inner refractive bevel drawn just inside the outer specular rim for Liquid
+/// Glass, giving rounded edges physical thickness without a screen capture.
+const LENS_BEVEL_LIGHT: [(f32, Color); 5] = [
+    (0.0, rgba(255, 255, 255, 118)),
+    (0.28, rgba(255, 255, 255, 14)),
+    (0.55, rgba(0, 0, 0, 0)),
+    (0.80, rgba(12, 20, 34, 24)),
+    (1.0, rgba(255, 255, 255, 84)),
+];
+
+const LENS_BEVEL_DARK: [(f32, Color); 5] = [
+    (0.0, rgba(232, 244, 255, 86)),
+    (0.28, rgba(220, 236, 255, 10)),
+    (0.55, rgba(0, 0, 0, 0)),
+    (0.80, rgba(0, 0, 0, 44)),
+    (1.0, rgba(222, 238, 255, 64)),
+];
+
+fn lens_coating_stops(light: bool) -> &'static [(f32, Color)] {
+    if light {
+        &LENS_COATING_LIGHT
+    } else {
+        &LENS_COATING_DARK
+    }
+}
+
+fn lens_bevel_stops(light: bool) -> &'static [(f32, Color)] {
+    if light {
+        &LENS_BEVEL_LIGHT
+    } else {
+        &LENS_BEVEL_DARK
+    }
+}
 
 impl Theme {
     pub fn group_style(self) -> crate::gfx::GroupStyle {
@@ -109,9 +160,9 @@ impl Theme {
             (Material::Frosted, false) => pick(rgba(34, 38, 46, 144), rgba(40, 44, 52, 255)),
             (Material::Clear, _) => pick(rgba(255, 255, 255, 14), rgba(38, 40, 46, 255)),
             (Material::LiquidGlass, true) => {
-                pick(rgba(245, 249, 255, 36), rgba(230, 234, 240, 255))
+                pick(rgba(246, 250, 255, 24), rgba(230, 234, 240, 255))
             }
-            (Material::LiquidGlass, false) => pick(rgba(22, 28, 38, 68), rgba(34, 40, 50, 255)),
+            (Material::LiquidGlass, false) => pick(rgba(18, 24, 34, 46), rgba(34, 40, 50, 255)),
         };
         let (sheen, rim) = match (material, light) {
             (Material::Standard, _) => (38, [150, 40, 30, 105]),
@@ -120,8 +171,8 @@ impl Theme {
             // All the light is on the edge, like a lens.
             (Material::Clear, _) => (56, [235, 80, 60, 190]),
             (Material::LiquidGlass, _) if !translucent => (0, [100, 30, 25, 70]),
-            (Material::LiquidGlass, true) => (76, [245, 95, 25, 220]),
-            (Material::LiquidGlass, false) => (60, [220, 70, 20, 185]),
+            (Material::LiquidGlass, true) => (64, [255, 68, 24, 235]),
+            (Material::LiquidGlass, false) => (48, [245, 56, 20, 205]),
         };
         let panel_tint = match (material, light) {
             // A single translucent coating over the native blur. Do not add
@@ -131,8 +182,8 @@ impl Theme {
             (Material::Frosted, true) => pick(rgba(246, 248, 252, 160), tint),
             (Material::Frosted, false) => pick(rgba(38, 42, 50, 148), tint),
             (Material::Clear, _) => pick(rgba(24, 24, 28, 112), tint),
-            (Material::LiquidGlass, true) => pick(rgba(245, 249, 255, 132), tint),
-            (Material::LiquidGlass, false) => pick(rgba(26, 32, 42, 120), tint),
+            (Material::LiquidGlass, true) => pick(rgba(246, 250, 255, 124), tint),
+            (Material::LiquidGlass, false) => pick(rgba(22, 28, 38, 114), tint),
         };
         Self {
             light,
@@ -177,9 +228,9 @@ impl Theme {
             (Material::Frosted, false) => pick(rgba(28, 32, 40, 184), rgba(38, 42, 50, 255)),
             (Material::Clear, _) => pick(rgba(0, 0, 0, 38), rgba(30, 32, 38, 255)),
             (Material::LiquidGlass, true) => {
-                pick(rgba(245, 249, 255, 112), rgba(236, 240, 246, 255))
+                pick(rgba(246, 250, 255, 102), rgba(236, 240, 246, 255))
             }
-            (Material::LiquidGlass, false) => pick(rgba(22, 28, 38, 136), rgba(30, 36, 46, 255)),
+            (Material::LiquidGlass, false) => pick(rgba(20, 26, 36, 122), rgba(30, 36, 46, 255)),
         };
         Self {
             tint,
@@ -194,6 +245,28 @@ impl Theme {
             tint: rgba(r, g, b, 255),
             lens: false,
             ..self
+        }
+    }
+
+    /// Deep dark obsidian surface matching the Dynamic Island pill, for the
+    /// media and AI usage popups when `menu_bar_island_dark_popups` is enabled.
+    pub(crate) fn for_island_dark(glass: Glass) -> Self {
+        let tint = if glass.is_translucent() {
+            rgba(7, 9, 13, 242)
+        } else {
+            rgba(10, 12, 17, 255)
+        };
+        Self {
+            light: false,
+            glass,
+            tint,
+            lens: false,
+            panel_tint: tint,
+            sheen: 0,
+            rim: [52, 32, 24, 36],
+            separator: rgba(255, 255, 255, 48),
+            shadow: rgba(0, 0, 0, 112),
+            indicator: rgba(255, 255, 255, 215),
         }
     }
 
@@ -218,7 +291,7 @@ impl Theme {
             coating.SetStartPoint(start)?;
             coating.SetEndPoint(end)?;
             let stops = coating.ColorStops()?;
-            for (at, color) in LENS_COATING {
+            for &(at, color) in lens_coating_stops(self.light) {
                 stops.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, color)?)?;
             }
             fills.push(coating.cast()?);
@@ -261,7 +334,7 @@ impl Theme {
         coating.SetStartPoint(start)?;
         coating.SetEndPoint(end)?;
         let stops = coating.ColorStops()?;
-        for (at, color) in LENS_COATING {
+        for &(at, color) in lens_coating_stops(self.light) {
             stops.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, color)?)?;
         }
         Ok(Some(coating.cast()?))
@@ -292,19 +365,61 @@ impl Theme {
             sheen: if self.lens { self.sheen } else { 0 },
             ..*self
         };
-        let material = GlassSurface::build(gfx, panel, radius, stroke, DockEdge::Bottom)?;
-        material.glass.SetSize(size)?;
-        material.outline.SetSize(size)?;
-        material.rim.SetSize(size)?;
-        material
-            .rim_geometry
-            .SetSize(v2(size.X - stroke, size.Y - stroke))?;
+        let material = GlassSurface::build(gfx, panel, radius, stroke, DockEdge::Bottom, false)?;
+        material.set_size(size, stroke)?;
         let root = gfx.compositor.CreateContainerVisual()?;
         root.SetSize(size)?;
         root.Children()?.InsertAtTop(&material.glass)?;
         root.Children()?.InsertAtTop(&material.rim)?;
         Ok(root)
     }
+}
+
+/// The dock's loop animation: a gradient sweep the compositor runs while the dock is on screen.
+/// The animations are created once and started or stopped as visibility and the Windows
+/// animation setting change, so a hidden dock or a still panel costs nothing.
+struct Shimmer {
+    brush: CompositionLinearGradientBrush,
+    start: Vector2KeyFrameAnimation,
+    end: Vector2KeyFrameAnimation,
+    running: Cell<bool>,
+}
+
+impl Shimmer {
+    fn set_running(&self, run: bool) -> Result<()> {
+        if run == self.running.get() {
+            return Ok(());
+        }
+        if run {
+            self.brush.StartAnimation(h!("StartPoint"), &self.start)?;
+            self.brush.StartAnimation(h!("EndPoint"), &self.end)?;
+        } else {
+            self.brush.StopAnimation(h!("StartPoint"))?;
+            self.brush.StopAnimation(h!("EndPoint"))?;
+        }
+        self.running.set(run);
+        Ok(())
+    }
+}
+
+/// The sweep's band, in relative coordinates. The shared core owns it so its tests run
+/// off Windows.
+fn shimmer_points(edge: DockEdge) -> (Vector2, Vector2, Vector2, Vector2) {
+    let sweep = shimmer::sweep(edge);
+    let [s0, e0, s1, e1] =
+        [sweep.start.0, sweep.end.0, sweep.start.1, sweep.end.1].map(|[x, y]| v2(x, y));
+    (s0, e0, s1, e1)
+}
+
+/// A hidden dock (fullscreen or slid off screen) has nothing to look at, so the sweep pauses
+/// instead of animating off screen. The Windows animation setting is only read while a shimmer
+/// exists.
+fn apply_shimmer(glass: Option<&Shimmer>, visible: bool) -> Result<()> {
+    let Some(glass) = glass else {
+        return Ok(());
+    };
+    glass.set_running(shimmer::runs(animations_enabled(), visible))?;
+    Ok(())
 }
 
 /// The material is shared so dock and preview panels follow the same theme
@@ -314,10 +429,35 @@ struct GlassSurface {
     outline: CompositionRoundedRectangleGeometry,
     rim: ShapeVisual,
     rim_geometry: CompositionRoundedRectangleGeometry,
+    bevel: Option<(CompositionRoundedRectangleGeometry, f32)>,
+    /// Only the dock passes `shimmer: true`; panels and popups stay still.
+    shimmer: Option<Shimmer>,
 }
 
 impl GlassSurface {
-    fn build(gfx: &Gfx, theme: Theme, radius: f32, stroke: f32, edge: DockEdge) -> Result<Self> {
+    fn set_size(&self, size: Vector2, stroke: f32) -> Result<()> {
+        self.glass.SetSize(size)?;
+        self.outline.SetSize(size)?;
+        self.rim.SetSize(size)?;
+        self.rim_geometry
+            .SetSize(v2((size.X - stroke).max(0.0), (size.Y - stroke).max(0.0)))?;
+        if let Some((bevel_geometry, inset)) = &self.bevel {
+            bevel_geometry.SetSize(v2(
+                (size.X - inset * 2.0).max(0.0),
+                (size.Y - inset * 2.0).max(0.0),
+            ))?;
+        }
+        Ok(())
+    }
+
+    fn build(
+        gfx: &Gfx,
+        theme: Theme,
+        radius: f32,
+        stroke: f32,
+        edge: DockEdge,
+        shimmer: bool,
+    ) -> Result<Self> {
         let c = &gfx.compositor;
         let glass = c.CreateContainerVisual()?;
         let outline = c.CreateRoundedRectangleGeometry()?;
@@ -335,7 +475,7 @@ impl GlassSurface {
                 0.0,
                 rgba(255, 255, 255, theme.sheen),
             )?)?;
-            let falloff = if theme.lens { 0.22 } else { 0.55 };
+            let falloff = if theme.lens { 0.12 } else { 0.55 };
             stops.Append(
                 &c.CreateColorGradientStopWithOffsetAndColor(falloff, rgba(255, 255, 255, 0))?,
             )?;
@@ -347,6 +487,67 @@ impl GlassSurface {
             fill.SetBrush(brush)?;
             glass.Children()?.InsertAtTop(&fill)?;
         }
+
+        // Subtle continuous shimmer that sweeps along the dock's long axis.
+        // Kept very soft so it reads as living glass rather than a busy highlight.
+        let shimmer = if shimmer && theme.sheen > 0 {
+            let sweep = c.CreateSpriteVisual()?;
+            sweep.SetRelativeSizeAdjustment(v2(1.0, 1.0))?;
+            let brush = c.CreateLinearGradientBrush()?;
+            brush.SetInterpolationSpace(CompositionColorSpace::RgbLinear)?;
+            // Start and end points place a soft band just outside the surface,
+            // so the loop restart is invisible. The sweep follows the dock's
+            // long axis, which the dock caller passes as `edge`.
+            let (s0, e0, s1, e1) = shimmer_points(edge);
+            // The resting position is the band just outside the surface: a stopped
+            // shimmer leaves plain glass instead of a frozen highlight.
+            brush.SetStartPoint(s0)?;
+            brush.SetEndPoint(e0)?;
+            let stops = brush.ColorStops()?;
+            let peak = (theme.sheen as u16 * 22 / 64).min(36) as u8; // scale with sheen, soft cap
+            stops.Append(
+                &c.CreateColorGradientStopWithOffsetAndColor(0.0, rgba(255, 255, 255, 0))?,
+            )?;
+            stops.Append(
+                &c.CreateColorGradientStopWithOffsetAndColor(0.38, rgba(255, 255, 255, 0))?,
+            )?;
+            stops.Append(
+                &c.CreateColorGradientStopWithOffsetAndColor(0.5, rgba(255, 255, 255, peak))?,
+            )?;
+            stops.Append(
+                &c.CreateColorGradientStopWithOffsetAndColor(0.62, rgba(255, 255, 255, 0))?,
+            )?;
+            stops.Append(
+                &c.CreateColorGradientStopWithOffsetAndColor(1.0, rgba(255, 255, 255, 0))?,
+            )?;
+            sweep.SetBrush(&brush)?;
+            glass.Children()?.InsertAtTop(&sweep)?;
+
+            const SHIMMER: TimeSpan = TimeSpan {
+                Duration: 48_000_000, // 4.8 s — slow, elegant sweep
+            };
+            let start = c.CreateVector2KeyFrameAnimation()?;
+            start.InsertKeyFrame(0.0, s0)?;
+            start.InsertKeyFrame(1.0, s1)?;
+            start.SetDuration(SHIMMER)?;
+            start.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
+
+            let end = c.CreateVector2KeyFrameAnimation()?;
+            end.InsertKeyFrame(0.0, e0)?;
+            end.InsertKeyFrame(1.0, e1)?;
+            end.SetDuration(SHIMMER)?;
+            end.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
+
+            // Started by `Scene::apply` once the dock is actually on screen.
+            Some(Shimmer {
+                brush,
+                start,
+                end,
+                running: Cell::new(false),
+            })
+        } else {
+            None
+        };
 
         let rim_brush = c.CreateLinearGradientBrush()?;
         rim_brush.SetStartPoint(v2(0.0, 0.0))?;
@@ -365,12 +566,39 @@ impl GlassSurface {
         rim_shape.SetStrokeBrush(&rim_brush)?;
         rim_shape.SetStrokeThickness(stroke)?;
         let rim = c.CreateShapeVisual()?;
-        rim.Shapes()?.Append(&rim_shape)?;
+        let shapes = rim.Shapes()?;
+        let bevel = if theme.lens {
+            let bevel_stroke = (stroke * 1.75).max(1.5);
+            let bevel_inset = stroke + bevel_stroke / 2.0;
+            let bevel_radius = (radius - bevel_inset).max(0.0);
+            let bevel_brush = c.CreateLinearGradientBrush()?;
+            let (start, end) = reflection_axis(edge);
+            bevel_brush.SetStartPoint(start)?;
+            bevel_brush.SetEndPoint(end)?;
+            bevel_brush.SetInterpolationSpace(CompositionColorSpace::RgbLinear)?;
+            let bevel_stops = bevel_brush.ColorStops()?;
+            for &(at, color) in lens_bevel_stops(theme.light) {
+                bevel_stops.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, color)?)?;
+            }
+            let bevel_geometry = c.CreateRoundedRectangleGeometry()?;
+            bevel_geometry.SetOffset(v2(bevel_inset, bevel_inset))?;
+            bevel_geometry.SetCornerRadius(v2(bevel_radius, bevel_radius))?;
+            let bevel_shape = c.CreateSpriteShapeWithGeometry(&bevel_geometry)?;
+            bevel_shape.SetStrokeBrush(&bevel_brush)?;
+            bevel_shape.SetStrokeThickness(bevel_stroke)?;
+            shapes.Append(&bevel_shape)?;
+            Some((bevel_geometry, bevel_inset))
+        } else {
+            None
+        };
+        shapes.Append(&rim_shape)?;
         Ok(Self {
             glass,
             outline,
             rim,
             rim_geometry,
+            bevel,
+            shimmer,
         })
     }
 }
@@ -754,6 +982,7 @@ mod attention_tests {
             target: None,
             slide: 0.0,
             snap: true,
+            visible: true,
         })?;
         // At the icon's top right, ending where an overlay would.
         let icon = state.rects[0];
@@ -840,6 +1069,7 @@ mod attention_tests {
             target: None,
             slide: 0.0,
             snap: true,
+            visible: true,
         })?;
         let icon = state.rects[0];
         assert!(visual.Size()?.X > 0.0);
@@ -1049,6 +1279,7 @@ mod attention_tests {
             target: None,
             slide: 0.0,
             snap: true,
+            visible: true,
         })?;
         let icon = state.rects[0];
         assert!(visual.Size()?.X > 0.0 && visual.Size()?.X < icon.width);
@@ -1136,6 +1367,7 @@ mod attention_tests {
                     target: None,
                     slide: 0.0,
                     snap: false,
+                    visible: true,
                 })?;
                 assert!(visual.IsVisible()?);
                 assert!(visual.Scale()?.X > 0.0);
@@ -1175,6 +1407,9 @@ pub struct Frame<'a> {
     pub slide: f32,
     /// Align to whole pixels; only at rest, where sharpness matters.
     pub snap: bool,
+    /// Whether the dock window is actually on screen: false while a fullscreen app hides it
+    /// and once it has slid fully away, so the shimmer loop stops in both cases.
+    pub visible: bool,
 }
 
 struct Label {
@@ -1208,6 +1443,7 @@ pub struct Scene {
     frames: [Visual; 3],
     outline: CompositionRoundedRectangleGeometry,
     rim_geometry: CompositionRoundedRectangleGeometry,
+    bevel: Option<(CompositionRoundedRectangleGeometry, f32)>,
     content: ContainerVisual,
     /// Frame drawn around the icon a dragged app would join.
     merge: ShapeVisual,
@@ -1232,9 +1468,18 @@ pub struct Scene {
     indicators: Vec<Option<ShapeVisual>>,
     labels: Vec<Option<Label>>,
     remove_label: Option<Label>,
+    /// The dock glass's looping sweep; stopped whenever the dock is hidden or Windows
+    /// animations are off.
+    shimmer: Option<Shimmer>,
 }
 
 impl Scene {
+    /// Starts or stops the dock shimmer right away, for transitions that only move windows
+    /// (fullscreen hide and reveal) and may not draw another frame on an idle dock.
+    pub fn set_shimmer_visible(&self, visible: bool) -> Result<()> {
+        apply_shimmer(self.shimmer.as_ref(), visible)
+    }
+
     /// Where the slot is drawn now, along the dock, in dock coordinates.
     pub fn slot_along(&self, index: usize) -> Option<f32> {
         let offset = self.slots.get(index)?.Offset().ok()?;
@@ -1285,7 +1530,9 @@ impl Scene {
             outline,
             rim,
             rim_geometry,
-        } = GlassSurface::build(gfx, theme, radius, stroke, frame.edge)?;
+            bevel,
+            shimmer,
+        } = GlassSurface::build(gfx, theme, radius, stroke, frame.edge, true)?;
         layers.InsertAtTop(&glass)?;
         layers.InsertAtTop(&rim)?;
 
@@ -1371,6 +1618,7 @@ impl Scene {
             frames: [shadow_host.cast()?, glass.cast()?, rim.cast()?],
             outline,
             rim_geometry,
+            bevel,
             content,
             merge,
             merge_geometry,
@@ -1387,6 +1635,7 @@ impl Scene {
             indicators,
             labels,
             remove_label,
+            shimmer,
         })
     }
 
@@ -1540,6 +1789,7 @@ impl Scene {
     /// - `lifts`: how far each slot rises above its resting position (bounce).
     /// - `snap`: whether to align to pixels. Used at rest for sharpness; fractional
     ///   positions are retained during movement for smooth animation.
+    /// - `visible`: whether the dock is on screen; a hidden dock stops the shimmer.
     pub fn apply(&self, frame: &Frame<'_>) -> Result<()> {
         let Frame {
             state,
@@ -1549,11 +1799,13 @@ impl Scene {
             target,
             slide,
             snap,
+            visible,
         } = *frame;
         let fit = |value: f32| if snap { value.round() } else { value };
         let place = |rect: Rect| self.frame.rect(rect);
         let (slide_x, slide_y) = self.frame.outward(slide);
         self.root.SetOffset(v3(slide_x, slide_y))?;
+        apply_shimmer(self.shimmer.as_ref(), visible)?;
         self.raise(drag.map(|drag| drag.index))?;
         self.place_merge(target.and_then(|index| {
             Some((
@@ -1577,6 +1829,12 @@ impl Scene {
         self.outline.SetSize(size)?;
         self.rim_geometry
             .SetSize(v2(size.X - self.stroke, size.Y - self.stroke))?;
+        if let Some((bevel_geometry, inset)) = &self.bevel {
+            bevel_geometry.SetSize(v2(
+                (size.X - inset * 2.0).max(0.0),
+                (size.Y - inset * 2.0).max(0.0),
+            ))?;
+        }
 
         for (index, rect) in state.rects.iter().enumerate() {
             let Rect {

@@ -167,6 +167,8 @@ enum Action {
     Redraw,
     /// Hide the window, then open the target.
     Open(String),
+    /// Hide the window, then focus an existing window of the app or launch it (#244).
+    OpenApp(String),
     Reveal(String),
     RunAsAdmin(String),
     Uninstall(Removal),
@@ -1132,7 +1134,7 @@ impl App {
         }
     }
 
-    fn activate(&mut self, reveal: bool) -> Action {
+    fn activate(&mut self, reveal: bool, force_new: bool) -> Action {
         self.ensure_search_current();
         let Some(row) = self.rows.get(self.selected) else {
             return Action::None;
@@ -1166,6 +1168,8 @@ impl App {
         self.field.clear();
         if reveal {
             Action::Reveal(entry.target)
+        } else if entry.kind == Kind::App && !force_new {
+            Action::OpenApp(entry.target)
         } else {
             Action::Open(entry.target)
         }
@@ -1225,7 +1229,7 @@ impl App {
                 self.field.clear();
                 self.edited()
             }
-            VK_RETURN => self.activate(control),
+            VK_RETURN => self.activate(control, key_down(VK_SHIFT)),
             VK_UP => self.move_selection(-1),
             VK_DOWN => self.move_selection(1),
             VK_TAB => self.move_selection(if key_down(VK_SHIFT) { -1 } else { 1 }),
@@ -1335,7 +1339,7 @@ impl App {
                 if self.rows[row].entry.kind == Kind::FullDefinition {
                     return Action::Redraw;
                 }
-                self.activate(key_down(VK_CONTROL))
+                self.activate(key_down(VK_CONTROL), key_down(VK_SHIFT))
             }
             None => Action::None,
         }
@@ -1698,6 +1702,13 @@ fn perform(window: HWND, action: Action) {
         Action::Open(target) => {
             hand_over_foreground();
             shell::open(target);
+            hide(window);
+        }
+        Action::OpenApp(target) => {
+            hand_over_foreground();
+            if !shell::focus_existing_app(&target) {
+                shell::open(target);
+            }
             hide(window);
         }
         Action::Reveal(path) => {

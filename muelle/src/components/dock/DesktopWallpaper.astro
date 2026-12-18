@@ -11,7 +11,12 @@ const urls = await Promise.all(
 );
 ---
 
-<div class="desk-wallpaper" data-wallpaper data-wallpaper-urls={JSON.stringify(urls)} aria-hidden="true">
+<div
+  class="desk-wallpaper"
+  data-wallpaper
+  data-wallpaper-urls={JSON.stringify(urls)}
+  aria-hidden="true"
+>
   <div class="desk-wallpaper-layer" data-wallpaper-layer></div>
   <div class="desk-wallpaper-layer" data-wallpaper-layer></div>
 </div>

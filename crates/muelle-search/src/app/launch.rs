@@ -9,7 +9,8 @@ use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::Security::Authentication::Identity::{GetUserNameExW, NameDisplay};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    VIRTUAL_KEY, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_UP,
+    VIRTUAL_KEY, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT,
+    VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     BeginDeferWindowPos, DeferWindowPos, EndDeferWindowPos, EnumWindows, GWL_EXSTYLE,
@@ -425,7 +426,11 @@ impl App {
         if self.config.learn {
             self.record("", &target);
         }
-        Action::Open(target)
+        if matches!(slot, Slot::Pinned(_) | Slot::App(_)) && !crate::input::key_down(VK_SHIFT) {
+            Action::OpenApp(target)
+        } else {
+            Action::Open(target)
+        }
     }
 
     pub(super) fn grid_moved(&mut self, x: f32, y: f32) -> Action {
@@ -647,7 +652,13 @@ impl App {
                     self.record(&self.field.text(), &target);
                 }
                 self.field.clear();
-                return Action::Open(target);
+                return if target.starts_with("shell:AppsFolder\\")
+                    && !crate::input::key_down(VK_SHIFT)
+                {
+                    Action::OpenApp(target)
+                } else {
+                    Action::Open(target)
+                };
             }
             Choice::RunAsAdmin(path) => {
                 self.field.clear();

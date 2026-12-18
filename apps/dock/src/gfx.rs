@@ -81,7 +81,7 @@ use windows::{
             DirectWrite::{
                 DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
                 DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                DWRITE_HIT_TEST_METRICS, DWRITE_MEASURING_MODE_NATURAL,
+                DWRITE_HIT_TEST_METRICS, DWRITE_MEASURING_MODE_NATURAL, DWRITE_OVERHANG_METRICS,
                 DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_READING_DIRECTION_RIGHT_TO_LEFT,
                 DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_METRICS,
                 DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
@@ -1131,9 +1131,15 @@ impl Gfx {
         })
     }
 
-    /// `margin`: the tile's inset as a fraction of `side`, the other tiles'
-    /// while every icon is on one (`tiles::INSET`).
-    pub fn start_brush(&self, side: u32, margin: f32) -> Result<CompositionSurfaceBrush> {
+    /// `margin`: the tile's inset as a fraction of `side`, matching the other
+    /// tiles while every icon is on one (`tiles::inset_for`).
+    /// `logo_fraction`: the Windows logo's side as a fraction of `side`.
+    pub fn start_brush(
+        &self,
+        side: u32,
+        margin: f32,
+        logo_fraction: f32,
+    ) -> Result<CompositionSurfaceBrush> {
         let size = side as f32;
         self.draw(side, side, |dc| {
             // Same margin and corner ratio as a macOS app icon.
@@ -1192,7 +1198,7 @@ impl Gfx {
                 // (0.85 of 18.5 units in its SVG), on whole pixels so the
                 // edges stay sharp at every icon size.
                 let white = dc.CreateSolidColorBrush(&rgb(1.0, 1.0, 1.0, 0.97), None)?;
-                let logo = (size * 0.44).round();
+                let logo = (size * logo_fraction).round();
                 let gap = (logo * 0.046).round().max(1.0);
                 let pane = ((logo - gap) / 2.0).floor();
                 let origin = ((size - (2.0 * pane + gap)) / 2.0).round();
@@ -1221,57 +1227,65 @@ impl Gfx {
         self.text_brush_sized(text, scale, 13.0, bold, ink)
     }
 
-    /// Input source in a rounded outline, as the macOS menu bar shows it:
-    /// "EN", or the IME mode of a CJK layout ("한", "あ", "A").
+    /// Compact fixed-width input source badge (macOS style): shows the IME mode
+    /// glyph directly ("中", "A", "あ", "한") when present, or the language code
+    /// ("EN", "FR") otherwise, keeping neighboring menu bar icons stationary.
     pub fn input_brush(&self, text: &str, scale: f32, ink: Ink) -> Result<LabelBrush> {
-        // "JA:あ": the language goes in the outline, as macOS outlines the
-        // input source, and the IME mode follows it as plain text.
-        let (boxed, after) = text.split_once(':').unwrap_or((text, ""));
-        // SAFETY: Strings and structures passed to each call remain alive for its duration.
-        let measure = |text: &str, weight| -> Result<(IDWriteTextLayout, DWRITE_TEXT_METRICS)> {
-            let utf16: Vec<u16> = text.encode_utf16().collect();
-            unsafe {
-                let format = self.dwrite.CreateTextFormat(
-                    text_font(),
-                    None,
-                    weight,
-                    DWRITE_FONT_STYLE_NORMAL,
-                    DWRITE_FONT_STRETCH_NORMAL,
-                    11.0 * scale,
-                    w!(""),
-                )?;
-                let layout = self
-                    .dwrite
-                    .CreateTextLayout(&utf16, &format, 256.0, 256.0)?;
-                let mut metrics = DWRITE_TEXT_METRICS::default();
-                layout.GetMetrics(&mut metrics)?;
-                Ok((layout, metrics))
-            }
-        };
-        let (layout, metrics) = measure(boxed, DWRITE_FONT_WEIGHT_SEMI_BOLD)?;
-        let mode = if after.is_empty() {
-            None
+        let label = input_badge_label(text);
+        let font_size = if label.chars().count() >= 3 {
+            9.0 * scale
         } else {
-            Some(measure(after, DWRITE_FONT_WEIGHT_SEMI_BOLD)?)
+            10.5 * scale
         };
+        let utf16: Vec<u16> = label.encode_utf16().collect();
+        let width = (24.0 * scale).round();
         let height = (16.0 * scale).round();
-        let box_width = (metrics.width + 8.0 * scale).max(height).round();
-        let gap = (4.0 * scale).round();
-        let width = mode
-            .as_ref()
-            .map_or(box_width, |(_, mode)| (box_width + gap + mode.width).ceil());
-        let stroke = (1.2 * scale).max(1.0);
+        let padding = (2.0 * scale).round();
+        let stroke = scale.max(1.0);
+        let layout_width = width - 2.0 * padding;
+        // SAFETY: DirectWrite receives an owned UTF-16 buffer that lives
+        // through the call.
+        let (layout, origin) = unsafe {
+            let format = self.dwrite.CreateTextFormat(
+                text_font(),
+                None,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                font_size,
+                w!(""),
+            )?;
+            format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+            format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+            let layout = self
+                .dwrite
+                .CreateTextLayout(&utf16, &format, layout_width, height)?;
+            layout.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+            let ellipsis = self.dwrite.CreateEllipsisTrimmingSign(&format)?;
+            layout.SetTrimming(
+                &DWRITE_TRIMMING {
+                    granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                    ..Default::default()
+                },
+                &ellipsis,
+            )?;
+            let overhang = layout.GetOverhangMetrics()?;
+            let origin =
+                optical_center_origin(width, height, layout_width, height, padding, overhang);
+            (layout, origin)
+        };
         let brush = self.draw(width as u32, height as u32, |dc| {
             // SAFETY: The brush and layouts live for the drawing calls.
             unsafe {
                 let ink = dc.CreateSolidColorBrush(&ink.color(), None)?;
-                let radius = 4.0 * scale;
+                let radius = 3.5 * scale;
+                ink.SetOpacity(0.85);
                 dc.DrawRoundedRectangle(
                     &D2D1_ROUNDED_RECT {
                         rect: D2D_RECT_F {
                             left: stroke / 2.0,
                             top: stroke / 2.0,
-                            right: box_width - stroke / 2.0,
+                            right: width - stroke / 2.0,
                             bottom: height - stroke / 2.0,
                         },
                         radiusX: radius,
@@ -1281,26 +1295,8 @@ impl Gfx {
                     stroke,
                     None,
                 );
-                dc.DrawTextLayout(
-                    Vector2 {
-                        X: ((box_width - metrics.width) / 2.0).round(),
-                        Y: ((height - metrics.height) / 2.0).round(),
-                    },
-                    &layout,
-                    &ink,
-                    D2D1_DRAW_TEXT_OPTIONS_NONE,
-                );
-                if let Some((layout, metrics)) = &mode {
-                    dc.DrawTextLayout(
-                        Vector2 {
-                            X: box_width + gap,
-                            Y: ((height - metrics.height) / 2.0).round(),
-                        },
-                        layout,
-                        &ink,
-                        D2D1_DRAW_TEXT_OPTIONS_NONE,
-                    );
-                }
+                ink.SetOpacity(0.95);
+                dc.DrawTextLayout(origin, &layout, &ink, D2D1_DRAW_TEXT_OPTIONS_NONE);
             }
             Ok(())
         })?;
@@ -1606,6 +1602,83 @@ impl Gfx {
                         DWRITE_MEASURING_MODE_NATURAL,
                     );
                 }
+            }
+            Ok(())
+        })?;
+        Ok(LabelBrush {
+            brush,
+            width: side,
+            height: side,
+        })
+    }
+
+    /// Notification bell glyph, with a crisp red unread dot when `unread` is true.
+    pub fn notification_bell_brush(
+        &self,
+        glyph: char,
+        scale: f32,
+        ink: Ink,
+        unread: bool,
+    ) -> Result<LabelBrush> {
+        if !unread {
+            return self.glyph_brush(&[(glyph, 1.0)], scale, ink);
+        }
+        let side = (18.0 * scale).round();
+        // SAFETY: The format lives for the drawing below.
+        let format = unsafe {
+            let format = self.dwrite.CreateTextFormat(
+                icon_font(),
+                None,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                15.0 * scale,
+                w!(""),
+            )?;
+            format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+            format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+            format
+        };
+        let brush = self.draw(side as u32, side as u32, |dc| {
+            let area = D2D_RECT_F {
+                left: 0.0,
+                top: 0.0,
+                right: side,
+                bottom: side,
+            };
+            let radius = (2.6 * scale).max(2.0);
+            let center = Vector2 {
+                X: (side * 0.78).min(side - radius - 0.5),
+                Y: (side * 0.24).max(radius + 0.5),
+            };
+            // SAFETY: Brushes, format and text live for the drawing calls.
+            unsafe {
+                let ink_brush = dc.CreateSolidColorBrush(&ink.color(), None)?;
+                let mut units = [0u16; 2];
+                let text = glyph.encode_utf16(&mut units);
+                dc.DrawText(
+                    text,
+                    &format,
+                    &area,
+                    &ink_brush,
+                    D2D1_DRAW_TEXT_OPTIONS_NONE,
+                    DWRITE_MEASURING_MODE_NATURAL,
+                );
+                let dot_color = D2D1_COLOR_F {
+                    r: 1.0,
+                    g: 0.231,
+                    b: 0.188,
+                    a: 1.0,
+                };
+                let dot_brush = dc.CreateSolidColorBrush(&dot_color, None)?;
+                dc.FillEllipse(
+                    &D2D1_ELLIPSE {
+                        point: center,
+                        radiusX: radius,
+                        radiusY: radius,
+                    },
+                    &dot_brush,
+                );
             }
             Ok(())
         })?;
@@ -2030,6 +2103,185 @@ mod recovery_tests {
     };
 
     #[test]
+    fn input_badge_label_uses_ime_glyph_directly_when_present() {
+        assert_eq!(input_badge_label("EN"), "EN");
+        assert_eq!(input_badge_label("FIL"), "FIL");
+        assert_eq!(input_badge_label("ZH:中"), "中");
+        assert_eq!(input_badge_label("ZH:A"), "A");
+        assert_eq!(input_badge_label("JA:あ"), "あ");
+        assert_eq!(input_badge_label("JA:カ"), "カ");
+        assert_eq!(input_badge_label("KO:한"), "한");
+        assert_eq!(input_badge_label("ZH:"), "ZH");
+        assert_eq!(input_badge_label(""), "");
+        assert_eq!(input_badge_label(":"), "");
+        assert_eq!(input_badge_label(":A"), "A");
+        assert_eq!(input_badge_label("JA:あ:extra"), "あ:extra");
+    }
+
+    #[test]
+    fn input_labels_use_the_same_slot_across_ime_modes_and_dpi() -> Result<()> {
+        let _queue = unsafe {
+            CreateDispatcherQueueController(DispatcherQueueOptions {
+                dwSize: size_of::<DispatcherQueueOptions>() as u32,
+                threadType: DQTYPE_THREAD_CURRENT,
+                apartmentType: DQTAT_COM_STA,
+            })?
+        };
+        let gfx = Gfx::new()?;
+        for scale in [0.7, 1.0, 1.25, 1.5, 2.0, 2.5] {
+            for ink in [Ink::Dark, Ink::Light] {
+                let english = gfx.input_brush("EN", scale, ink)?;
+                assert_eq!(english.width, (24.0 * scale).round());
+                assert_eq!(english.height, (16.0 * scale).round());
+                for label in [
+                    "FR",
+                    "DE",
+                    "RU",
+                    "AR",
+                    "FIL",
+                    "ZH:A",
+                    "ZH:中",
+                    "JA:あ",
+                    "JA:カ",
+                    "JA:ｶ",
+                    "JA:Ａ",
+                    "KO:한",
+                    "",
+                    ":",
+                    ":A",
+                    "JA:あ:extra",
+                    "🌐",
+                ] {
+                    let brush = gfx.input_brush(label, scale, ink)?;
+                    assert_eq!(
+                        (brush.width, brush.height),
+                        (english.width, english.height),
+                        "{label} at {scale}x"
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn optical_center_origin_aligns_ink_bounds_to_canvas_center() {
+        // Uppercase Latin glyph sitting lower inside its line box:
+        // ink occupies x=[10, 20], y=[8, 19] inside a 30x24 layout on a 36x24 badge.
+        let origin = optical_center_origin(
+            36.0,
+            24.0,
+            30.0,
+            24.0,
+            3.0,
+            DWRITE_OVERHANG_METRICS {
+                left: -10.0,
+                top: -8.0,
+                right: -10.0,
+                bottom: -5.0,
+            },
+        );
+        assert_eq!(origin.X, 3.0);
+        assert_eq!(origin.Y, -1.5);
+
+        // Already-centered CJK glyph: ink occupies y=[5, 19] inside 30x24.
+        let cjk = optical_center_origin(
+            36.0,
+            24.0,
+            30.0,
+            24.0,
+            3.0,
+            DWRITE_OVERHANG_METRICS {
+                left: -8.0,
+                top: -5.0,
+                right: -8.0,
+                bottom: -5.0,
+            },
+        );
+        assert_eq!(cjk.X, 3.0);
+        assert_eq!(cjk.Y, 0.0);
+
+        // Zero, inverted, and NaN overhang metrics fall back cleanly.
+        for degenerate in [
+            DWRITE_OVERHANG_METRICS::default(),
+            DWRITE_OVERHANG_METRICS {
+                left: -20.0,
+                top: -15.0,
+                right: -20.0,
+                bottom: -15.0,
+            },
+            DWRITE_OVERHANG_METRICS {
+                left: f32::NAN,
+                top: f32::NAN,
+                right: f32::NAN,
+                bottom: f32::NAN,
+            },
+        ] {
+            let fallback = optical_center_origin(36.0, 24.0, 30.0, 24.0, 3.0, degenerate);
+            assert_eq!(fallback.X, 3.0);
+            assert_eq!(fallback.Y, 0.0);
+        }
+    }
+
+    #[test]
+    fn directwrite_overhang_lifts_latin_caps_more_than_cjk() -> Result<()> {
+        let _queue = unsafe {
+            CreateDispatcherQueueController(DispatcherQueueOptions {
+                dwSize: size_of::<DispatcherQueueOptions>() as u32,
+                threadType: DQTYPE_THREAD_CURRENT,
+                apartmentType: DQTAT_COM_STA,
+            })?
+        };
+        let gfx = Gfx::new()?;
+        let scale = 1.5f32;
+        let measure = |label: &str| -> Result<(Vector2, DWRITE_OVERHANG_METRICS)> {
+            let font_size = 10.5 * scale;
+            let utf16: Vec<u16> = label.encode_utf16().collect();
+            let width = (24.0 * scale).round();
+            let height = (16.0 * scale).round();
+            let padding = (2.0 * scale).round();
+            let layout_width = width - 2.0 * padding;
+            unsafe {
+                let format = gfx.dwrite.CreateTextFormat(
+                    text_font(),
+                    None,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    DWRITE_FONT_STYLE_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    font_size,
+                    w!(""),
+                )?;
+                format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+                format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+                let layout = gfx
+                    .dwrite
+                    .CreateTextLayout(&utf16, &format, layout_width, height)?;
+                layout.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+                let overhang = layout.GetOverhangMetrics()?;
+                let origin =
+                    optical_center_origin(width, height, layout_width, height, padding, overhang);
+                Ok((origin, overhang))
+            }
+        };
+        let (a_origin, a_overhang) = measure("A")?;
+        let (en_origin, en_overhang) = measure("EN")?;
+        let (zh_origin, zh_overhang) = measure("中")?;
+        assert!(
+            a_origin.Y < -0.5,
+            "expected 'A' to shift upward, got {a_origin:?} ({a_overhang:?})"
+        );
+        assert!(
+            en_origin.Y < -0.5,
+            "expected 'EN' to shift upward, got {en_origin:?} ({en_overhang:?})"
+        );
+        assert!(
+            zh_origin.Y.abs() < 1.5,
+            "expected '中' to stay near vertical center, got {zh_origin:?} ({zh_overhang:?})"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn labels_follow_the_first_letter_instead_of_the_ui_locale() {
         for text in [
             "العربية",
@@ -2076,6 +2328,39 @@ mod recovery_tests {
         gfx.draw_surface(2, 2, |_| Ok(()))?;
         gfx.check_device()?;
         Ok(())
+    }
+}
+
+fn optical_center_origin(
+    canvas_width: f32,
+    canvas_height: f32,
+    layout_width: f32,
+    layout_height: f32,
+    fallback_x: f32,
+    overhang: DWRITE_OVERHANG_METRICS,
+) -> Vector2 {
+    let ink_left = -overhang.left;
+    let ink_right = layout_width + overhang.right;
+    let ink_top = -overhang.top;
+    let ink_bottom = layout_height + overhang.bottom;
+    let x = if ink_right > ink_left {
+        canvas_width / 2.0 - (ink_left + ink_right) / 2.0
+    } else {
+        fallback_x
+    };
+    let y = if ink_bottom > ink_top {
+        canvas_height / 2.0 - (ink_top + ink_bottom) / 2.0
+    } else {
+        0.0
+    };
+    Vector2 { X: x, Y: y }
+}
+
+fn input_badge_label(text: &str) -> &str {
+    match text.split_once(':') {
+        Some((_, mode)) if !mode.is_empty() => mode,
+        Some((language, _)) => language,
+        None => text,
     }
 }
 

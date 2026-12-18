@@ -4,6 +4,7 @@
 use anyhow::Result;
 use muelle_config::Language;
 use muelle_shell::{
+    app_badges::{ToastSummary, has_unread_toasts},
     launcher,
     status::{self, AudioWatch, Network, Volume},
     system,
@@ -637,6 +638,41 @@ impl MenuBar {
         self.hold(gfx, Action::SystemMenu, open)
     }
 
+    /// Whether `x`, `y` (window pixels) are on the notification bell button.
+    pub fn notifications_at(&self, x: f32, y: f32) -> bool {
+        self.button_at(Action::Notifications, x, y).is_some()
+    }
+
+    /// Updates active Windows toast notifications and redraws only when the
+    /// bell's unread dot visibility changes.
+    pub fn set_notifications(&mut self, gfx: &Gfx, summary: ToastSummary) -> Result<()> {
+        self.notifications = summary;
+        if summary.count == 0 {
+            self.notifications_seen = 0;
+        }
+        let unread = has_unread_toasts(self.notifications, self.notifications_seen);
+        let shown = self.look.as_ref().map(|look| look.unread_notifications);
+        if self.widgets.notifications && shown != Some(unread) {
+            self.refresh(gfx)?;
+        }
+        Ok(())
+    }
+
+    /// Clears the bell's unread dot once the user opens Notification Center;
+    /// any newer toast notification will light it up again.
+    pub fn mark_notifications_seen(&mut self, gfx: &Gfx) -> Result<()> {
+        self.notifications_seen = self.notifications_seen.max(self.notifications.latest_id);
+        if self.widgets.notifications
+            && self
+                .look
+                .as_ref()
+                .is_some_and(|look| look.unread_notifications)
+        {
+            self.refresh(gfx)?;
+        }
+        Ok(())
+    }
+
     /// Whether `x`, `y` (window pixels) are on the arrow of the hidden icons.
     pub fn hidden_icons_at(&self, x: f32, y: f32) -> bool {
         self.button_at(Action::HiddenIcons, x, y).is_some()
@@ -793,9 +829,12 @@ impl MenuBar {
                 .tray
                 .as_ref()
                 .map_or_else(tray::Snapshot::default, tray::Watch::snapshot),
-            accessories: self.accessories.as_ref().map_or([None, None], |monitor| {
-                accessory_readings(&monitor.snapshot())
-            }),
+            accessories: self
+                .accessories
+                .as_ref()
+                .map_or([None, None, None], |monitor| {
+                    accessory_readings(&monitor.snapshot())
+                }),
             monitor: self.monitor_lines(),
             language: strings::language(),
             screen: monitor.screen,
@@ -839,6 +878,7 @@ impl MenuBar {
             library_selected: self.library_selected,
             held: self.held,
             picture: self.picture.as_ref().map(|(file, _)| file.clone()),
+            unread_notifications: has_unread_toasts(self.notifications, self.notifications_seen),
         };
         self.apply_look(gfx, look)
     }
@@ -891,11 +931,18 @@ impl MenuBar {
 
     /// Redraws when the foreground keyboard layout or IME mode changed.
     pub fn input_tick(&mut self, gfx: &Gfx) -> Result<()> {
-        let shown = self.look.as_ref().and_then(|look| look.input.as_deref());
-        if system::input_language().as_deref() == shown {
+        let Some(look) = &self.look else {
+            return self.refresh(gfx);
+        };
+        let input = system::input_language();
+        if input == look.input {
             return Ok(());
         }
-        self.refresh(gfx)
+        let mut look = look.clone();
+        let shown = self.visible && (!self.auto_hide || self.revealed);
+        self.sync_input_timer(shown, input.is_some());
+        look.input = input;
+        self.apply_look(gfx, look)
     }
 
     /// A new sample of the system monitor; redraws if what it shows changed.

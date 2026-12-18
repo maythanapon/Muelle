@@ -332,7 +332,7 @@ fn native_status_items_follow_windows_preferences_without_overrides() -> Result<
         charging: false,
         saver: false,
     });
-    look.accessories = [None, None];
+    look.accessories = [None, None, None];
     look.status.bluetooth_on = false;
     let mut battery_width = [0.0; 2];
     for mask in 0..16 {
@@ -1866,7 +1866,7 @@ fn accessory_opt_out_blocks_startup_resume_and_retry() -> Result<()> {
     assert!(
         bar.look
             .as_ref()
-            .is_some_and(|look| look.accessories == [None, None])
+            .is_some_and(|look| look.accessories == [None, None, None])
     );
     Ok(())
 }
@@ -1878,7 +1878,7 @@ fn accessory_status_ignores_hidden_metadata_and_hides_incomplete_readings() {
         state: State::Ready,
         ..Default::default()
     };
-    assert_eq!(accessory_readings(&snapshot), [None, None]);
+    assert_eq!(accessory_readings(&snapshot), [None, None, None]);
     snapshot.devices = vec![
         Device {
             id: "mouse".into(),
@@ -1896,15 +1896,24 @@ fn accessory_status_ignores_hidden_metadata_and_hides_incomplete_readings() {
             conflicting: false,
             active_audio: true,
         },
+        Device {
+            id: "keyboard".into(),
+            name: "Keyboard".into(),
+            kind: AccessoryKind::Keyboard,
+            percent: Some(84),
+            conflicting: false,
+            active_audio: false,
+        },
     ];
     let before = accessory_readings(&snapshot);
     assert!(before[0].is_some_and(|reading| reading.percent == Some(0)));
     assert!(before[1].is_some_and(|reading| reading.percent.is_none()));
+    assert!(before[2].is_some_and(|reading| reading.percent == Some(84)));
     snapshot.devices[0].name = "New name".into();
     assert!(accessory_readings(&snapshot) == before);
     for state in [State::Loading, State::Unavailable] {
         snapshot.state = state;
-        assert_eq!(accessory_readings(&snapshot), [None, None]);
+        assert_eq!(accessory_readings(&snapshot), [None, None, None]);
     }
 }
 
@@ -1936,7 +1945,7 @@ fn accessory_indicators_render_without_controls_or_popups() -> Result<()> {
                 look.material = material;
                 look.light = light;
                 look.glass = glass;
-                look.accessories = [None, None];
+                look.accessories = [None, None, None];
                 bar.build(&gfx, &look)?;
                 let root: ContainerVisual = bar.surface.Children()?.First()?.Current()?.cast()?;
                 let empty_visuals = root.Children()?.Count()?;
@@ -1950,10 +1959,14 @@ fn accessory_indicators_render_without_controls_or_popups() -> Result<()> {
                         kind: AccessoryKind::Headset,
                         percent: Some(58),
                     }),
+                    Some(AccessoryReading {
+                        kind: AccessoryKind::Keyboard,
+                        percent: Some(91),
+                    }),
                 ];
                 bar.build(&gfx, &look)?;
                 let root: ContainerVisual = bar.surface.Children()?.First()?.Current()?.cast()?;
-                assert_eq!(root.Children()?.Count()?, empty_visuals + 4);
+                assert_eq!(root.Children()?.Count()?, empty_visuals + 6);
                 assert_eq!(bar.zones.len(), controls);
                 assert!(bar.island_hits.is_empty());
                 assert!(bar.outside_click_hook.is_none());
@@ -3211,4 +3224,95 @@ fn native_calendar_card_busy_day_stays_on_the_screen() -> Result<()> {
         "the card's last row is on screen: {bottom} > {screen}"
     );
     Ok(())
+}
+
+#[test]
+#[ignore = "Creates real offscreen menu bar HWND; verifies GetWindowRect height (issue #250)"]
+fn native_menu_bar_hwnd_height_matches_visible_strip_when_idle() -> Result<()> {
+    use anyhow::Context;
+    use windows::Win32::{
+        System::WinRT::{
+            CreateDispatcherQueueController, DQTAT_COM_STA, DQTYPE_THREAD_CURRENT,
+            DispatcherQueueOptions,
+        },
+        UI::WindowsAndMessaging::GetWindowRect,
+    };
+    // SAFETY: All composition objects stay on this test's STA thread.
+    let _queue = unsafe {
+        CreateDispatcherQueueController(DispatcherQueueOptions {
+            dwSize: size_of::<DispatcherQueueOptions>() as u32,
+            threadType: DQTYPE_THREAD_CURRENT,
+            apartmentType: DQTAT_COM_STA,
+        })?
+    };
+    let gfx = Gfx::new()?;
+    let mut bar = MenuBar::create(&gfx, false, false, true, MenuBarWidgets::default())?;
+    bar.audio = None;
+    bar.appbar = None;
+    bar.auto_hide = false;
+    bar.hide_setting = false;
+    bar.visible = true;
+    bar.placed_window = None;
+    let mut look = bar.look.clone().context("initial look")?;
+    look.screen = RECT {
+        left: -32_000,
+        top: -32_000,
+        right: -30_080,
+        bottom: -30_920,
+    };
+    look.scale = 1.5;
+    look.track = Some(Track::test_fixture());
+    look.panel = None;
+    let expected_bar_height = (HEIGHT * look.scale).round() as i32;
+
+    // 1. Idle (no popup): HWND height must equal the ~28 logical px strip, not 620 px.
+    bar.build(&gfx, &look)?;
+    let mut rect = RECT::default();
+    unsafe { GetWindowRect(bar.hwnd, &mut rect)? };
+    assert_eq!(
+        rect.bottom - rect.top,
+        expected_bar_height,
+        "idle menu bar HWND must match its visible strip height"
+    );
+
+    // 2. Open popup: HWND expands synchronously to fit the popup.
+    look.panel = Some(Island::Music);
+    bar.build(&gfx, &look)?;
+    unsafe { GetWindowRect(bar.hwnd, &mut rect)? };
+    let open_height = rect.bottom - rect.top;
+    assert_eq!(open_height, bar.visual_height);
+    assert!(open_height > expected_bar_height);
+
+    // 3. Close popup: shrink is deferred until after Compositor commit, then restores strip height.
+    look.panel = None;
+    bar.build(&gfx, &look)?;
+    assert!(
+        bar.pending_shrink,
+        "closing a popup should queue deferred shrink"
+    );
+    bar.finish_window_shrink()?;
+    assert!(!bar.pending_shrink);
+    unsafe { GetWindowRect(bar.hwnd, &mut rect)? };
+    assert_eq!(
+        rect.bottom - rect.top,
+        expected_bar_height,
+        "closed popup must shrink HWND back to the visible bar strip"
+    );
+
+    bar.set_visible(false)?;
+    Ok(())
+}
+
+#[test]
+fn dark_island_popup_theme_matches_island_obsidian_surface_in_glass_and_solid() {
+    let glass = Theme::for_island_dark(appearance::Glass::Blurred);
+    assert!(!glass.light);
+    assert_eq!(glass.popup_fill(), rgba(7, 9, 13, 242));
+    assert_eq!(glass.popup_border(), rgba(255, 255, 255, 36));
+    assert!(glass.has_backdrop());
+
+    let solid = Theme::for_island_dark(appearance::Glass::Solid);
+    assert!(!solid.light);
+    assert_eq!(solid.popup_fill(), rgba(10, 12, 17, 255));
+    assert!(!solid.has_backdrop());
 }

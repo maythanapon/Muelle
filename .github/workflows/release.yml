@@ -278,9 +278,33 @@ jobs:
 
       - name: Update Defender definitions for release analysis
         if: env.SIGNING_MODE != 'Test'
-        timeout-minutes: 5
+        timeout-minutes: 8
         shell: pwsh
-        run: Update-MpSignature -ErrorAction Stop
+        run: |
+          # A fresh runner updates Defender's engine on its own at boot, and that
+          # restarts the Defender service: a request landing meanwhile fails with
+          # "The remote procedure call failed" (runner image win25-vs2026/20261213).
+          # Wait for the service and retry. The next step still refuses
+          # definitions older than one day, so nothing older can pass.
+          $sources = 'MicrosoftUpdateServer', 'MMPC'
+          for ($attempt = 1; $attempt -le 6; $attempt++) {
+            $source = $sources[($attempt - 1) % $sources.Count]
+            try {
+              Update-MpSignature -UpdateSource $source -ErrorAction Stop
+              Write-Host "Defender definitions updated from $source (attempt $attempt)."
+              exit 0
+            } catch {
+              Write-Warning "Attempt $attempt from ${source}: $($_.Exception.Message)"
+              (Get-Service -Name WinDefend).WaitForStatus('Running', [TimeSpan]::FromSeconds(60))
+              Start-Sleep -Seconds (10 * $attempt)
+            }
+          }
+          $status = Get-MpComputerStatus -ErrorAction Stop
+          if ($null -ne $status.AntivirusSignatureAge -and $status.AntivirusSignatureAge -le 1) {
+            Write-Warning "Update failed, but the runner already has current definitions ($($status.AntivirusSignatureVersion), $($status.AntivirusSignatureAge) day(s) old)."
+            exit 0
+          }
+          throw 'Defender definitions could not be updated and are older than one day.'
 
       - name: Analyze the final release files with Microsoft Defender
         if: env.SIGNING_MODE != 'Test'

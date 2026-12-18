@@ -11,6 +11,7 @@ mod ar;
 mod bn;
 mod en;
 mod es;
+mod fa;
 mod fr;
 mod hi;
 mod ko;
@@ -170,6 +171,7 @@ pub fn set_language(language: Language) {
         Language::Pt => UiLanguage::Portuguese,
         Language::Ru => UiLanguage::Russian,
         Language::Ko => UiLanguage::Korean,
+        Language::Fa => UiLanguage::Persian,
     };
     let stored = match chosen {
         UiLanguage::Spanish => 1,
@@ -182,6 +184,7 @@ pub fn set_language(language: Language) {
         UiLanguage::Portuguese => 8,
         UiLanguage::Russian => 9,
         UiLanguage::Korean => 10,
+        UiLanguage::Persian => 11,
     };
     LANGUAGE.store(stored, Ordering::Relaxed);
 }
@@ -207,6 +210,7 @@ pub fn text() -> &'static Strings {
         8 => &pt::TEXT,
         9 => &ru::TEXT,
         10 => &ko::TEXT,
+        11 => &fa::TEXT,
         _ => &en::TEXT,
     }
 }
@@ -224,6 +228,7 @@ pub fn language() -> Language {
         8 => Language::Pt,
         9 => Language::Ru,
         10 => Language::Ko,
+        11 => Language::Fa,
         _ => Language::En,
     }
 }

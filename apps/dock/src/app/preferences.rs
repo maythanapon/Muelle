@@ -364,7 +364,6 @@ impl App {
         if workspaces_changed {
             self.sync()?;
         }
-        self.sync_thumbnails();
         self.apply_menu_bar_setting();
         self.watch_win_key();
         self.update_menu_bar_app()?;
@@ -374,6 +373,7 @@ impl App {
         } else {
             self.refresh()?;
         }
+        self.sync_thumbnails();
         if follow_changed || self.config.menu_bar_dim_inactive {
             // Turned on: dims the other displays' bars at once. Turned off:
             // brightens them.
@@ -540,6 +540,7 @@ impl App {
             claude_notices: self.config.menu_bar_island_ai_notices,
             island_merged: self.config.menu_bar_island_merged,
             island_cover_tint: self.config.menu_bar_island_cover_tint,
+            island_dark_popups: self.config.menu_bar_island_dark_popups,
             // With the weekly limit or without percentages the usage changes
             // width: size it by what it shows, with the usual spaces unless
             // they were set by hand.
@@ -614,6 +615,13 @@ impl App {
                 .inspect(|()| pr("visible set"))
                 .and_then(|()| {
                     bar.set_accessories_enabled(&self.gfx, self.config.accessory_battery)
+                })
+                .and_then(|()| {
+                    let toasts = self
+                        .app_badges
+                        .as_ref()
+                        .map_or_else(Default::default, muelle_shell::app_badges::Watch::toasts);
+                    bar.set_notifications(&self.gfx, toasts)
                 });
             if let Err(error) = applied {
                 eprintln!("muelle: barra superior: {error:#}");
