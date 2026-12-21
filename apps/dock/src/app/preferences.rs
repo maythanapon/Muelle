@@ -305,11 +305,15 @@ impl App {
                 return Ok(());
             }
         }
+        if config.start_icon != self.config.start_icon {
+            self.redraw_start();
+        }
         // Slider input affects the Dock alone. Reconfiguring and redrawing the
         // menu bar costs tens of milliseconds and queues stale preview steps.
         if dock_geometry_only(&self.config, &config) {
             self.stop_mascot();
             self.config = config;
+            self.sync_dock_shimmer()?;
             return self.refresh_dock();
         }
         let appearance_changed = config.appearance != self.config.appearance
@@ -347,6 +351,7 @@ impl App {
             && config.mascot_always_visible
             && !(self.config.mascot && self.config.mascot_always_visible);
         self.config = config;
+        self.sync_dock_shimmer()?;
         if search_changed {
             crate::search_worker::sync(self.config.search.enabled);
         }
@@ -541,6 +546,7 @@ impl App {
             island_merged: self.config.menu_bar_island_merged,
             island_cover_tint: self.config.menu_bar_island_cover_tint,
             island_dark_popups: self.config.menu_bar_island_dark_popups,
+            shelf: self.config.menu_bar_shelf,
             // With the weekly limit or without percentages the usage changes
             // width: size it by what it shows, with the usual spaces unless
             // they were set by hand.
@@ -556,6 +562,10 @@ impl App {
             usage_weekly: self.config.menu_bar_usage_weekly,
             usage_percent: self.config.menu_bar_usage_percent,
         };
+        // Turned off, or with no bar to drop files on, the shelf's copies go.
+        if !self.config.menu_bar || !self.config.menu_bar_shelf {
+            crate::shelf::clear();
+        }
         if !self.config.menu_bar {
             self.menubar = None;
         } else if self.menubar.is_none() {
@@ -731,6 +741,8 @@ fn dock_geometry_only(previous: &Config, next: &Config) -> bool {
             icon_tile_scale: next.icon_tile_scale,
             icon_tile_style: next.icon_tile_style,
             icon_tint: next.icon_tint.clone(),
+            explorer_icon: next.explorer_icon,
+            start_icon: next.start_icon,
             ..previous.clone()
         }
 }

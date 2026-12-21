@@ -562,6 +562,7 @@ impl App {
                 theme,
                 scale,
                 frame: window_frame,
+                shimmer_enabled: self.config.dock_shimmer,
                 remove_label: self.remove_label.as_ref(),
             },
         )?;
@@ -621,7 +622,9 @@ impl App {
         super::lifecycle::probe("mirror: place_windows done");
         mirror.render(self.drag.as_ref())?;
         super::lifecycle::probe("mirror: render done");
-        if let Some(appbar) = &mut mirror.appbar {
+        if self.edge_free
+            && let Some(appbar) = &mut mirror.appbar
+        {
             let side = match edge {
                 DockEdge::Bottom => Edge::Bottom,
                 DockEdge::Left => Edge::Left,
@@ -668,10 +671,12 @@ impl App {
     /// old state until its next frame.
     pub(super) fn sync_dock_shimmer(&mut self) -> Result<()> {
         if let Some(stage) = &self.stage {
+            stage.scene.set_shimmer_enabled(self.config.dock_shimmer);
             stage.scene.set_shimmer_visible(self.dock_on_screen())?;
         }
         for mirror in &self.dock_mirrors {
             if let Some(stage) = &mirror.stage {
+                stage.scene.set_shimmer_enabled(self.config.dock_shimmer);
                 stage.scene.set_shimmer_visible(mirror.on_screen())?;
             }
         }
@@ -826,10 +831,8 @@ impl App {
         unsafe { GetCursorPos(&mut point).ok()? };
         let (along, _) = stage.to_dock(point);
         let state = magnify(&stage.layout, along, mirror.amount.value, &stage.magnifier);
-        let rect = state
-            .rects
-            .get(state.icon_at(&stage.layout, along, stage.gap)?)?;
-        Some(stage.start_anchor(*rect))
+        let index = state.icon_at(&stage.layout, along, stage.gap)?;
+        super::menus::rested_start_anchor(stage, index)
     }
 
     fn mirror_click(&mut self, hwnd: HWND) -> Result<Option<Outside>> {

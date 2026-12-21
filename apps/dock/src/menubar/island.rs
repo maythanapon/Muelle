@@ -108,8 +108,9 @@ pub(super) fn available_panel(
         Island::Music => music,
         Island::Usage => usage,
         Island::Volume => volume,
-        // Opened from the readout, which shows while the card can.
-        Island::System | Island::Calendar | Island::Notice => true,
+        // Opened from the readout, which shows while the card can; the shelf
+        // is drawn only while it is on, otherwise the bar closes it.
+        Island::System | Island::Calendar | Island::Notice | Island::Shelf => true,
     })
 }
 

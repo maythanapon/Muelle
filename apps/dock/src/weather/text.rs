@@ -17,6 +17,7 @@ pub fn text(language: Language) -> &'static Text {
     match language {
         Language::Es => &ES,
         Language::Fr => &FR,
+        Language::De => &DE,
         Language::Pt => &PT,
         Language::Ru => &RU,
         Language::Zh => &ZH,
@@ -25,6 +26,7 @@ pub fn text(language: Language) -> &'static Text {
         Language::Bn => &BN,
         Language::Ko => &KO,
         Language::Fa => &FA,
+        Language::Tr => &TR,
         _ => &EN,
     }
 }
@@ -99,6 +101,30 @@ const ES: Text = Text {
     stale: "Datos anteriores",
     settings: "Ubicación y clima…",
     disable: "Desactivar clima",
+};
+const DE: Text = Text {
+    conditions: [
+        "Klar",
+        "Teilweise bewölkt",
+        "Bedeckt",
+        "Nebel",
+        "Nieselregen",
+        "Regen",
+        "Gefrierender Regen",
+        "Schnee",
+        "Schauer",
+        "Gewitter",
+        "Wetter nicht verfügbar",
+    ],
+    title: "Wetter",
+    loading: "Wetter wird abgerufen…",
+    location_needed: "Standort auswählen",
+    unavailable: "Wetter nicht verfügbar",
+    current_location: "Aktueller Standort",
+    saved_location: "Gespeicherter Standort",
+    stale: "Ältere Daten",
+    settings: "Standort und Wetter…",
+    disable: "Wetter deaktivieren",
 };
 const FR: Text = Text {
     conditions: [
@@ -286,6 +312,30 @@ impl Text {
     }
 }
 
+const TR: Text = Text {
+    conditions: [
+        "Açık",
+        "Parçalı bulutlu",
+        "Kapalı",
+        "Sisli",
+        "Çisenti",
+        "Yağmurlu",
+        "Dondurucu yağmur",
+        "Karlı",
+        "Sağanak",
+        "Gök gürültülü",
+        "Hava durumu yok",
+    ],
+    title: "Hava durumu",
+    loading: "Hava durumu alınıyor…",
+    location_needed: "Konum seçin",
+    unavailable: "Hava durumu yok",
+    current_location: "Geçerli konum",
+    saved_location: "Kayıtlı konum",
+    stale: "Önceki veriler",
+    settings: "Konum ve hava durumu…",
+    disable: "Hava durumunu kapat",
+};
 const FA: Text = Text {
     conditions: [
         "صاف",

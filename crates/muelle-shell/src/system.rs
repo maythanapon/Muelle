@@ -751,6 +751,7 @@ pub enum UiLanguage {
     Spanish,
     English,
     French,
+    German,
     Chinese,
     Hindi,
     Arabic,
@@ -759,6 +760,7 @@ pub enum UiLanguage {
     Russian,
     Korean,
     Persian,
+    Turkish,
 }
 
 /// The Windows display language, or English when Muelle has no text in it.
@@ -774,6 +776,7 @@ fn ui_language_from_id(language: u16) -> UiLanguage {
     match language & 0x3FF {
         0x0A => UiLanguage::Spanish,
         0x0C => UiLanguage::French,
+        0x07 => UiLanguage::German,
         0x04 => UiLanguage::Chinese,
         0x39 => UiLanguage::Hindi,
         0x01 => UiLanguage::Arabic,
@@ -782,6 +785,7 @@ fn ui_language_from_id(language: u16) -> UiLanguage {
         0x19 => UiLanguage::Russian,
         0x12 => UiLanguage::Korean,
         0x29 => UiLanguage::Persian,
+        0x1F => UiLanguage::Turkish,
         _ => UiLanguage::English,
     }
 }
@@ -1052,7 +1056,11 @@ mod language_tests {
             (0x0819, UiLanguage::Russian),
             (0x0412, UiLanguage::Korean),
             (0x0429, UiLanguage::Persian),
-            (0x0407, UiLanguage::English),
+            (0x041F, UiLanguage::Turkish),
+            (0x0407, UiLanguage::German),
+            (0x0807, UiLanguage::German),
+            (0x0C07, UiLanguage::German),
+            (0x0411, UiLanguage::English),
         ] {
             assert_eq!(ui_language_from_id(id), expected, "LANGID {id:04x}");
         }

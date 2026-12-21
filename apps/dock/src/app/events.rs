@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::Result;
-use muelle_shell::{launcher, power, taskbar, tracker};
+use muelle_shell::{launcher, power, power_mode, system, taskbar, tracker};
 use windows::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
     System::Ole::DROPEFFECT,
@@ -169,6 +169,9 @@ pub(super) unsafe extern "system" fn on_win_event(
                 launcher::start_hidden(hwnd);
             }
             with_app("Inicio", |app| app.start_shown(shown));
+        }
+        if child == 0 && event == EVENT_OBJECT_CLOAKED {
+            launcher::search_hidden(hwnd);
         }
         // Shows the windows of the virtual desktop in front, as the Windows
         // taskbar does. A desktop switch cloaks many windows at once; the
@@ -352,6 +355,7 @@ pub fn menu_bar_mirror_event(hwnd: HWND, event: crate::menubar::MirrorEvent) -> 
                 MirrorEvent::DpiChanged => {}
                 MirrorEvent::Context(x, y) => context = Some((x, y)),
                 MirrorEvent::Press(x, y) => {
+                    bar.press_shelf(x, y);
                     if !bar.press_progress(&gfx, x, y)?
                         && !bar.press_library_search(&gfx, x, y)?
                         && !bar.press_library_scroll(&gfx, x, y)?
@@ -408,6 +412,9 @@ pub fn menu_bar_mirror_event(hwnd: HWND, event: crate::menubar::MirrorEvent) -> 
 
 pub fn menu_bar_slider_press(x: f32, y: f32) {
     with_app("volumen", |app| {
+        if let Some(bar) = &mut app.menubar {
+            bar.press_shelf(x, y);
+        }
         if let Some(bar) = &mut app.menubar
             && !bar.press_progress(&app.gfx, x, y)?
             && !bar.press_library_search(&app.gfx, x, y)?
@@ -808,6 +815,28 @@ pub fn menu_bar_dismiss_island() {
     });
 }
 
+/// The island's shelf changed: the primary bar redraws, and its copies.
+pub fn menu_bar_shelf_changed() {
+    with_app("estantería de la isla", |app| match &mut app.menubar {
+        Some(bar) => bar.refresh(&app.gfx),
+        None => Ok(()),
+    });
+}
+
+/// Files dragged over the menu bar whose window is `window`, or its copy on
+/// another display. Returns whether a drop there would keep a copy.
+pub fn menu_bar_shelf_drag(window: isize, event: crate::menubar::ShelfDrag) -> bool {
+    with_app_value("estantería de la isla", |app| {
+        let gfx = app.gfx.clone();
+        match &mut app.menubar {
+            Some(primary) => Ok(primary
+                .with_bar(&gfx, window, |bar| bar.shelf_drag(&gfx, event))?
+                .unwrap_or(false)),
+            None => Ok(false),
+        }
+    })
+}
+
 /// Redraws the menu bar from what it reads on each draw (input language,
 /// clock), without asking the network or audio again.
 pub fn menu_bar_refresh() {
@@ -1040,6 +1069,11 @@ unsafe extern "system" fn wndproc_inner(hwnd: HWND, msg: u32, w: WPARAM, l: LPAR
         // On battery or charging, or energy saver turned on or off: glass may
         // have to become solid, or the other way round.
         WM_POWERBROADCAST if w.0 == PBT_APMPOWERSTATUSCHANGE || w.0 == PBT_POWERSETTINGCHANGE => {
+            if w.0 == PBT_APMPOWERSTATUSCHANGE
+                && system::battery().is_some_and(|battery| battery.charging)
+            {
+                power_mode::restore_saver();
+            }
             if w.0 == PBT_POWERSETTINGCHANGE {
                 BACKDROP_HOST_REBUILD.store(true, Ordering::Relaxed);
                 // SAFETY: Windows owns the setting payload for this message.
@@ -1347,6 +1381,10 @@ unsafe extern "system" fn wndproc_inner(hwnd: HWND, msg: u32, w: WPARAM, l: LPAR
                 Ok(())
             });
             unsafe { PostQuitMessage(0) };
+        }
+        // A program waits in `ShowWindow` until this returns (`minimize_hook`).
+        _ if msg == crate::minimize_hook::message() => {
+            with_app("genio", |app| app.on_pre_minimize(w.0 as isize));
         }
         _ if SHELL_HOOK.get() == Some(&msg) => match w.0 {
             // Changing the foreground window does not change the app list; it

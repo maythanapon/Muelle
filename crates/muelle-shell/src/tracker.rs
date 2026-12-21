@@ -889,7 +889,8 @@ pub fn task_switcher_state() -> Option<bool> {
 
 /// Hidden by the system although "visible": on another virtual desktop, or
 /// a suspended Store app.
-pub(crate) fn is_cloaked(hwnd: HWND) -> bool {
+#[must_use]
+pub fn is_cloaked(hwnd: HWND) -> bool {
     cloak_state(hwnd) != 0
 }
 

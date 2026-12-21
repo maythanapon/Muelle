@@ -44,6 +44,7 @@ use super::{
     ACCESSORIES_CHANGED, APPBAR_CALLBACK, AUDIO_CHANGED, AUDIO_TICK_PENDING, BLUETOOTH_CHANGED,
     HEIGHT, Island, Look, MEDIA_CHANGED, MenuBar, MenuBarWidgets, Mirror, REGISTRY_CHANGED,
     STATUS_CHANGED, Span, Status, TRAY_CHANGED, TRAY_REGISTRY_CHANGED, USAGE_CHANGED, keyboard,
+    shelf_panel,
     window::{ISLAND_HOOK_WINDOW, bar_proc, mirror_proc, set_hit_zones},
 };
 
@@ -234,6 +235,12 @@ impl MenuBar {
             visual_height: 0,
             triggers_span: Span::default(),
             usage_span: Span::default(),
+            shelf_span: Span::default(),
+            shelf_press: None,
+            shelf_accepts: false,
+            shelf_dropping: false,
+            // Every bar takes files, the copies on other displays too.
+            shelf_target: shelf_panel::register_drop_target(hwnd),
             merged_clip: None,
             previous_reveal: None,
             opening: None,
@@ -305,6 +312,8 @@ impl MenuBar {
         };
         // A copy draws once the primary bar gives it something to draw.
         if primary {
+            // The primary bar redraws itself and its copies on any change.
+            crate::shelf::set_listener(hwnd.0 as isize);
             AUDIO_TICK_PENDING.store(false, Ordering::Relaxed);
             bar.update_status();
             bar.refresh(gfx)?;
@@ -586,6 +595,8 @@ impl MenuBar {
         // own card opens.
         look.sound = self.sound.clone();
         look.system = self.system.clone();
+        // Files are dragged over one display's bar at a time.
+        look.shelf_dropping = self.shelf_dropping;
         look.picture = self.picture.as_ref().map(|(file, _)| file.clone());
         look.dim_app = active.is_some_and(|active| active != display);
         // Only the primary bar shows the notices.
@@ -1014,6 +1025,12 @@ impl Drop for MenuBar {
         }
         // Give the reserved strip back before the window goes away.
         self.appbar = None;
+        if self.shelf_target.take().is_some() {
+            shelf_panel::revoke_drop_target(self.hwnd);
+        }
+        if self.mirror.is_none() {
+            crate::shelf::set_listener(0);
+        }
         // SAFETY: Our own window, destroyed once.
         unsafe {
             let _ = DestroyWindow(self.hwnd);

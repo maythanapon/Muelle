@@ -74,6 +74,47 @@ Var MuelleDockUnlocked
   ${If} $MuelleDockStopped = 1
     !insertmacro MUELLE_RESTORE_TASKBAR
   ${EndIf}
+  !insertmacro MUELLE_FREE_HOOK
+  !insertmacro MUELLE_STOP_SETTINGS
+!macroend
+
+; Settings (muelle-settings.exe, the main binary) may still be running: the
+; window an update was started from, or a background update the dock began.
+; Only the dock, its helpers or Settings itself start it, and they are gone
+; by now, so once stopped it stays stopped. Left to the template's Restart
+; Manager check instead, a copy it could not end aborted the install with
+; "Failed to kill Muelle" (issue #286).
+!macro MUELLE_STOP_SETTINGS
+  StrCpy $R8 0
+  ${Do}
+    nsis_tauri_utils::FindProcessCurrentUser "muelle-settings.exe"
+    Pop $R9
+    ${If} $R9 <> 0
+    ${OrIf} $R8 >= 30
+      ${Break}
+    ${EndIf}
+    nsis_tauri_utils::KillProcessCurrentUser "muelle-settings.exe"
+    Pop $R9
+    Sleep 100
+    IntOp $R8 $R8 + 1
+  ${Loop}
+!macroend
+
+; The genie's hook DLL is loaded into other programs while the dock runs.
+; They let go of it once the dock has quit and they handle a message, which
+; it prompts, but an idle one may still hold it. A file in use can be renamed,
+; though not replaced or deleted: move it aside, so the new copy can be
+; written, and delete it (and any left from earlier runs) where possible.
+!macro MUELLE_FREE_HOOK
+  Push $9
+  Delete "$INSTDIR\muelle_hook.*.old"
+  ${If} ${FileExists} "$INSTDIR\muelle_hook.dll"
+    System::Call 'kernel32::GetTickCount() i.r9'
+    Rename "$INSTDIR\muelle_hook.dll" "$INSTDIR\muelle_hook.$9.old"
+    Delete "$INSTDIR\muelle_hook.$9.old"
+  ${EndIf}
+  ClearErrors
+  Pop $9
 !macroend
 
 !macro NSIS_HOOK_PREINSTALL

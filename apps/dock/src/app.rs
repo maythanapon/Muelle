@@ -114,11 +114,12 @@ pub use events::{
     menu_bar_island_hover_tick, menu_bar_media_changed, menu_bar_mirror_event,
     menu_bar_monitor_tick, menu_bar_music_char, menu_bar_music_focus_lost, menu_bar_music_key,
     menu_bar_music_levels_changed, menu_bar_pointer_moved, menu_bar_progress_tick,
-    menu_bar_registry_changed, menu_bar_scrolled, menu_bar_seconds_tick, menu_bar_shutdown_tick,
-    menu_bar_slider_press, menu_bar_slider_release, menu_bar_system_tick, menu_bar_tick,
-    menu_bar_tray_changed, menu_bar_tray_context, menu_bar_volume_flush, multi_window_view_dismiss,
-    multi_window_view_middle_click, multi_window_view_press, multi_window_view_release,
-    multi_window_view_scroll, multi_window_view_tick,
+    menu_bar_registry_changed, menu_bar_scrolled, menu_bar_seconds_tick, menu_bar_shelf_changed,
+    menu_bar_shelf_drag, menu_bar_shutdown_tick, menu_bar_slider_press, menu_bar_slider_release,
+    menu_bar_system_tick, menu_bar_tick, menu_bar_tray_changed, menu_bar_tray_context,
+    menu_bar_volume_flush, multi_window_view_dismiss, multi_window_view_middle_click,
+    multi_window_view_press, multi_window_view_release, multi_window_view_scroll,
+    multi_window_view_tick,
 };
 pub(crate) use input::primary_button_down;
 pub(crate) use lifecycle::taskbar_given_back;
@@ -432,6 +433,18 @@ const CMD_FOLDER_VIEW_GRID: u32 = 28;
 const CMD_FOLDER_VIEW_FAN: u32 = 29;
 const CMD_FOLDER_VIEW_LIST: u32 = 30;
 const CMD_ICON_COLOR: u32 = 31;
+const CMD_START_APPS: u32 = 32;
+const CMD_START_MOBILITY: u32 = 33;
+const CMD_START_EVENT_VIEWER: u32 = 34;
+const CMD_START_SYSTEM: u32 = 35;
+const CMD_START_DEVICE_MANAGER: u32 = 36;
+const CMD_START_NETWORK: u32 = 37;
+const CMD_START_DISK_MANAGEMENT: u32 = 38;
+const CMD_START_COMPUTER_MANAGEMENT: u32 = 39;
+const CMD_START_SHELL: u32 = 40;
+const CMD_START_SHELL_ADMIN: u32 = 41;
+const CMD_START_RUN: u32 = 42;
+const CMD_START_DESKTOP: u32 = 43;
 const CMD_WINDOW: u32 = 100;
 /// Jump list entries start here, after any window command.
 const CMD_JUMP: u32 = 1000;
@@ -541,6 +554,8 @@ pub(crate) enum Outside {
     Open(String),
     /// Start, beside the dock icon it was opened from when there is one.
     OpenStart(Option<launcher::StartAnchor>),
+    OpenRun,
+    ShowDesktop,
     OpenLaunchpad,
     Activate(Vec<isize>),
     Minimize(Vec<isize>),
@@ -917,6 +932,12 @@ pub(crate) struct App {
     taskbar_attempts: u8,
     /// When a taskbar showing on screen last made the dock hide it again.
     taskbar_repaired: Option<Instant>,
+    /// Whether the dock may reserve its strip: once the Windows taskbar has
+    /// left the edge, or the dock stopped waiting for it. Reserved beside a
+    /// taskbar still showing, the two strips stacked and the work area lost
+    /// a row of desktop icons for a moment, which Windows moved away, some
+    /// onto another display, at every start and update (#292).
+    edge_free: bool,
     fullscreen: bool,
     smart_hidden: bool,
     /// Until when a hidden dock stays out to show an app asking for

@@ -5,6 +5,7 @@ import claudeLogo from "./assets/usage/claude.svg";
 import codexLogo from "./assets/usage/codex.svg";
 import downloadsIcon from "./assets/icons/downloads.webp";
 import explorerIcon from "./assets/icons/file-explorer.webp";
+import finderIcon from "./assets/icons/finder.webp";
 import trashIcon from "./assets/icons/recycle-bin.webp";
 
 const PATHS = {
@@ -20,6 +21,7 @@ const PATHS = {
   folder: <path d="M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />,
   windows: <><rect x="3" y="3" width="13" height="11" rx="2" /><path d="M8 17v2a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-9a2 2 0 0 0-2-2" /><path d="M6 7h7" /></>,
   genie: <><path d="M4 4h16v9c0 4-8 3-8 7M4 4v9c0 4 8 3 8 7M9 21h6M7 8h10" /></>,
+  shimmer: <><path d="M4 5h16M4 12h16M4 19h16" /><path d="m8 9 4-4 4 4M8 15l4-4 4 4" /></>,
   menu: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 9h18m-5-3h2M6 6h1" /></>,
   music: <><path d="M9 17V5l12-2v12M9 9l12-2" /><ellipse cx="6" cy="18" rx="3" ry="2" /><ellipse cx="18" cy="16" rx="3" ry="2" /></>,
   ai: <><path d="m12 2 2.6 7.4L22 12l-7.4 2.6L12 22l-2.6-7.4L2 12l7.4-2.6z" /></>,
@@ -496,7 +498,39 @@ export function IconStylePreview({ style, tint, tileScale = 100 }: {
   </span>;
 }
 
-export function DockItemPreview({ item }: { item: "start" | "explorer" | "downloads" | "trash" }) {
+/** The Windows logo alone, as the Dock draws it (`Gfx::start_logo_brush`). */
+const START_LOGO = <svg className="dock-item" viewBox="-2.62 -2.62 14.5 14.5" aria-hidden="true">
+  <defs>
+    <radialGradient id="start-logo-grey" cx="4.625" cy="4.625" r="4.625" gradientUnits="userSpaceOnUse">
+      <stop stopColor="#cdcdcf" /><stop offset=".430686" stopColor="#c7c7c9" /><stop offset="1" stopColor="#d7d7d7" />
+    </radialGradient>
+    <linearGradient id="start-logo-lit" x1=".625" y1=".625" x2="4.625" y2="4.625" gradientUnits="userSpaceOnUse">
+      <stop offset=".514473" stopColor="#fff" /><stop offset=".870412" stopColor="#ccccce" />
+    </linearGradient>
+  </defs>
+  <rect width="4.42" height="4.42" fill="url(#start-logo-lit)" />
+  {[[4.83, 0], [0, 4.83], [4.83, 4.83]].map(([x, y]) => <rect key={`${x}-${y}`} x={x} y={y} width="4.42" height="4.42" fill="url(#start-logo-grey)" />)}
+</svg>;
+
+/** A strip of the Dock with Start, File Explorer and the Recycle Bin, as
+ * the icon choices draw them. */
+export function DockIconsPreview({ start, explorer }: { start: "tile" | "logo"; explorer: "native" | "finder" }) {
+  return <span className="preview-density">
+    <span className="preview-dock preview-icon-style" data-style="original">
+      <DockItemPreview item={start === "logo" ? "start-logo" : "start"} />
+      <DockItemPreview item={explorer === "finder" ? "finder" : "explorer"} />
+      <DockItemPreview item="trash" />
+    </span>
+  </span>;
+}
+
+export function DockItemPreview({ item }: { item: "start" | "start-logo" | "explorer" | "finder" | "downloads" | "trash" }) {
+  if (item === "start-logo") {
+    return START_LOGO;
+  }
+  if (item === "finder") {
+    return <img className="dock-item" src={finderIcon} alt="" />;
+  }
   if (item === "start") {
     return <svg className="dock-item" viewBox="0 0 48 48" aria-hidden="true">
       <defs><linearGradient id="start-tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#66ccff" /><stop offset="1" stopColor="#0a6bf2" /></linearGradient></defs>

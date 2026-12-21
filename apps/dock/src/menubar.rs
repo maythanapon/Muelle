@@ -29,6 +29,7 @@ mod notice;
 mod paint;
 mod panels;
 mod render;
+mod shelf_panel;
 mod sound;
 mod status_menu;
 mod status_tip;
@@ -91,6 +92,7 @@ use crate::{
 use controls::media_time;
 use island::IslandGeometry;
 use paint::{rgba, usage_row_height};
+pub use shelf_panel::ShelfDrag;
 pub use status_menu::StatusMenu;
 
 // Logical pixels.
@@ -177,6 +179,9 @@ const PANEL_CLOSE_DONE: u32 = WM_APP + 36;
 /// `Compositor` commits the bar-only tree before `SetWindowPos` reduces height.
 const SHRINK_WINDOW: u32 = WM_APP + 55;
 const ACCESSORIES_CHANGED: u32 = WM_APP + 30;
+/// Starts dragging a file of the shelf out (`wParam`: its id), from the
+/// window's own message so no dock state is borrowed during the drag.
+const SHELF_DRAG: u32 = WM_APP + 57;
 
 const CLOCK_TIMER: usize = 1;
 const POINTER_TIMER: usize = 2;
@@ -328,6 +333,8 @@ pub struct MenuBarWidgets {
     pub island_cover_tint: bool,
     /// Media and AI usage popups use the same deep dark surface as the island.
     pub island_dark_popups: bool,
+    /// Files dropped on the bar are kept on the island's shelf (`Config::menu_bar_shelf`).
+    pub shelf: bool,
 }
 
 impl Default for MenuBarWidgets {
@@ -361,6 +368,7 @@ impl Default for MenuBarWidgets {
             island_merged: false,
             island_cover_tint: false,
             island_dark_popups: false,
+            shelf: false,
         }
     }
 }
@@ -430,6 +438,9 @@ struct Look {
     picture: Option<String>,
     /// Unread Windows toast notifications are waiting in Notification Center.
     unread_notifications: bool,
+    /// The island's shelf, and whether files are being dragged over it.
+    shelf: crate::shelf::Snapshot,
+    shelf_dropping: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -534,6 +545,7 @@ impl Look {
             }
             Some(Island::Notice) => NOTICE_HEIGHT,
             Some(Island::Usage) => self.usage_content_height(),
+            Some(Island::Shelf) => shelf_panel::height(&self.shelf),
             None => 0.0,
         }
     }
@@ -565,6 +577,8 @@ enum Island {
     Calendar,
     /// A Claude Code notice, which stays until it is answered or expires.
     Notice,
+    /// Copies of files dropped on the bar, to drag into another app.
+    Shelf,
 }
 
 impl Island {
@@ -574,7 +588,7 @@ impl Island {
     }
 }
 
-#[derive(Clone, Copy, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Span {
     left: f32,
     right: f32,
@@ -666,6 +680,10 @@ enum IslandAction {
     ClearSearch,
     RefreshLibrary,
     Notice(notice::NoticeButton),
+    /// A file of the shelf: a click opens it, a drag takes it out.
+    ShelfItem(u64),
+    ShelfRemove(u64),
+    ShelfClear,
 }
 
 /// Identifies a cached cover brush (either real embedded/SMTC artwork or one
@@ -1043,6 +1061,16 @@ pub struct MenuBar {
     triggers_span: Span,
     /// The AI capsules apart from the island; empty without them.
     usage_span: Span,
+    /// The shelf's capsule beside the island; empty while it holds nothing.
+    shelf_span: Span,
+    /// The file of the shelf the button went down on, and where.
+    shelf_press: Option<(u64, f32, f32)>,
+    /// A drag over the window carries files to keep (`shelf_accepts`), and
+    /// the shelf is open as the place to drop them (`shelf_dropping`).
+    shelf_accepts: bool,
+    shelf_dropping: bool,
+    /// Held while registered on the window (see `shelf_panel`).
+    shelf_target: Option<windows::Win32::System::Ole::IDropTarget>,
     /// How the grown notch opens and closes; `None` for other popups.
     merged_clip: Option<merged::MergedClip>,
     previous_reveal: Option<merged::Reveal>,

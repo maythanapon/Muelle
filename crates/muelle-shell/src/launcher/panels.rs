@@ -151,22 +151,43 @@ pub(super) fn arm_start(anchor: StartAnchor) {
     arm_request(Request::Start(anchor));
 }
 
-/// Start's host, once found: checked again with `IsWindow` before use, since
-/// a restart of StartMenuExperienceHost replaces it.
-static HOST: AtomicIsize = AtomicIsize::new(0);
-/// The host while Muelle has it away from home, 0 for none: a lock-free
-/// check for every cloak event (see `start_hidden`).
-static AWAY: AtomicIsize = AtomicIsize::new(0);
-/// Where Windows had the host before Muelle moved it.
-static HOME: Mutex<Option<(isize, (i32, i32))>> = Mutex::new(None);
-/// The host and the position Muelle last asked for. The move is
-/// asynchronous: until the host's thread makes it, the host's own rect is
-/// out of date, as when Start is opened again during its closing animation.
-static ASKED: Mutex<Option<(isize, (i32, i32))>> = Mutex::new(None);
+/// A shell window Muelle moves to another display and puts back.
+struct Host {
+    /// Once found: checked again with `IsWindow` before use, since a restart
+    /// of its process replaces it.
+    found: AtomicIsize,
+    /// The window while Muelle has it away from home, 0 for none: a
+    /// lock-free check for every cloak event.
+    away: AtomicIsize,
+    /// Where Windows had the window before Muelle moved it.
+    home: Mutex<Option<(isize, (i32, i32))>>,
+    /// The window and the position Muelle last asked for. The move is
+    /// asynchronous: until the window's thread makes it, its own rect is out
+    /// of date, as when Start is opened again during its closing animation.
+    asked: Mutex<Option<(isize, (i32, i32))>>,
+    matches: fn(HWND) -> bool,
+}
 
-/// Start's host, found by its class and process.
-fn start_host() -> Option<HWND> {
-    let cached = HWND(HOST.load(Ordering::Acquire) as *mut _);
+impl Host {
+    const fn new(matches: fn(HWND) -> bool) -> Self {
+        Self {
+            found: AtomicIsize::new(0),
+            away: AtomicIsize::new(0),
+            home: Mutex::new(None),
+            asked: Mutex::new(None),
+            matches,
+        }
+    }
+}
+
+static START: Host = Host::new(super::flyouts::is_start_host);
+/// Typing in Start hands over to Search, a window of its own that Windows
+/// also keeps on the primary display.
+static SEARCH: Host = Host::new(super::flyouts::is_search_host);
+
+/// `host`'s window, found by its class and process.
+fn find(host: &Host) -> Option<HWND> {
+    let cached = HWND(host.found.load(Ordering::Acquire) as *mut _);
     // SAFETY: Read-only checks of a window handle that may be stale.
     if !cached.is_invalid() && unsafe { IsWindow(Some(cached)) }.as_bool() {
         return Some(cached);
@@ -176,8 +197,8 @@ fn start_host() -> Option<HWND> {
     while let Ok(window) =
         unsafe { FindWindowExW(None, after, w!("Windows.UI.Core.CoreWindow"), None) }
     {
-        if super::flyouts::is_start_host(window) {
-            HOST.store(window.0 as isize, Ordering::Release);
+        if (host.matches)(window) {
+            host.found.store(window.0 as isize, Ordering::Release);
             return Some(window);
         }
         after = Some(window);
@@ -188,12 +209,12 @@ fn start_host() -> Option<HWND> {
 /// Whether `window` is Start's host; remembers it if so.
 pub(super) fn is_start_window(window: HWND) -> bool {
     let id = window.0 as isize;
-    if id != 0 && HOST.load(Ordering::Acquire) == id {
+    if id != 0 && START.found.load(Ordering::Acquire) == id {
         return true;
     }
     let host = super::flyouts::is_start_host(window);
     if host {
-        HOST.store(id, Ordering::Release);
+        START.found.store(id, Ordering::Release);
     }
     host
 }
@@ -201,23 +222,24 @@ pub(super) fn is_start_window(window: HWND) -> bool {
 /// Whether Start is showing: its host exists and is not cloaked. For a
 /// check after a show or hide event was missed.
 pub(super) fn start_is_shown() -> bool {
-    let host = HWND(HOST.load(Ordering::Acquire) as *mut _);
+    let host = HWND(START.found.load(Ordering::Acquire) as *mut _);
     // SAFETY: Read-only check of a window handle that may be stale.
     !host.is_invalid()
         && unsafe { IsWindow(Some(host)) }.as_bool()
         && !crate::tracker::is_cloaked(host)
 }
 
-/// The top left corner of Start's `host` at home: where Windows had it
+/// The top left corner of `id`, `host`'s window, at home: where Windows had it
 /// before Muelle moved it; or where it was found, if that is on the primary
 /// display, as Windows keeps it there; or else, after a dock that ended
 /// without putting it back, the primary display's work area, which Windows
 /// gives it.
-fn home_of(host: isize, rect: RECT) -> Option<(i32, i32)> {
-    let recorded = HOME
+fn home_of(host: &Host, id: isize, rect: RECT) -> Option<(i32, i32)> {
+    let recorded = host
+        .home
         .lock()
         .ok()
-        .and_then(|home| home.filter(|(id, _)| *id == host).map(|(_, at)| at));
+        .and_then(|home| home.filter(|(known, _)| *known == id).map(|(_, at)| at));
     if recorded.is_some() {
         return recorded;
     }
@@ -235,40 +257,43 @@ fn home_of(host: isize, rect: RECT) -> Option<(i32, i32)> {
     })
 }
 
-/// The position Muelle last asked for `host`, if any.
-fn asked_for(host: isize) -> Option<(i32, i32)> {
-    ASKED
+/// The position Muelle last asked for `id`, `host`'s window, if any.
+fn asked_for(host: &Host, id: isize) -> Option<(i32, i32)> {
+    host.asked
         .lock()
         .ok()
-        .and_then(|asked| asked.filter(|(id, _)| *id == host).map(|(_, at)| at))
+        .and_then(|asked| asked.filter(|(known, _)| *known == id).map(|(_, at)| at))
 }
 
-/// Moves Start's hidden host to the clicked display. An open Start is left
-/// alone: the click closes it.
+/// Moves the hidden hosts of Start and Search to the clicked display. An
+/// open one is left alone: the click closes it.
 fn prepare_start(anchor: StartAnchor) {
-    let Some(host) = start_host() else {
-        return;
-    };
-    if !crate::tracker::is_cloaked(host) {
-        return;
-    }
-    if let Err(error) = move_start(host, anchor) {
-        crate::log::line(&format!("inicio: no se pudo mover: {error}"));
+    for host in [&START, &SEARCH] {
+        let Some(window) = find(host) else {
+            continue;
+        };
+        if !crate::tracker::is_cloaked(window) {
+            continue;
+        }
+        if let Err(error) = move_host(host, window, anchor) {
+            crate::log::line(&format!("inicio: no se pudo mover: {error}"));
+        }
     }
 }
 
-fn move_start(host: HWND, anchor: StartAnchor) -> windows::core::Result<()> {
+fn move_host(host: &Host, window: HWND, anchor: StartAnchor) -> windows::core::Result<()> {
     use windows::Win32::Foundation::POINT;
     let _dpi = PhysicalCoordinates::new();
     let mut rect = RECT::default();
     // SAFETY: Reads the rect of a window that may be gone, into a local.
-    unsafe { GetWindowRect(host, &mut rect)? };
-    let id = host.0 as isize;
+    unsafe { GetWindowRect(window, &mut rect)? };
+    let id = window.0 as isize;
     // Where the host is, or will be once a move already asked for is made.
-    let current = asked_for(id).unwrap_or((rect.left, rect.top));
+    let current = asked_for(host, id).unwrap_or((rect.left, rect.top));
     let size = (rect.right - rect.left, rect.bottom - rect.top);
     let (Some(home), Some(primary), Some(to)) = (
         home_of(
+            host,
             id,
             RECT {
                 left: current.0,
@@ -290,16 +315,17 @@ fn move_start(host: HWND, anchor: StartAnchor) -> windows::core::Result<()> {
     if current == at {
         return Ok(());
     }
-    if let Ok(mut recorded) = HOME.lock() {
+    if let Ok(mut recorded) = host.home.lock() {
         *recorded = Some((id, home));
     }
-    AWAY.store(if at == home { 0 } else { id }, Ordering::Release);
-    set_position(host, at)
+    host.away
+        .store(if at == home { 0 } else { id }, Ordering::Release);
+    set_position(host, window, at)
 }
 
 /// Move only: never activate, resize or restack the shell's window.
-fn set_position(window: HWND, at: (i32, i32)) -> windows::core::Result<()> {
-    if let Ok(mut asked) = ASKED.lock() {
+fn set_position(host: &Host, window: HWND, at: (i32, i32)) -> windows::core::Result<()> {
+    if let Ok(mut asked) = host.asked.lock() {
         *asked = Some((window.0 as isize, at));
     }
     // SAFETY: Moves another process's window without waiting for it.
@@ -319,7 +345,7 @@ fn set_position(window: HWND, at: (i32, i32)) -> windows::core::Result<()> {
 /// A point on Start's display, in physical coordinates: the middle of its
 /// host's foot, which stays on the display however tall the host is.
 pub(super) fn start_point() -> Option<windows::Win32::Foundation::POINT> {
-    let host = start_host()?;
+    let host = find(&START)?;
     let _dpi = PhysicalCoordinates::new();
     let mut rect = RECT::default();
     // SAFETY: Reads the rect of a window that may be gone, into a local.
@@ -332,32 +358,50 @@ pub(super) fn start_point() -> Option<windows::Win32::Foundation::POINT> {
 
 /// Start's host was hidden (cloaked): a pending request must not move it
 /// out again, and if it is away it goes home, so the Windows key opens
-/// Start where Windows puts it.
+/// Start where Windows puts it. Start also hides when typing hands over to
+/// Search, which then stays until it is hidden itself.
 pub(super) fn start_hidden(window: HWND) {
     cancel_start();
-    if AWAY.load(Ordering::Acquire) == window.0 as isize {
-        restore_start();
+    if START.away.load(Ordering::Acquire) == window.0 as isize {
+        restore(&START);
+    }
+    if find(&SEARCH).is_some_and(crate::tracker::is_cloaked) {
+        restore(&SEARCH);
     }
 }
 
-/// Puts Start's host back where Windows keeps it, unless it is there: when
-/// Start closes, and when the dock starts or exits, in case a dock that
-/// ended without exiting left it away.
+/// A window was hidden: Search goes home if it was away.
+pub(super) fn search_hidden(window: HWND) {
+    if SEARCH.away.load(Ordering::Acquire) == window.0 as isize {
+        restore(&SEARCH);
+    }
+}
+
+/// Puts the hosts of Start and Search back where Windows keeps them: when the
+/// dock starts or exits, in case a dock that ended without exiting left them
+/// away.
 pub(super) fn restore_start() {
-    AWAY.store(0, Ordering::Release);
-    let Some(host) = start_host() else {
+    restore(&START);
+    restore(&SEARCH);
+}
+
+/// Puts `host`'s window home, unless it is there.
+fn restore(host: &Host) {
+    host.away.store(0, Ordering::Release);
+    let Some(window) = find(host) else {
         return;
     };
     let _dpi = PhysicalCoordinates::new();
     let mut rect = RECT::default();
     // SAFETY: Reads the rect of a window that may be gone, into a local.
-    if unsafe { GetWindowRect(host, &mut rect) }.is_err() {
+    if unsafe { GetWindowRect(window, &mut rect) }.is_err() {
         return;
     }
-    let id = host.0 as isize;
-    let current = asked_for(id).unwrap_or((rect.left, rect.top));
+    let id = window.0 as isize;
+    let current = asked_for(host, id).unwrap_or((rect.left, rect.top));
     let size = (rect.right - rect.left, rect.bottom - rect.top);
     let Some(home) = home_of(
+        host,
         id,
         RECT {
             left: current.0,
@@ -368,13 +412,13 @@ pub(super) fn restore_start() {
     ) else {
         return;
     };
-    if let Ok(mut recorded) = HOME.lock() {
+    if let Ok(mut recorded) = host.home.lock() {
         *recorded = None;
     }
     if current == home {
         return;
     }
-    if let Err(error) = set_position(host, home) {
+    if let Err(error) = set_position(host, window, home) {
         crate::log::line(&format!("inicio: no se pudo devolver: {error}"));
     }
 }
@@ -495,7 +539,7 @@ fn place(window: HWND, origin: Origin) -> windows::core::Result<()> {
 }
 
 fn place_start(window: HWND, anchor: StartAnchor) -> windows::core::Result<()> {
-    move_start(window, anchor)
+    move_host(&START, window, anchor)
 }
 
 /// Start's host of `size`, moved from `home`, its top left corner on the

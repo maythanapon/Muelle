@@ -5,6 +5,7 @@
 
 use std::{
     collections::HashSet,
+    env,
     sync::atomic::{AtomicBool, Ordering},
     thread,
 };
@@ -49,6 +50,8 @@ const TASK_MANAGER: u32 = 8;
 const SLEEP: u32 = 9;
 const RESTART: u32 = 10;
 const SHUT_DOWN: u32 = 11;
+const LOCK: u32 = 12;
+const SIGN_OUT: u32 = 13;
 const SHUT_DOWN_LATER: u32 = 14;
 const CANCEL_SHUTDOWN: u32 = 15;
 /// In the second menu: one row per time Shut Down Later offers.
@@ -84,6 +87,7 @@ pub(crate) struct Request {
     front: isize,
     /// A scheduled shutdown's deadline, in seconds since the PC started.
     shutdown: Option<u64>,
+    extra_actions: bool,
 }
 
 /// Something that ends what the user is doing, or pauses it.
@@ -91,6 +95,8 @@ enum Act {
     Sleep,
     Restart,
     ShutDown,
+    Lock,
+    SignOut,
     ForceQuit(String, PreparedEndTask),
 }
 
@@ -99,9 +105,10 @@ impl Act {
     fn question(&self) -> Option<String> {
         let text = text();
         match self {
-            Self::Sleep => None,
+            Self::Sleep | Self::Lock => None,
             Self::Restart => Some(text.system_ask_restart.into()),
             Self::ShutDown => Some(text.system_ask_shut_down.into()),
+            Self::SignOut => Some(text.system_ask_sign_out.into()),
             Self::ForceQuit(name, _) => Some(text.system_ask_force_quit.replace("{app}", name)),
         }
     }
@@ -111,6 +118,8 @@ impl Act {
             Self::Sleep => session::sleep(),
             Self::Restart => session::restart(),
             Self::ShutDown => session::shut_down(),
+            Self::Lock => session::lock(),
+            Self::SignOut => session::sign_out(),
             Self::ForceQuit(_, target) => {
                 if let Err(error) = target.terminate() {
                     muelle_shell::log::line(&format!("forzar salida: {error}"));
@@ -217,7 +226,12 @@ fn label(name: &str) -> String {
     shorten(name, MENU_TITLE_CHARS).replace('&', "&&")
 }
 
-fn main_items(front: Option<&str>, shutdown: Option<u64>) -> Vec<MenuItem> {
+fn main_items(
+    front: Option<&str>,
+    shutdown: Option<u64>,
+    extra_actions: bool,
+    user: &str,
+) -> Vec<MenuItem> {
     let text = text();
     let mut items = vec![
         MenuItem::action(ABOUT, text.system_about),
@@ -251,6 +265,17 @@ fn main_items(front: Option<&str>, shutdown: Option<u64>) -> Vec<MenuItem> {
             None => MenuItem::action(SHUT_DOWN_LATER, text.shutdown_later),
         },
     ]);
+    if extra_actions {
+        items.extend([
+            MenuItem::Separator,
+            MenuItem::action(LOCK, text.system_lock),
+            MenuItem::action(
+                SIGN_OUT,
+                text.system_sign_out
+                    .replace("{user}", &user.replace('&', "&&")),
+            ),
+        ]);
+    }
     items
 }
 
@@ -284,6 +309,7 @@ pub(crate) fn show(request: Request, owner: HWND) -> Option<Outside> {
         shown,
         front,
         shutdown,
+        extra_actions,
     } = request;
     let below = |items: &[MenuItem]| match spring {
         Some(origin) => menu::show_springing(&gfx, owner, items, anchor, look, origin),
@@ -300,7 +326,8 @@ pub(crate) fn show(request: Request, owner: HWND) -> Option<Outside> {
         });
     let front_name = front_target.as_ref().map(|(name, _)| name.as_str());
     let open = |id: &str| Some(Outside::Open(id.to_owned()));
-    match below(&main_items(front_name, shutdown))? {
+    let user = env::var("USERNAME").unwrap_or_default();
+    match below(&main_items(front_name, shutdown, extra_actions, &user))? {
         ABOUT => return open("ms-settings:about"),
         WINDOWS_SETTINGS => return open("ms-settings:"),
         MUELLE_SETTINGS => {
@@ -342,6 +369,8 @@ pub(crate) fn show(request: Request, owner: HWND) -> Option<Outside> {
         SLEEP => Act::Sleep.perform(),
         RESTART => Act::Restart.perform(),
         SHUT_DOWN => Act::ShutDown.perform(),
+        LOCK => Act::Lock.perform(),
+        SIGN_OUT => Act::SignOut.perform(),
         SHUT_DOWN_LATER => {
             let text = text();
             let choices = crate::shutdown_later::choices_now();
@@ -409,6 +438,7 @@ impl App {
             shown: self.windows.clone(),
             front,
             shutdown: self.menubar.as_ref().and_then(|bar| bar.shutdown_at()),
+            extra_actions: self.config.menu_bar_circle_extra_actions,
         })))
     }
 
@@ -469,15 +499,16 @@ mod tests {
     #[test]
     fn only_what_loses_work_asks_first() {
         assert!(Act::Sleep.question().is_none());
-        for act in [Act::Restart, Act::ShutDown] {
+        assert!(Act::Lock.question().is_none());
+        for act in [Act::Restart, Act::ShutDown, Act::SignOut] {
             assert!(act.question().is_some_and(|asked| !asked.is_empty()));
         }
     }
 
     #[test]
     fn the_menu_names_the_app_in_front_only_when_it_can_be_ended() {
-        let commands = |front| -> Vec<u32> {
-            main_items(front, None)
+        let commands = |front, extra_actions| -> Vec<u32> {
+            main_items(front, None, extra_actions, "Ana")
                 .iter()
                 .filter_map(|item| match item {
                     MenuItem::Action { command, .. } => Some(*command),
@@ -485,22 +516,25 @@ mod tests {
                 })
                 .collect()
         };
-        assert!(commands(Some("Notes")).contains(&FORCE_FRONT));
-        let without = commands(None);
+        assert!(commands(Some("Notes"), false).contains(&FORCE_FRONT));
+        let without = commands(None, false);
         assert!(!without.contains(&FORCE_FRONT));
         for wanted in [FORCE, SLEEP, RESTART, SHUT_DOWN] {
             assert!(without.contains(&wanted));
         }
-        for removed in [4u32, 5, 12, 13] {
+        for removed in [4u32, 5, LOCK, SIGN_OUT] {
             assert!(!without.contains(&removed));
         }
+        let with_extra = commands(None, true);
+        assert!(with_extra.contains(&LOCK));
+        assert!(with_extra.contains(&SIGN_OUT));
         assert_eq!(label("A & B"), "A && B");
     }
 
     #[test]
     fn shutting_down_later_is_offered_until_one_is_pending_then_cancel() {
         let commands = |pending| -> Vec<u32> {
-            main_items(None, pending)
+            main_items(None, pending, false, "Ana")
                 .iter()
                 .filter_map(|item| match item {
                     MenuItem::Action { command, .. } => Some(*command),

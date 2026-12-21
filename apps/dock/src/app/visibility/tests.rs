@@ -75,6 +75,7 @@ impl Fixture {
             taskbar_retry: false,
             taskbar_attempts: 0,
             taskbar_repaired: None,
+            edge_free: false,
             fullscreen: false,
             smart_hidden: false,
             peek_until: None,
@@ -573,6 +574,76 @@ fn native_a_taskbar_showing_again_is_hidden_once_per_retry_delay() -> Result<()>
         "after the retry delay it asks again"
     );
     join(app);
+    Ok(())
+}
+
+/// A hidden test dock that starts no service of its own (menu bar, mascot,
+/// weather, updates): those leave the test process unable to exit.
+fn quiet_dock(app: &mut App) {
+    app.fullscreen = true;
+    app.config.menu_bar = false;
+    app.config.mascot = false;
+    app.config.weather = false;
+    app.config.show_downloads = false;
+    app.config.show_trash = false;
+    app.config.pin_explorer = false;
+    app.config.check_updates = false;
+    app.config.auto_update = false;
+}
+
+#[test]
+#[ignore = "Hidden test-owned Dock without an AppBar; no taskbar or work-area changes"]
+fn native_the_dock_reserves_no_space_while_the_taskbar_still_holds_the_edge() -> Result<()> {
+    let _queue = queue()?;
+    let mut fixture = Fixture::new()?;
+    let app = &mut fixture.app;
+    quiet_dock(app);
+    app.refresh()?;
+    assert!(
+        !app.edge_free,
+        "beside a taskbar still showing, the strips stack (#292)"
+    );
+    // Not hidden yet, with retries left: still waiting.
+    app.taskbar_taken(false, false)?;
+    assert!(!app.edge_free);
+    // The last retry failed: beside the taskbar, then.
+    app.taskbar_attempts = super::super::TASKBAR_MAX_ATTEMPTS;
+    app.taskbar_taken(false, false)?;
+    assert!(app.edge_free);
+    assert!(app.stage.is_some(), "and the dock is laid out again");
+    Ok(())
+}
+
+#[test]
+#[ignore = "Hidden test-owned Dock only; Start is never opened"]
+fn native_a_clicked_start_opens_beside_the_dock_at_rest_not_the_magnified_icon() -> Result<()> {
+    use super::super::{Role, menus::rested_start_anchor};
+    use anyhow::Context;
+    use muelle_core::magnify::magnify;
+    let _queue = queue()?;
+    let mut fixture = Fixture::new()?;
+    let app = &mut fixture.app;
+    quiet_dock(app);
+    app.config.show_start = true;
+    app.config.magnification = true;
+    app.refresh()?;
+    let stage = app.stage.as_ref().context("a laid-out dock")?;
+    let index = stage
+        .key
+        .entries
+        .iter()
+        .position(|entry| entry.role == Role::Start)
+        .context("a Start icon")?;
+    let rest = rested_start_anchor(stage, index).context("its place at rest")?;
+    let rect = magnify(&stage.layout, 0.0, 0.0, &stage.magnifier).rects[index];
+    // The pointer on Start, the dock fully magnified around it (#293).
+    app.cursor = rect.x + rect.width / 2.0;
+    app.amount.value = 1.0;
+    app.hovered = Some(index);
+    let stage = app.stage.as_ref().context("a laid-out dock")?;
+    let magnified = magnify(&stage.layout, app.cursor, 1.0, &stage.magnifier).rects[index];
+    assert!(magnified.height > rect.height, "the icon is magnified");
+    assert_eq!(app.start_anchor(), Some(rest));
     Ok(())
 }
 

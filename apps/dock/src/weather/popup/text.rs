@@ -23,6 +23,16 @@ pub fn text(language: Language) -> Text {
             "Lluvia",
             "Sin conexión",
         ],
+        Language::De => [
+            "Nächste Stunden",
+            "Nächste Tage",
+            "Heute",
+            "Jetzt",
+            "Gefühlt",
+            "Wind",
+            "Regen",
+            "Offline",
+        ],
         Language::Fr => [
             "Prochaines heures",
             "Prochains jours",
@@ -113,6 +123,16 @@ pub fn text(language: Language) -> Text {
             "باران",
             "آفلاین",
         ],
+        Language::Tr => [
+            "Önümüzdeki saatler",
+            "Önümüzdeki günler",
+            "Bugün",
+            "Şimdi",
+            "Hissedilen",
+            "Rüzgâr",
+            "Yağmur",
+            "Çevrimdışı",
+        ],
         _ => [
             "Next hours",
             "Next days",
@@ -127,6 +147,7 @@ pub fn text(language: Language) -> Text {
     let hours = match language {
         Language::Es => "Por horas",
         Language::Fr => "Par heure",
+        Language::De => "Stündlich",
         Language::Pt => "Por hora",
         Language::Ru => "По часам",
         Language::Zh => "逐小时",
@@ -135,6 +156,7 @@ pub fn text(language: Language) -> Text {
         Language::Bn => "প্রতি ঘণ্টা",
         Language::Ko => "시간별",
         Language::Fa => "ساعتی",
+        Language::Tr => "Saatlik",
         _ => "Hourly",
     };
     Text {
