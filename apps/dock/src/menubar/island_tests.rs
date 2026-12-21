@@ -586,7 +586,7 @@ fn native_system_monitor_sits_beside_the_app_name_and_samples_only_while_shown()
     )?;
     let app_name_end = SIDE_MARGIN + title.width;
     let lines = |cpu: &str, down: &str| {
-        [
+        vec![
             format!("CPU {cpu}"),
             "RAM 48%".to_owned(),
             "↑ 12 KB/s".to_owned(),
@@ -2872,7 +2872,7 @@ fn system_card_fixture(gfx: &Gfx, gpu: bool) -> Result<(MenuBar, Look)> {
     };
     look.track = None;
     look.widgets.system_monitor = true;
-    look.monitor = Some([
+    look.monitor = Some(vec![
         "CPU 12%".into(),
         "RAM 40%".into(),
         "↑ 1 KB/s".into(),

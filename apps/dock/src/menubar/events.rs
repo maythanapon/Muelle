@@ -932,12 +932,16 @@ impl MenuBar {
             // until the first sample, half a second later.
             self.monitor_reading.memory = sampler.sample().memory;
             self.monitor = Some(sampler);
+            self.monitor_nvidia = muelle_shell::hardware::Nvidia::load();
+            self.monitor_gpu = self.read_gpu();
             // SAFETY: A timer on our own window.
             unsafe {
                 SetTimer(Some(self.hwnd), MONITOR_TIMER, MONITOR_FIRST_MS, None);
             }
         } else {
             self.monitor = None;
+            self.monitor_nvidia = None;
+            self.monitor_gpu = None;
             // SAFETY: A timer on our own window.
             unsafe {
                 let _ = KillTimer(Some(self.hwnd), MONITOR_TIMER);
@@ -986,6 +990,7 @@ impl MenuBar {
             return Ok(());
         };
         self.monitor_reading = sampler.sample();
+        self.monitor_gpu = self.read_gpu();
         // SAFETY: A timer on our own window; after the first sample, the
         // regular interval.
         unsafe {
@@ -998,8 +1003,24 @@ impl MenuBar {
         self.apply_look(gfx, look)
     }
 
-    /// CPU and memory, then upload and download, as the bar shows them.
-    pub(super) fn monitor_lines(&self) -> Option<[String; 4]> {
+    /// GPU load and the share of video memory in use, if NVML has a GPU.
+    fn read_gpu(&self) -> Option<(Option<u8>, Option<u8>)> {
+        let gpu = self.monitor_nvidia.as_ref()?.read()?;
+        let vram = gpu
+            .memory_used
+            .zip(gpu.memory_total)
+            .filter(|(_, total)| *total > 0)
+            .map(|(used, total)| {
+                ((used as f64 / total as f64) * 100.0)
+                    .round()
+                    .clamp(0.0, 100.0) as u8
+            });
+        Some((gpu.usage, vram))
+    }
+
+    /// CPU and memory, then GPU and video memory (with an NVIDIA GPU), then
+    /// upload and download, as the bar shows them.
+    pub(super) fn monitor_lines(&self) -> Option<Vec<String>> {
         if !self.widgets.system_monitor {
             return None;
         }
@@ -1022,12 +1043,14 @@ impl MenuBar {
                 },
             )
         };
-        Some([
-            share("CPU", reading.cpu),
-            share("RAM", reading.memory),
-            speed('↑', reading.up),
-            speed('↓', reading.down),
-        ])
+        let mut lines = vec![share("CPU", reading.cpu), share("RAM", reading.memory)];
+        if let Some((usage, vram)) = self.monitor_gpu {
+            lines.push(share("GPU", usage));
+            lines.push(share("VRAM", vram));
+        }
+        lines.push(speed('↑', reading.up));
+        lines.push(speed('↓', reading.down));
+        Some(lines)
     }
 
     /// Track changes only need to update the contents of the island.

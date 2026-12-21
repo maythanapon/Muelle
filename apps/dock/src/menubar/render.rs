@@ -288,16 +288,17 @@ impl MenuBar {
                 .map(|line| gfx.text_brush_sized(line, scale, MONITOR_FONT, false, ink))
                 .collect::<Result<Vec<_>>>()?;
             if self.monitor_widths.0 != scale {
-                self.monitor_widths = (scale, [0.0; 2]);
+                self.monitor_widths = (scale, [0.0; 3]);
             }
-            for (column, pair) in brushes.chunks(2).enumerate() {
+            let columns = (brushes.len() / 2).min(self.monitor_widths.1.len());
+            for (column, pair) in brushes.chunks(2).take(columns).enumerate() {
                 let widest = pair.iter().map(|brush| brush.width).fold(0.0, f32::max);
                 self.monitor_widths.1[column] = self.monitor_widths.1[column].max(widest);
             }
             let widths = self.monitor_widths.1;
             let zone_left = left_end + px(ITEM_GAP);
             let mut left = zone_left;
-            for column in 0..2 {
+            for column in 0..columns {
                 for (row, brush) in brushes[column * 2..column * 2 + 2].iter().enumerate() {
                     let top = if row == 0 {
                         height / 2.0 - brush.height + px(MONITOR_TUCK)
@@ -318,7 +319,7 @@ impl MenuBar {
                     layers.InsertAtTop(&visual)?;
                 }
                 left += widths[column];
-                if column == 0 {
+                if column + 1 < columns {
                     left += px(MONITOR_COLUMN_GAP);
                 }
             }

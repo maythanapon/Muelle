@@ -390,8 +390,9 @@ struct Status {
 struct Look {
     tray: tray::Snapshot,
     accessories: [Option<AccessoryReading>; 3],
-    /// The system monitor's lines (see `MenuBar::monitor_lines`) while on.
-    monitor: Option<[String; 4]>,
+    /// The system monitor's lines (see `MenuBar::monitor_lines`) while on:
+    /// two per column, top then bottom.
+    monitor: Option<Vec<String>>,
     language: Language,
     screen: RECT,
     scale: f32,
@@ -937,9 +938,14 @@ pub struct MenuBar {
     /// The system monitor's counters, only while it samples (issue #64).
     monitor: Option<muelle_shell::monitor::Sampler>,
     monitor_reading: muelle_shell::monitor::Reading,
+    /// The NVIDIA driver's NVML while the monitor samples; `None` without
+    /// one, and then the readout has no GPU column.
+    monitor_nvidia: Option<muelle_shell::hardware::Nvidia>,
+    /// GPU load and video memory in use, 0 to 100, from the last sample.
+    monitor_gpu: Option<(Option<u8>, Option<u8>)>,
     /// Widest each monitor column has been at this scale: digits changing
     /// width must not shift the rest of the bar every two seconds.
-    monitor_widths: (f32, [f32; 2]),
+    monitor_widths: (f32, [f32; 3]),
     hwnd: HWND,
     _target: DesktopWindowTarget,
     /// Stable parent: content refreshes must not restart reveal animations.
