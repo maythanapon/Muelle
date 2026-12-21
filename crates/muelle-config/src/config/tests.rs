@@ -446,21 +446,21 @@ fn max_scale_should_be_one_when_magnification_is_off() {
 }
 
 #[test]
-fn explorer_and_start_icons_default_to_windows_own_and_read_unknown_values_so()
+fn explorer_and_start_icons_have_their_defaults_and_read_unknown_values_so()
 -> Result<(), serde_json::Error> {
     let older: Config = serde_json::from_str("{}")?;
     assert_eq!(older.explorer_icon, ExplorerIcon::Native);
-    assert_eq!(older.start_icon, StartIcon::Tile);
+    assert_eq!(older.start_icon, StartIcon::Logo);
     let chosen: Config = serde_json::from_str(r#"{"explorerIcon":"finder","startIcon":"logo"}"#)?;
     assert_eq!(chosen.explorer_icon, ExplorerIcon::Finder);
     assert_eq!(chosen.start_icon, StartIcon::Logo);
     let saved = serde_json::to_value(&chosen)?;
     assert_eq!(saved["explorerIcon"], "finder");
     assert_eq!(saved["startIcon"], "logo");
-    // A value from a newer version falls back to Windows' own pictures.
+    // A value from a newer version falls back to the defaults.
     let newer: Config = serde_json::from_str(r#"{"explorerIcon":"nautilus","startIcon":"glass"}"#)?;
     assert_eq!(newer.explorer_icon, ExplorerIcon::Native);
-    assert_eq!(newer.start_icon, StartIcon::Tile);
+    assert_eq!(newer.start_icon, StartIcon::Logo);
     Ok(())
 }
 

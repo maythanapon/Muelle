@@ -540,7 +540,7 @@ impl Default for Config {
             icon_tiles: false,
             icon_tile_style: IconTileStyle::Light,
             explorer_icon: ExplorerIcon::Native,
-            start_icon: StartIcon::Tile,
+            start_icon: StartIcon::Logo,
             icon_tint: String::new(),
             icon_tile_colors: std::collections::BTreeMap::new(),
             icon_tile_scale: DEFAULT_ICON_TILE_SCALE,

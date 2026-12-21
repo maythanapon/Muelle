@@ -752,14 +752,14 @@ export function App() {
                   label={t.explorerIcon}
                   value={config.explorerIcon ?? "native"}
                   options={[
-                    { value: "native", label: t.explorerIconNative, preview: <DockIconsPreview start={config.startIcon ?? "tile"} explorer="native" /> },
-                    { value: "finder", label: t.explorerIconFinder, preview: <DockIconsPreview start={config.startIcon ?? "tile"} explorer="finder" /> },
+                    { value: "native", label: t.explorerIconNative, preview: <DockIconsPreview start={config.startIcon ?? "logo"} explorer="native" /> },
+                    { value: "finder", label: t.explorerIconFinder, preview: <DockIconsPreview start={config.startIcon ?? "logo"} explorer="finder" /> },
                   ]}
                   onChange={(explorerIcon) => update({ explorerIcon })}
                 />
                 <VisualChoices<StartIcon>
                   label={t.startIcon}
-                  value={config.startIcon ?? "tile"}
+                  value={config.startIcon ?? "logo"}
                   options={[
                     { value: "tile", label: t.startIconTile, preview: <DockIconsPreview start="tile" explorer={config.explorerIcon ?? "native"} /> },
                     { value: "logo", label: t.startIconLogo, preview: <DockIconsPreview start="logo" explorer={config.explorerIcon ?? "native"} /> },

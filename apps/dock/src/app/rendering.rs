@@ -361,6 +361,8 @@ impl App {
             widgets: self.config.dock_widgets(),
             weather_compact: self.config.weather_compact,
             tiles: self.icon_tiles(),
+            explorer_icon: self.config.explorer_icon,
+            start_icon: self.config.start_icon,
             entries: self.entries_on_display(monitor.screen),
         };
         super::lifecycle::probe("refresh_dock: stage key built");

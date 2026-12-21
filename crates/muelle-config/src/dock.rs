@@ -192,12 +192,12 @@ pub enum ExplorerIcon {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum StartIcon {
-    /// The Windows logo alone, in light greys, with no tile under it.
-    Logo,
     /// The white Windows logo on a blue tile.
+    Tile,
+    /// The Windows logo alone, in light greys, with no tile under it.
     #[default]
     #[serde(other)]
-    Tile,
+    Logo,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

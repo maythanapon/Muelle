@@ -512,14 +512,13 @@ const START_LOGO = <svg className="dock-item" viewBox="-2.62 -2.62 14.5 14.5" ar
   {[[4.83, 0], [0, 4.83], [4.83, 4.83]].map(([x, y]) => <rect key={`${x}-${y}`} x={x} y={y} width="4.42" height="4.42" fill="url(#start-logo-grey)" />)}
 </svg>;
 
-/** A strip of the Dock with Start, File Explorer and the Recycle Bin, as
- * the icon choices draw them. */
+/** A strip of the Dock with Start and File Explorer, as the icon choices
+ * draw them. */
 export function DockIconsPreview({ start, explorer }: { start: "tile" | "logo"; explorer: "native" | "finder" }) {
   return <span className="preview-density">
     <span className="preview-dock preview-icon-style" data-style="original">
       <DockItemPreview item={start === "logo" ? "start-logo" : "start"} />
       <DockItemPreview item={explorer === "finder" ? "finder" : "explorer"} />
-      <DockItemPreview item="trash" />
     </span>
   </span>;
 }

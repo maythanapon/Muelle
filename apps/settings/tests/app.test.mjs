@@ -1194,6 +1194,13 @@ test("dock choices save only the selected preferences and preserve icon size", a
       dockDensity: "compact", dockAutoHideSpeed: "fast"
     }]);
     const controls = [...elements(view.body())];
+    const startChoice = controls.find((node) =>
+      node.props.label === texts.en.startIcon && "options" in node.props);
+    assert.equal(startChoice.props.value, "logo");
+    const logoOption = startChoice.props.options.find((option) => option.value === "logo");
+    assert.equal(logoOption.preview.props.start, "logo");
+    const previewTree = logoOption.preview.type(logoOption.preview.props);
+    assert.equal([...elements(previewTree)].some((node) => node.props.item === "trash"), false);
     for (const label of [texts.en.showStart, texts.en.pinExplorer, texts.en.showTrash, texts.en.showDownloads]) {
       assert.equal(controls.find((node) => node.props.label === label && "checked" in node.props).props.checked, false);
     }
