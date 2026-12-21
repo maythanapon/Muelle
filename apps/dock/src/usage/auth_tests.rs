@@ -140,7 +140,7 @@ fn claude_desktop_without_cli_credentials_does_not_contact_quota_service() -> an
         if !present {
             fs::remove_file(&auth.0)?;
         }
-        let fetched = fetch_claude_at(&client, &auth.0, &endpoint);
+        let fetched = fetch_claude_at(&client, &auth.0, &endpoint, &endpoint);
         assert!(fetched.state == State::SignIn);
         assert!(fetched.windows.is_empty());
         let mut previous = ready(vec![Window {
@@ -173,7 +173,7 @@ fn claude_authenticated_quota_fetch_preserves_zero_and_does_not_rewrite_session(
             "seven_day": {"utilization": 93.0, "resets_at": "2026-12-08T03:00:00Z"}
         }),
     )])?;
-    let fetched = fetch_claude_at(&client()?, &auth.0, &server.endpoint);
+    let fetched = fetch_claude_at(&client()?, &auth.0, &server.endpoint, &server.endpoint);
     assert!(fetched.state == State::Ready);
     assert_eq!(fetched.compact_text(), "0%");
     assert_eq!(fetched.windows[1].used_percent, 93);
@@ -195,14 +195,15 @@ fn claude_forbidden_quota_is_not_a_logged_out_session() -> anyhow::Result<()> {
         403,
         serde_json::json!({"error": {"type": "permission_error"}}),
     )])?;
-    let usage = fetch_claude_at(&client()?, &auth.0, &server.endpoint);
+    let usage = fetch_claude_at(&client()?, &auth.0, &server.endpoint, &server.endpoint);
     assert!(usage.state == State::Unavailable);
     assert_eq!(server.requests()?.len(), 1);
     Ok(())
 }
 
 #[test]
-fn claude_expired_session_asks_to_sign_in_without_contacting_quota_service() -> anyhow::Result<()> {
+fn claude_expired_session_without_refresh_token_asks_to_sign_in_without_contacting_anyone()
+-> anyhow::Result<()> {
     // Claude Code stops refreshing its file when it is not run from the
     // command line; the expired token got 429s and 401s every 5 minutes and
     // left the panel saying "Unavailable" instead of how to get it back.
@@ -213,7 +214,7 @@ fn claude_expired_session_asks_to_sign_in_without_contacting_quota_service() -> 
         "accessToken": "fixture", "expiresAt": Utc::now().timestamp_millis() - 60_000
     }}))?;
     let before = fs::read(&auth.0)?;
-    let usage = fetch_claude_at(&client()?, &auth.0, &endpoint);
+    let usage = fetch_claude_at(&client()?, &auth.0, &endpoint, &endpoint);
     assert!(usage.state == State::SignIn);
     assert!(
         matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock)
@@ -226,6 +227,110 @@ fn claude_expired_session_asks_to_sign_in_without_contacting_quota_service() -> 
     Ok(())
 }
 
+fn expired_claude_session() -> Value {
+    serde_json::json!({
+        "claudeAiOauth": {
+            "accessToken": "old-access",
+            "refreshToken": "old-refresh",
+            "expiresAt": Utc::now().timestamp_millis() - 60_000,
+            "scopes": ["user:inference", "user:profile"],
+            "subscriptionType": "max"
+        },
+        "otherClient": {"kept": true}
+    })
+}
+
+#[test]
+fn claude_expired_session_is_refreshed_written_back_and_then_read() -> anyhow::Result<()> {
+    let auth = Credentials::new(&expired_claude_session())?;
+    let server = Server::new(vec![
+        (
+            200,
+            serde_json::json!({
+                "access_token": "new-access", "refresh_token": "new-refresh",
+                "expires_in": 28_800, "token_type": "Bearer"
+            }),
+        ),
+        (200, serde_json::json!({"five_hour": {"utilization": 41.0}})),
+    ])?;
+    let before = Utc::now().timestamp_millis();
+    let usage = fetch_claude_at(&client()?, &auth.0, &server.endpoint, &server.endpoint);
+    assert!(usage.state == State::Ready);
+    assert_eq!(usage.compact_text(), "41%");
+
+    let requests = server.requests()?;
+    assert_eq!(requests.len(), 2);
+    assert!(requests[0].starts_with("POST "));
+    let body: Value = serde_json::from_str(
+        requests[0]
+            .split_once("\r\n\r\n")
+            .map(|(_, body)| body)
+            .unwrap_or_default(),
+    )?;
+    assert_eq!(body["grant_type"], "refresh_token");
+    assert_eq!(body["refresh_token"], "old-refresh");
+    assert_eq!(body["client_id"], "9d1c250a-e61b-44d9-88ed-5944d1962f5e");
+    assert_eq!(body["scope"], "user:inference user:profile");
+    assert!(requests[1].starts_with("GET "));
+    assert!(requests[1].contains("Bearer new-access"));
+
+    let saved: Value = serde_json::from_slice(&fs::read(&auth.0)?)?;
+    assert_eq!(saved["claudeAiOauth"]["accessToken"], "new-access");
+    assert_eq!(saved["claudeAiOauth"]["refreshToken"], "new-refresh");
+    let expires = saved["claudeAiOauth"]["expiresAt"]
+        .as_i64()
+        .unwrap_or_default();
+    assert!(expires >= before + 28_800_000);
+    assert_eq!(saved["claudeAiOauth"]["subscriptionType"], "max");
+    assert_eq!(saved["otherClient"]["kept"], true);
+    Ok(())
+}
+
+#[test]
+fn claude_refresh_without_new_refresh_token_keeps_the_old_one() -> anyhow::Result<()> {
+    let auth = Credentials::new(&expired_claude_session())?;
+    let server = Server::new(vec![
+        (
+            200,
+            serde_json::json!({"access_token": "new-access", "expires_in": 3600}),
+        ),
+        (200, serde_json::json!({"five_hour": {"utilization": 5.0}})),
+    ])?;
+    let usage = fetch_claude_at(&client()?, &auth.0, &server.endpoint, &server.endpoint);
+    assert!(usage.state == State::Ready);
+    let saved: Value = serde_json::from_slice(&fs::read(&auth.0)?)?;
+    assert_eq!(saved["claudeAiOauth"]["accessToken"], "new-access");
+    assert_eq!(saved["claudeAiOauth"]["refreshToken"], "old-refresh");
+    Ok(())
+}
+
+#[test]
+fn claude_rejected_refresh_asks_to_sign_in_and_leaves_the_file_alone() -> anyhow::Result<()> {
+    let auth = Credentials::new(&expired_claude_session())?;
+    let before = fs::read(&auth.0)?;
+    let server = Server::new(vec![(400, serde_json::json!({"error": "invalid_grant"}))])?;
+    let usage = fetch_claude_at(&client()?, &auth.0, &server.endpoint, &server.endpoint);
+    assert!(usage.state == State::SignIn);
+    assert_eq!(
+        server.requests()?.len(),
+        1,
+        "no quota request after a failed refresh"
+    );
+    assert_eq!(fs::read(&auth.0)?, before);
+    Ok(())
+}
+
+#[test]
+fn claude_failing_token_service_is_unavailable_not_signed_out() -> anyhow::Result<()> {
+    let auth = Credentials::new(&expired_claude_session())?;
+    let before = fs::read(&auth.0)?;
+    let server = Server::new(vec![(503, serde_json::json!({}))])?;
+    let usage = fetch_claude_at(&client()?, &auth.0, &server.endpoint, &server.endpoint);
+    assert!(usage.state == State::Unavailable);
+    assert_eq!(fs::read(&auth.0)?, before);
+    Ok(())
+}
+
 #[test]
 fn claude_does_not_discard_a_token_with_thirty_seconds_remaining() -> anyhow::Result<()> {
     let auth = Credentials::new(&serde_json::json!({"claudeAiOauth": {
@@ -235,7 +340,7 @@ fn claude_does_not_discard_a_token_with_thirty_seconds_remaining() -> anyhow::Re
         200,
         serde_json::json!({"five_hour": {"utilization": 12.0}}),
     )])?;
-    let usage = fetch_claude_at(&client()?, &auth.0, &server.endpoint);
+    let usage = fetch_claude_at(&client()?, &auth.0, &server.endpoint, &server.endpoint);
     assert!(usage.state == State::Ready);
     assert_eq!(server.requests()?.len(), 1);
     Ok(())

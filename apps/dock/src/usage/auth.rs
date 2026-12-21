@@ -1,4 +1,5 @@
-//! Read-only OAuth inputs. Never refresh, rewrite, or search other accounts.
+//! Reads OAuth inputs. Only Claude's expired session is ever refreshed and
+//! written back (see `claude.rs`); never search other accounts.
 use super::{Provider, State};
 use serde_json::Value;
 use std::{
