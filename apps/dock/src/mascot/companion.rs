@@ -1,13 +1,15 @@
 //! A retained, click-through companion. No frame or pointer polling: each act
 //! is one compositor animation, scheduled by a one-shot timer between acts.
 //!
-//! On the dock it rests, lifts weights, blinks, smiles, hops and walks along the rim. Now
+//! On the dock it rests, lifts weights, puts on its sunglasses (see `groove`),
+//! blinks, smiles, hops and walks along the rim. Now
 //! and then it hops away, walks and lifts inside the menu bar, smaller,
 //! then comes back (see `App::travel_companion`). Turned on, it says hello
 //! with a double hop.
 
 use super::{
     Character, Face, Gfx, Place, create_window,
+    groove::{self, Groove},
     placement::Geometry,
     pose_image, pose_image_sized, sprite,
     workout::{self, Workout},
@@ -186,12 +188,13 @@ enum Act {
     Hop(u8),
     Walk(Spot),
     Workout,
+    Groove,
     Appear,
     Leave,
     Travel,
 }
 
-/// The dock's round, about 50 seconds. With `trip`, it ends by leaving for
+/// The dock's round, about 55 seconds. With `trip`, it ends by leaving for
 /// the menu bar.
 fn dock_cycle(trip: bool) -> Vec<Act> {
     let secs = Duration::from_secs_f32;
@@ -206,7 +209,9 @@ fn dock_cycle(trip: bool) -> Vec<Act> {
         Act::Hop(1),
         Act::Rest(secs(3.5)),
         Act::Walk(Spot::Home),
-        Act::Rest(secs(4.0)),
+        Act::Rest(secs(3.0)),
+        Act::Groove,
+        Act::Rest(secs(3.5)),
         Act::Smile,
         Act::Rest(secs(5.0)),
     ];
@@ -254,6 +259,8 @@ pub struct Companion {
     happy: SpriteVisual,
     love: SpriteVisual,
     workout: Option<Workout>,
+    /// Made the first time it puts its sunglasses on, then kept.
+    groove: Option<Groove>,
     /// Takes the pointer over it while it stands still (see
     /// `create_hit_window`); none on a side dock, where it is turned.
     hit: Option<HWND>,
@@ -380,6 +387,7 @@ impl Companion {
                 happy,
                 love,
                 workout: None,
+                groove: None,
                 hit,
                 origin: (rect.left, rect.top),
                 size: crab,
@@ -488,6 +496,9 @@ impl Companion {
         if let Some(workout) = &self.workout {
             workout.stop()?;
         }
+        if let Some(groove) = &self.groove {
+            groove.stop(&self.path)?;
+        }
         self.path.StopAnimation(h!("Offset"))?;
         self.settle_bar()?;
         self.path.StopAnimation(h!("Opacity"))?;
@@ -589,6 +600,23 @@ impl Companion {
                 }
                 workout::DURATION
             }
+            Act::Groove => {
+                if self.groove.is_none() {
+                    let Geometry { cell, sprite, .. } =
+                        Geometry::new(self.character, self.place, self.scale);
+                    let view = Groove::new(gfx, self.character, self.size, sprite, cell)?;
+                    self.path.Children()?.InsertAtTop(&view.root)?;
+                    self.groove = Some(view);
+                }
+                if let Some(groove) = &self.groove {
+                    let face = match groove::face(self.character) {
+                        Face::Sleep => &self.blink,
+                        _ => &self.happy,
+                    };
+                    groove.start(gfx, &self.path, &self.neutral, face)?;
+                }
+                groove::DURATION
+            }
             Act::Appear => {
                 self.show(&self.happy)?;
                 self.fade(gfx, &[(0.0, 0.0), (0.35, 1.0), (1.0, 1.0)], APPEAR)?;
@@ -607,7 +635,10 @@ impl Companion {
             }
         };
         // It takes the pointer only while it stands where it is.
-        self.place_hit(!matches!(act, Act::Walk(_) | Act::Leave | Act::Workout));
+        self.place_hit(!matches!(
+            act,
+            Act::Walk(_) | Act::Leave | Act::Workout | Act::Groove
+        ));
         Ok(Next::Wait(delay))
     }
 
@@ -774,207 +805,5 @@ impl Drop for Companion {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_dock_round_is_mostly_rest_and_returns_home() {
-        for trip in [false, true] {
-            let acts = dock_cycle(trip);
-            let walks: Vec<_> = acts
-                .iter()
-                .filter_map(|act| match act {
-                    Act::Walk(spot) => Some(*spot),
-                    _ => None,
-                })
-                .collect();
-            assert_eq!(walks, [Spot::Away, Spot::Home]);
-            let rest: f32 = acts
-                .iter()
-                .map(|act| match act {
-                    Act::Rest(time) => time.as_secs_f32(),
-                    _ => 0.0,
-                })
-                .sum();
-            assert!(rest >= 20.0, "{rest}");
-            assert_eq!(acts.last() == Some(&Act::Travel), trip);
-        }
-    }
-
-    #[test]
-    fn a_bar_visit_crosses_and_comes_back_then_travels() {
-        let acts = bar_cycle();
-        let walks: Vec<_> = acts
-            .iter()
-            .filter(|act| matches!(act, Act::Walk(_)))
-            .collect();
-        assert_eq!(walks, [&Act::Walk(Spot::Away), &Act::Walk(Spot::Home)]);
-        assert_eq!(&acts[acts.len() - 2..], [Act::Leave, Act::Travel]);
-        assert_eq!(acts.iter().filter(|act| **act == Act::Workout).count(), 1);
-    }
-
-    #[test]
-    fn each_dock_cycle_includes_one_complete_workout() {
-        for trip in [false, true] {
-            assert_eq!(
-                dock_cycle(trip)
-                    .iter()
-                    .filter(|act| **act == Act::Workout)
-                    .count(),
-                1
-            );
-        }
-    }
-
-    #[test]
-    fn no_rest_leaves_it_still_more_than_five_seconds() {
-        for act in dock_cycle(true).into_iter().chain(bar_cycle()) {
-            if let Act::Rest(time) = act {
-                assert!(time <= Duration::from_secs(5), "{time:?}");
-            }
-        }
-    }
-
-    #[test]
-    fn walking_stays_inside_tiny_and_large_docks_at_every_scale() {
-        for width in [40.0, 120.0, 400.0, 1600.0] {
-            for scale in [1.0, 1.25, 1.5, 2.0] {
-                let body = 22.0 * 1.6 * scale;
-                let (left, home) = stops(width, body, scale);
-                assert!(left >= 0.0 && left <= home, "{width} {scale}");
-                assert!(home + body <= width.max(body), "{width} {scale}");
-                assert!(home - left <= 200.0 * scale + 0.5, "{width} {scale}");
-            }
-        }
-    }
-
-    #[test]
-    #[ignore = "Offscreen test-owned companion windows only; no input or system setting changes"]
-    fn native_companions_greet_walk_visit_the_bar_and_release_their_windows() -> Result<()> {
-        use muelle_core::frame::DockEdge;
-        use windows::Win32::{
-            System::WinRT::{
-                CreateDispatcherQueueController, DQTAT_COM_STA, DQTYPE_THREAD_CURRENT,
-                DispatcherQueueOptions,
-            },
-            UI::WindowsAndMessaging::{GetForegroundWindow, IsWindow},
-        };
-        let _queue = unsafe {
-            CreateDispatcherQueueController(DispatcherQueueOptions {
-                dwSize: size_of::<DispatcherQueueOptions>() as u32,
-                threadType: DQTYPE_THREAD_CURRENT,
-                apartmentType: DQTAT_COM_STA,
-            })?
-        };
-        let gfx = Gfx::new()?;
-        let foreground = unsafe { GetForegroundWindow() };
-        for character in [
-            Character::Crab,
-            Character::Cat,
-            Character::Fox,
-            Character::Capybara,
-            Character::Mochi,
-            Character::Girl,
-            Character::Santa,
-        ] {
-            for scale in [1.0, 1.25, 2.0] {
-                let places = [
-                    Place::Along {
-                        left: -32000,
-                        right: -31200,
-                        top: -32000,
-                        edge: DockEdge::Bottom,
-                    },
-                    Place::Along {
-                        left: -32000,
-                        right: -31200,
-                        top: -32000,
-                        edge: DockEdge::Left,
-                    },
-                    Place::Bar {
-                        left: -32000,
-                        right: -31500,
-                        top: -32000,
-                        bottom: -32000 + (28.0 * scale) as i32,
-                    },
-                    Place::Along {
-                        left: -32000,
-                        right: -31200,
-                        top: -32000,
-                        edge: DockEdge::Right,
-                    },
-                ];
-                for place in places {
-                    let mut view =
-                        Companion::new(&gfx, character, place, scale, Entrance::Greet, None)?;
-                    view.set_trip_due(true);
-                    let hwnd = view.hwnd;
-                    let poses = view.path.Children()?;
-                    assert_eq!(poses.Count()?, 5);
-                    let retained = view.neutral.Brush()?;
-                    assert_eq!(view.set_motion(false)?, None);
-                    assert_eq!(view.advance(&gfx)?, Next::Wait(Duration::MAX));
-                    // Turned on: hello at once, two hops.
-                    assert_eq!(view.set_motion(true)?, Some(AT_ONCE));
-                    assert_eq!(view.advance(&gfx)?, Next::Wait(HOP * 2));
-                    // Then its round, out and back home, ending in a trip
-                    // (the first round of a greeted one).
-                    let mut traveled = false;
-                    for _ in 0..20 {
-                        if view.advance(&gfx)? == Next::Travel {
-                            traveled = true;
-                            break;
-                        }
-                    }
-                    assert!(traveled, "{character:?} {place:?}");
-                    {
-                        let workout = view
-                            .workout
-                            .as_ref()
-                            .ok_or_else(|| anyhow::anyhow!("missing cached workout"))?;
-                        let cached = workout.root.clone();
-                        let body = cached
-                            .Children()?
-                            .First()?
-                            .Current()?
-                            .cast::<ContainerVisual>()?;
-                        for face in body.Children()? {
-                            assert_eq!(face.Size()?, Vector2::new(view.size.0, view.size.1));
-                        }
-                        // An interrupted lift must leave neither equipment nor
-                        // moving limbs behind when reduced motion takes over.
-                        view.set_motion(false)?;
-                        assert_eq!(cached.Opacity()?, 0.0);
-                        assert_eq!(view.neutral.Opacity()?, 1.0);
-                        assert!(view.set_motion(true)?.is_some());
-                        view.script = VecDeque::from([Act::Workout]);
-                        assert_eq!(view.advance(&gfx)?, Next::Wait(workout::DURATION));
-                        assert!(!view.still);
-                        assert_eq!(view.workout.as_ref().map(|w| &w.root), Some(&cached));
-                        assert_eq!(cached.Opacity()?, 1.0);
-                        assert_eq!(view.set_motion(false)?, None);
-                        assert_eq!(cached.Opacity()?, 0.0);
-                        assert_eq!(view.neutral.Opacity()?, 1.0);
-                    }
-                    assert_eq!(view.x, view.home);
-                    assert_eq!(
-                        view.neutral.Brush()?,
-                        retained,
-                        "acts must not regenerate sprite textures"
-                    );
-                    drop(view);
-                    assert!(!unsafe { IsWindow(Some(hwnd)) }.as_bool());
-                }
-                // An arrival starts unseen and appears at once.
-                let mut view =
-                    Companion::new(&gfx, character, places[2], scale, Entrance::Arrive, None)?;
-                assert_eq!(view.set_motion(true)?, Some(AT_ONCE));
-                assert_eq!(view.path.Opacity()?, 0.0);
-                assert_eq!(view.advance(&gfx)?, Next::Wait(APPEAR));
-                assert!(view.on_bar());
-            }
-        }
-        assert_eq!(unsafe { GetForegroundWindow() }, foreground);
-        Ok(())
-    }
-}
+#[path = "companion/tests.rs"]
+mod tests;

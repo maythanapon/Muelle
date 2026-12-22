@@ -6,6 +6,31 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [Unreleased]
+
+### English
+
+- The mascot has a new act on the Dock: it puts on pixel sunglasses, which
+  drop onto its face and catch the light, and nods to a beat before taking
+  them off. The girl wears heart-shaped ones, and the capybara gets a yuzu on
+  its head and sways slowly with its eyes closed. Like the other acts, it
+  runs in the compositor and costs nothing between acts.
+
+- On the website, the row of mascots to pick from plays the same act, one
+  after another, drawn from the Dock's own art and timeline.
+
+### Español
+
+- La mascota tiene una acción nueva en el Dock: se pone unas gafas de sol
+  pixeladas, que le caen sobre la cara y brillan, y mueve la cabeza al ritmo
+  antes de quitárselas. La chica lleva unas de corazón, y a la capibara le
+  cae un yuzu en la cabeza y se balancea despacio con los ojos cerrados.
+  Como las demás acciones, la anima el compositor y no gasta nada entre
+  acción y acción.
+
+- En la web, la fila de mascotas para elegir hace la misma acción, una tras
+  otra, con el mismo dibujo y la misma animación que el Dock.
+
 ## [0.1.48]
 
 ### English
