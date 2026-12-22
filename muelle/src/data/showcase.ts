@@ -110,6 +110,15 @@ export const previewDockItems: {
 /** Shared decorative docks keep their existing icon list. */
 export const previewIcons: ImageMetadata[] = previewDockItems.map(({ icon }) => icon);
 
+/** The reversible scene stays readable in small mockups, especially on phones. */
+export const reversibleIcons: ImageMetadata[] = [
+  previewDockItems[0].icon,
+  previewDockItems[2].icon,
+  previewDockItems[4].icon,
+  previewDockItems[5].icon,
+  previewDockItems[6].icon,
+];
+
 /** Same defaults as the app (`crates/muelle-config`). */
 export const settingsDefaults = {
   iconSize: 48,

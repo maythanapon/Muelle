@@ -6,7 +6,7 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
-## [Unreleased]
+## [0.1.48]
 
 ### English
 
@@ -24,6 +24,17 @@ copia la sección de la versión que se publica a la release de GitHub.
   Start aligned to the left, Muelle centred Windows Search on the display;
   it now opens where Windows puts it, next to Start.
 
+- The menu bar no longer stays a flat dark colour after signing in. When the
+  lock screen still covered the desktop as Muelle started, the bar's glass
+  sampled nothing; it is sampled again once the desktop shows.
+
+- The reversible scene in the website is clearer on phones: fewer Dock icons
+  keep the mockup readable, and the Dock uses the same glass surface as the
+  header.
+
+- The website is now consistently dark and no longer switches themes with the
+  browser or operating system preference.
+
 ### Español
 
 - Telegram Desktop y AyuGram vuelven a abrirse desde el Dock. Muelle abría
@@ -40,6 +51,18 @@ copia la sección de la versión que se publica a la release de GitHub.
 - Escribir en Inicio ya no desplaza el panel de búsqueda muy a la derecha.
   Con Inicio alineado a la izquierda, Muelle centraba la Búsqueda de Windows
   en la pantalla; ahora se abre donde la pone Windows, junto a Inicio.
+
+- La barra superior ya no se queda de un color oscuro plano al iniciar
+  sesión. Si la pantalla de bloqueo aún tapaba el escritorio cuando Muelle
+  arrancaba, el cristal de la barra no captaba el fondo; ahora vuelve a
+  captarlo en cuanto se ve el escritorio.
+
+- La escena reversible del sitio web se lee mejor en teléfonos: menos iconos
+  mantienen el Dock ilustrativo legible y usa la misma superficie de cristal
+  que el Dock del encabezado.
+
+- El sitio web ahora mantiene siempre el modo oscuro y ya no cambia de tema
+  según la preferencia del navegador o del sistema.
 
 ## [0.1.47]
 

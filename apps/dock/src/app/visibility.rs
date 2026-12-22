@@ -833,6 +833,12 @@ impl App {
             if !fullscreen {
                 self.schedule_stand_in();
             }
+            // The desktop is back after the lock screen: sample it again.
+            if fullscreen {
+                self.behind_lock_screen = tracker::foreground_is_lock_screen();
+            } else if std::mem::take(&mut self.behind_lock_screen) {
+                super::events::queue_backdrop_recovery(self.input);
+            }
             // Windows only moved here: stop or resume the dock shimmer now, since an idle dock
             // may not draw another frame.
             if let Some(stage) = &self.stage {

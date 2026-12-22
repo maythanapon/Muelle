@@ -2294,7 +2294,7 @@ dependencies = [
 
 [[package]]
 name = "muelle"
-version = "0.1.47"
+version = "0.1.48"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2318,7 +2318,7 @@ dependencies = [
 
 [[package]]
 name = "muelle-calendar"
-version = "0.1.47"
+version = "0.1.48"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -2332,7 +2332,7 @@ dependencies = [
 
 [[package]]
 name = "muelle-config"
-version = "0.1.47"
+version = "0.1.48"
 dependencies = [
  "serde",
  "serde_json",
@@ -2341,11 +2341,11 @@ dependencies = [
 
 [[package]]
 name = "muelle-core"
-version = "0.1.47"
+version = "0.1.48"
 
 [[package]]
 name = "muelle-hook"
-version = "0.1.47"
+version = "0.1.48"
 dependencies = [
  "windows",
  "winresource",
@@ -2353,7 +2353,7 @@ dependencies = [
 
 [[package]]
 name = "muelle-search"
-version = "0.1.47"
+version = "0.1.48"
 dependencies = [
  "muelle-config",
  "muelle-shell",
@@ -2363,7 +2363,7 @@ dependencies = [
 
 [[package]]
 name = "muelle-settings"
-version = "0.1.47"
+version = "0.1.48"
 dependencies = [
  "base64 0.23.1",
  "muelle-calendar",
@@ -2386,7 +2386,7 @@ dependencies = [
 
 [[package]]
 name = "muelle-shell"
-version = "0.1.47"
+version = "0.1.48"
 dependencies = [
  "muelle-config",
  "serde",
@@ -2398,7 +2398,7 @@ dependencies = [
 
 [[package]]
 name = "muelle-weather"
-version = "0.1.47"
+version = "0.1.48"
 dependencies = [
  "chrono",
  "chrono-tz",
