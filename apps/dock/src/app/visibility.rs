@@ -467,6 +467,7 @@ impl App {
                 }
                 if let Some(bar) = &mut self.menubar {
                     bar.sync_music_meter();
+                    bar.sync_monitor();
                 }
             }
             Reveal::Ready(EdgeTarget::Dock(screen)) => self.reveal_dock(point, screen)?,
@@ -780,6 +781,7 @@ impl App {
                 }
             }
             bar.sync_music_meter();
+            bar.sync_monitor();
         }
         // A reminder that fell due under a full-screen app.
         if bar_returned {

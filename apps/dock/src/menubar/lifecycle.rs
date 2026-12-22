@@ -513,6 +513,7 @@ impl MenuBar {
             bar.picture.clone_from(&self.picture);
             self.mirrors.push(bar);
         }
+        self.sync_monitor();
         // The name dims on the other displays only while there are some.
         self.refresh(gfx)
     }
@@ -661,6 +662,7 @@ impl MenuBar {
         self.usage = bar.usage.take();
         self.tray = bar.tray.take();
         self.sync_music_meter();
+        self.sync_monitor();
         result
     }
 

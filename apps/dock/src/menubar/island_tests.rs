@@ -620,6 +620,43 @@ fn native_system_monitor_sits_beside_the_app_name_and_samples_only_while_shown()
 }
 
 #[test]
+#[ignore = "Hidden compositor fixture; reads this PC's counters"]
+fn native_system_monitor_keeps_sampling_for_a_copy_while_a_game_hides_the_primary() -> Result<()> {
+    let _queue = sta_queue()?;
+    let gfx = Gfx::new()?;
+    let widgets = MenuBarWidgets {
+        system_monitor: true,
+        ..MenuBarWidgets::default()
+    };
+    let mut bar = MenuBar::create(&gfx, false, false, false, widgets)?;
+    bar.set_visible(false)?;
+    let display = RECT {
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1080,
+    };
+    bar.set_displays(&gfx, &[display])?;
+    assert!(bar.monitor.is_none(), "every bar is hidden");
+    // The copy shows on another display while a game covers the primary's.
+    // Only the flag: the test puts no window on screen.
+    bar.mirrors[0].visible = true;
+    bar.place()?;
+    assert!(bar.monitor.is_some(), "the copy shows the readings");
+    assert!(bar.mirrors[0].monitor.is_none(), "one sampler for all");
+    bar.monitor_tick(&gfx)?;
+    let copy = bar.mirrors[0]
+        .look
+        .as_ref()
+        .and_then(|look| look.monitor.clone());
+    assert_eq!(copy, bar.monitor_lines());
+    bar.mirrors[0].visible = false;
+    bar.place()?;
+    assert!(bar.monitor.is_none(), "nothing shows the readings");
+    Ok(())
+}
+
+#[test]
 #[ignore = "Hidden compositor fixture; synthetic volume, no audio writes"]
 fn native_volume_slider_hangs_under_the_speaker_while_there_is_an_output() -> Result<()> {
     use anyhow::Context;

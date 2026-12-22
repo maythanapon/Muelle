@@ -935,11 +935,14 @@ impl MenuBar {
         self.apply_look(gfx, look)
     }
 
-    /// Samples only while the monitor is on and the bar shows; a hidden or
-    /// auto-hidden bar costs nothing (issue #64).
-    pub(super) fn sync_monitor(&mut self, shown: bool) {
-        // A copy shows the primary bar's readings.
-        let wanted = self.widgets.system_monitor && shown && self.mirror.is_none();
+    /// Samples only while the monitor is on and a bar shows; hidden or
+    /// auto-hidden bars cost nothing (issue #64). The copies show the primary
+    /// bar's readings, so it keeps sampling for them while a full-screen game
+    /// hides it on its own display.
+    pub(crate) fn sync_monitor(&mut self) {
+        let wanted = self.widgets.system_monitor
+            && self.mirror.is_none()
+            && (self.shown() || self.mirrors.iter().any(Self::shown));
         if wanted == self.monitor.is_some() {
             return;
         }

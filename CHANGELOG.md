@@ -19,6 +19,10 @@ copia la sección de la versión que se publica a la release de GitHub.
 - On the website, the row of mascots to pick from plays the same act, one
   after another, drawn from the Dock's own art and timeline.
 
+- With the menu bar on every display, the system monitor keeps updating on
+  the other displays while a full-screen game hides the main one's bar. GPU
+  and video memory disappeared there, and the other readings froze.
+
 ### Español
 
 - La mascota tiene una acción nueva en el Dock: se pone unas gafas de sol
@@ -30,6 +34,11 @@ copia la sección de la versión que se publica a la release de GitHub.
 
 - En la web, la fila de mascotas para elegir hace la misma acción, una tras
   otra, con el mismo dibujo y la misma animación que el Dock.
+
+- Con la barra superior en todas las pantallas, el monitor del sistema sigue
+  actualizándose en las demás mientras un juego a pantalla completa oculta la
+  de la principal. Allí desaparecían la GPU y la memoria de vídeo, y las otras
+  lecturas se congelaban.
 
 ## [0.1.48]
 

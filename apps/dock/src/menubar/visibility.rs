@@ -717,7 +717,7 @@ impl MenuBar {
             monitor.set_visible(on_screen && !hidden);
         }
         let bar_shown = self.visible && !hidden;
-        self.sync_monitor(bar_shown);
+        self.sync_monitor();
         let has_input = self.look.as_ref().is_some_and(|look| look.input.is_some());
         self.sync_input_timer(bar_shown, has_input);
         if !on_screen {
