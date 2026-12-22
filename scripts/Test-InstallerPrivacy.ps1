@@ -4,6 +4,9 @@ $ErrorActionPreference = 'Stop'
 $installer = Join-Path $PSScriptRoot '../apps/settings/src-tauri/installer'
 $template = Get-Content (Join-Path $installer 'installer.nsi') -Raw
 $hooks = Get-Content (Join-Path $installer 'hooks.nsh') -Raw
+# Only the launch after installing counts: the hook before it restarts the old
+# Dock when the installation is given up.
+$hooks = $hooks.Substring([Math]::Max(0, $hooks.IndexOf('!macro NSIS_HOOK_POSTINSTALL')))
 if (-not $template.Contains('Page custom MuellePrivacyPage MuellePrivacyLeave') -or
     $hooks.IndexOf('Call MuelleApplyPrivacyPreferences') -lt 0 -or
     $hooks.IndexOf('nsis_tauri_utils::RunAsUser') -lt 0 -or
