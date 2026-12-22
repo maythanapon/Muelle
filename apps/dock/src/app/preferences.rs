@@ -26,6 +26,44 @@ pub(super) fn explorer_id() -> String {
     ))
 }
 
+fn is_legacy_explorer_pin(id: &str) -> bool {
+    id.strip_prefix("shell:AppsFolder\\")
+        .is_some_and(|aumid| aumid.eq_ignore_ascii_case(muelle_shell::pins::EXPLORER_APP_ID))
+}
+
+/// Replaces any `shell:AppsFolder\Microsoft.Windows.Explorer` pin imported by
+/// older versions (whose `explorer.exe` windows never carry that AUMID) with
+/// the built-in Explorer pin. Returns `(changed, enable_pin_explorer)`.
+fn migrate_legacy_explorer_pin(config: &mut Config, roster: &mut Roster) -> (bool, bool) {
+    let pinned_legacy: Vec<String> = roster
+        .pinned_apps()
+        .into_iter()
+        .filter(|id| is_legacy_explorer_pin(id))
+        .collect();
+    let recent_legacy: Vec<String> = roster
+        .recent()
+        .iter()
+        .filter(|id| is_legacy_explorer_pin(id))
+        .cloned()
+        .collect();
+    if pinned_legacy.is_empty() && recent_legacy.is_empty() {
+        return (false, false);
+    }
+    let was_pinned = !pinned_legacy.is_empty();
+    for id in &pinned_legacy {
+        roster.unpin(id);
+    }
+    for id in &recent_legacy {
+        roster.forget_recent(id);
+    }
+    let enable = was_pinned && !config.pin_explorer;
+    if enable {
+        config.pin_explorer = true;
+        apply_explorer_pin(roster, true);
+    }
+    (true, enable)
+}
+
 /// Saved settings or, on first launch, the defaults with the apps pinned to
 /// the Windows taskbar.
 pub(super) fn load_config() -> Config {
@@ -459,6 +497,27 @@ impl App {
         apply_explorer_pin(&mut self.roster, self.config.pin_explorer);
         save_settings(&self.roster, &self.config);
         self.refresh()
+    }
+
+    /// Migrates any legacy `shell:AppsFolder\Microsoft.Windows.Explorer` pin
+    /// left by older versions to the built-in Explorer pin and persists it.
+    pub(super) fn migrate_legacy_explorer_pin(&mut self) {
+        let (changed, enable_pin_explorer) =
+            migrate_legacy_explorer_pin(&mut self.config, &mut self.roster);
+        if !changed {
+            return;
+        }
+        save_settings(&self.roster, &self.config);
+        // Settings owns this preference: only it changes on disk.
+        if enable_pin_explorer
+            && let Err(error) = muelle_config::update(&muelle_config::default_path(), |saved| {
+                let mut saved = saved.unwrap_or_else(|| self.config.clone());
+                saved.pin_explorer = true;
+                Ok(saved)
+            })
+        {
+            eprintln!("muelle: {error}");
+        }
     }
 
     /// Removes apps that were uninstalled, so no broken icon stays behind, as
@@ -908,6 +967,50 @@ mod dock_preferences_tests {
         assert!(hide_fixed_item(&file.0, Role::App).is_err());
         assert_eq!(std::fs::read(&file.0)?, before);
         Ok(())
+    }
+
+    #[test]
+    fn migrate_legacy_explorer_pin_replaces_apps_folder_entry_with_builtin_pin() {
+        let explorer = explorer_id();
+        let legacy = "shell:AppsFolder\\Microsoft.Windows.Explorer";
+
+        // Case 1: pin_explorer was disabled (e.g. user hid the duplicate) while
+        // the broken taskbar-imported Explorer pin stayed.
+        let mut config = Config {
+            pinned: vec!["chrome.exe".into(), legacy.into()],
+            recent: vec![legacy.into()],
+            pin_explorer: false,
+            ..Config::default()
+        };
+        let mut roster = roster_from(&config);
+        let (changed, enabled) = migrate_legacy_explorer_pin(&mut config, &mut roster);
+        assert!(changed && enabled);
+        assert!(config.pin_explorer);
+        assert_eq!(roster.pinned(), [explorer.as_str(), "chrome.exe"]);
+        assert!(roster.recent().is_empty());
+
+        // Case 2: pin_explorer was already enabled alongside the legacy pin.
+        let mut config = Config {
+            pinned: vec![legacy.into(), "chrome.exe".into()],
+            pin_explorer: true,
+            ..Config::default()
+        };
+        let mut roster = roster_from(&config);
+        let (changed, enabled) = migrate_legacy_explorer_pin(&mut config, &mut roster);
+        assert!(changed && !enabled);
+        assert_eq!(roster.pinned(), [explorer.as_str(), "chrome.exe"]);
+
+        // Case 3: no legacy pin; user's pin_explorer: false choice is preserved.
+        let mut config = Config {
+            pinned: vec!["chrome.exe".into()],
+            pin_explorer: false,
+            ..Config::default()
+        };
+        let mut roster = roster_from(&config);
+        let (changed, enabled) = migrate_legacy_explorer_pin(&mut config, &mut roster);
+        assert!(!changed && !enabled);
+        assert!(!config.pin_explorer);
+        assert_eq!(roster.pinned(), ["chrome.exe"]);
     }
 
     #[test]

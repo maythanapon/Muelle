@@ -760,6 +760,10 @@ struct Bounce {
     start: Instant,
     /// Seconds after `start` when bouncing ends. `None` means until the app opens a window.
     until: Option<f32>,
+    /// True for a bounce started by clicking to open an app. Even when a cap is
+    /// pre-set (e.g. an already-running process with no window yet, such as
+    /// `explorer.exe`), opening a window finishes the bounce on the current hop.
+    launching: bool,
 }
 
 /// State that determines the scene; recomposition is unnecessary if it is unchanged.

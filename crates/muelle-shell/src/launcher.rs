@@ -4,6 +4,7 @@ mod panels;
 pub use panels::{Origin, Side, StartAnchor, follow_panel};
 
 use std::{
+    borrow::Cow,
     sync::{
         Mutex, OnceLock,
         atomic::{AtomicBool, AtomicI64, AtomicIsize, AtomicU64, Ordering},
@@ -148,15 +149,17 @@ fn shell_execute_from(
     unsafe {
         let _ = SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
     }
-    let target = profile
-        .as_ref()
-        .map_or(id, |profile| profile.executable.as_str());
-    let file = HSTRING::from(target);
+    let target = canonical_program_path(
+        profile
+            .as_ref()
+            .map_or(id, |profile| profile.executable.as_str()),
+    );
+    let file = HSTRING::from(target.as_ref());
     let arguments = profile_arguments
         .as_deref()
         .or(arguments)
         .map(HSTRING::from);
-    let directory = start_folder(target);
+    let directory = start_folder(target.as_ref());
     let mut request = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
         hwnd: owner,
@@ -180,6 +183,70 @@ fn shell_execute_from(
         id: id.to_owned(),
         code: error.code().0 as isize,
     })
+}
+
+/// Restores the on-disk casing of an absolute executable path without
+/// following symlinks, junctions, or execution aliases.
+///
+/// Dock IDs are lowercased for deduplication (`tracker::normalize_id`).
+/// Windows passes `lpFile`'s casing through to `GetModuleFileNameW`, so apps
+/// that hash their own executable path case-sensitively (e.g. Telegram
+/// Desktop's single-instance socket and AppUserModelID, issue #300) treat a
+/// lowercased launch as a separate instance.
+#[must_use]
+pub(crate) fn canonical_program_path(program: &str) -> Cow<'_, str> {
+    if !crate::tracker::is_program(program) {
+        return Cow::Borrowed(program);
+    }
+    resolve_disk_casing(program).map_or(Cow::Borrowed(program), Cow::Owned)
+}
+
+fn resolve_disk_casing(path: &str) -> Option<String> {
+    use std::path::{Component, Path, Prefix};
+    use windows::Win32::Storage::FileSystem::{FindClose, FindFirstFileW, WIN32_FIND_DATAW};
+
+    let mut resolved = String::with_capacity(path.len());
+    let mut components = Path::new(path).components();
+    match components.next()? {
+        Component::Prefix(prefix) => match prefix.kind() {
+            Prefix::Disk(drive) => {
+                resolved.push((drive as char).to_ascii_uppercase());
+                resolved.push(':');
+            }
+            _ => return None,
+        },
+        _ => return None,
+    }
+    match components.next()? {
+        Component::RootDir => resolved.push('\\'),
+        _ => return None,
+    }
+    for component in components {
+        let Component::Normal(segment) = component else {
+            return None;
+        };
+        if !resolved.ends_with('\\') {
+            resolved.push('\\');
+        }
+        let segment = segment.to_str()?;
+        let keep = resolved.len();
+        resolved.push_str(segment);
+        let query = HSTRING::from(&resolved);
+        let mut data = WIN32_FIND_DATAW::default();
+        // SAFETY: `query` lives for the call and `handle` is closed below.
+        let handle = unsafe { FindFirstFileW(PCWSTR(query.as_ptr()), &mut data) }.ok()?;
+        // SAFETY: `handle` was just returned by `FindFirstFileW`.
+        let _ = unsafe { FindClose(handle) };
+        let len = data
+            .cFileName
+            .iter()
+            .position(|&unit| unit == 0)
+            .unwrap_or(data.cFileName.len());
+        let name = String::from_utf16(&data.cFileName[..len]).ok()?;
+        resolved.truncate(keep);
+        resolved.push_str(&name);
+    }
+    Some(resolved)
 }
 
 /// The folder a program starts in when Muelle opens it: its own, as the
@@ -2542,6 +2609,39 @@ mod tests {
             tooltip_action(low_tooltip, tall_flyout, screen, 6),
             TooltipAction::Hide
         );
+    }
+
+    #[test]
+    fn canonical_program_path_restores_disk_casing_without_touching_non_programs() {
+        let temp = std::env::temp_dir().join(format!("muelle-case-test-{}", std::process::id()));
+        let nested = temp.join("Telegram Desktop");
+        let exe = nested.join("Telegram.exe");
+        let _ = std::fs::remove_dir_all(&temp);
+        assert!(std::fs::create_dir_all(&nested).is_ok());
+        assert!(std::fs::write(&exe, b"").is_ok());
+
+        let lower = exe.to_string_lossy().to_lowercase();
+        let resolved = canonical_program_path(&lower);
+        assert!(resolved.ends_with(r"\Telegram Desktop\Telegram.exe"));
+        assert!(
+            resolved
+                .chars()
+                .next()
+                .is_some_and(|ch| ch.is_ascii_uppercase())
+        );
+
+        // Non-programs and missing paths are returned unchanged.
+        let url = "https://example.com/App.exe";
+        assert_eq!(
+            canonical_program_path("ms-settings:display"),
+            "ms-settings:display"
+        );
+        assert_eq!(canonical_program_path(url), url);
+        let missing = r"c:\muelle-missing-dir\app.exe";
+        assert_eq!(canonical_program_path(missing), missing);
+        assert_eq!(canonical_program_path("taskmgr.exe"), "taskmgr.exe");
+
+        let _ = std::fs::remove_dir_all(&temp);
     }
 
     #[test]

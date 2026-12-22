@@ -589,12 +589,14 @@ impl App {
         if self.bounces.contains_key(&id) {
             return;
         }
+        let launching = until.is_none();
         let until = until.or_else(|| {
             tracker::is_running(&id).then_some(RUNNING_LAUNCH_HOPS * bounce::HOP_SECONDS)
         });
         self.bounces.entry(id).or_insert(Bounce {
             start: Instant::now(),
             until,
+            launching,
         });
         self.last_frame = Instant::now();
     }

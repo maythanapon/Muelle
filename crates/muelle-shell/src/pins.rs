@@ -36,6 +36,9 @@ use windows::{
 };
 
 const TASKBAND: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Taskband");
+/// File Explorer's identity, which its shortcuts and jump list carry but its
+/// windows do not: the dock tracks it as `explorer.exe`.
+pub const EXPLORER_APP_ID: &str = "Microsoft.Windows.Explorer";
 
 use crate::{
     tracker::{APPS_FOLDER, is_program, normalize_id},
@@ -406,14 +409,21 @@ pub fn dropped_shortcut_id(link: &Path) -> Option<String> {
     shortcut_id_with(link, true)
 }
 
+fn targetless_shortcut_id(aumid: Option<String>, exists: impl Fn(&str) -> bool) -> Option<String> {
+    // Store/MSIX shortcuts have no file target; they carry only an AUMID.
+    // File Explorer is a built-in pin tracked as `explorer.exe`, because its
+    // windows carry no AUMID.
+    aumid
+        .filter(|app| !app.eq_ignore_ascii_case(EXPLORER_APP_ID))
+        .filter(|app| exists(&format!("{APPS_FOLDER}{app}")))
+        .map(|app| format!("{APPS_FOLDER}{app}"))
+}
+
 fn shortcut_id_with(link: &Path, keep_argument_links: bool) -> Option<String> {
     let (target, arguments) = read_link(link)?;
     let aumid = link_app_id(link);
     let Some(target) = target.filter(|target| Path::new(target).exists()) else {
-        // Store/MSIX shortcuts have no file target; they carry only an AUMID.
-        return aumid
-            .filter(|app| app_exists(&format!("{APPS_FOLDER}{app}")))
-            .map(|app| format!("{APPS_FOLDER}{app}"));
+        return targetless_shortcut_id(aumid, app_exists);
     };
     if let Some(aumid) = aumid.as_deref()
         && let Some(id) = crate::browser_profiles::shortcut_id(link, &target, &arguments, aumid)
@@ -1108,6 +1118,33 @@ mod tests {
             "Microsoft.ZuneMusic_11.2312.8.0_x64__8wekyb3d8bbwe"
         ));
         assert!(!is_app_user_model_id("Name_8wekyb3d8bbwe!"));
+    }
+
+    #[test]
+    fn targetless_shortcut_id_should_exclude_file_explorer() {
+        assert_eq!(
+            targetless_shortcut_id(Some(EXPLORER_APP_ID.to_owned()), |_| true),
+            None
+        );
+        assert_eq!(
+            targetless_shortcut_id(Some("microsoft.windows.explorer".to_owned()), |_| true),
+            None
+        );
+        assert_eq!(targetless_shortcut_id(None, |_| true), None);
+        assert_eq!(
+            targetless_shortcut_id(
+                Some("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App".to_owned()),
+                |_| true
+            ),
+            Some("shell:AppsFolder\\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App".to_owned())
+        );
+        assert_eq!(
+            targetless_shortcut_id(
+                Some("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App".to_owned()),
+                |_| false
+            ),
+            None
+        );
     }
 
     #[test]

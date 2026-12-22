@@ -42,6 +42,18 @@ fn record_created_window(pending: &mut Vec<isize>, hwnd: isize) {
     pending.push(hwnd);
 }
 
+/// Ends launching bounces at the current hop's landing once their app has a
+/// visible window in the roster.
+fn finish_launching_bounces(bounces: &mut HashMap<String, Bounce>, roster: &Roster, now: Instant) {
+    for (id, bounce) in bounces {
+        if bounce.launching && roster.is_running(id) {
+            let elapsed = now.duration_since(bounce.start).as_secs_f32();
+            let landing = bounce::end_of_hop(elapsed);
+            bounce.until = Some(bounce.until.map_or(landing, |limit| limit.min(landing)));
+        }
+    }
+}
+
 /// Apps that opened their first window from outside the dock (Start menu,
 /// File Explorer, Desktop, Search) in this `HSHELL_WINDOWCREATED` batch.
 ///
@@ -997,12 +1009,7 @@ impl App {
         }
 
         // The launching app has opened a window, so finish its current bounce.
-        for (id, bounce) in &mut self.bounces {
-            if bounce.until.is_none() && self.roster.is_running(id) {
-                let elapsed = now.duration_since(bounce.start).as_secs_f32();
-                bounce.until = Some(bounce::end_of_hop(elapsed));
-            }
-        }
+        finish_launching_bounces(&mut self.bounces, &self.roster, now);
 
         let minimized_before = self.minimized.clone();
         let now_minimized: Vec<isize> = self
@@ -1272,10 +1279,12 @@ mod switcher_tests {
 mod external_launch_tests {
     use std::{collections::HashMap, time::Instant};
 
-    use muelle_core::roster::Roster;
+    use muelle_core::{bounce, roster::Roster};
     use muelle_shell::tracker::TrackedWindow;
 
-    use super::{MAX_PENDING_CREATED, newly_launched_apps, record_created_window};
+    use super::{
+        MAX_PENDING_CREATED, finish_launching_bounces, newly_launched_apps, record_created_window,
+    };
     use crate::app::Bounce;
 
     fn win(hwnd: isize, app_id: &str) -> TrackedWindow {
@@ -1301,6 +1310,7 @@ mod external_launch_tests {
             Bounce {
                 start: Instant::now(),
                 until: None,
+                launching: true,
             },
         );
 
@@ -1374,11 +1384,74 @@ mod external_launch_tests {
             Bounce {
                 start: Instant::now(),
                 until: None,
+                launching: true,
             },
         );
         let launched =
             newly_launched_apps(&[1], &[win(1, &default_profile)], &closed_roster, &bounces);
         assert!(launched.is_empty());
+    }
+
+    #[test]
+    fn finish_launching_bounces_stops_early_for_running_launch_only() {
+        let start = Instant::now();
+        let opened_at = start + std::time::Duration::from_millis(100);
+        let explorer = "c:\\windows\\explorer.exe";
+        let tray = "c:\\apps\\tray.exe";
+        let attention = "c:\\apps\\discord.exe";
+        let cold = "c:\\apps\\chrome.exe";
+        let mut roster = Roster::new(
+            vec![explorer.into(), tray.into(), attention.into(), cold.into()],
+            Vec::new(),
+        );
+        roster.sync([explorer, attention, cold]);
+
+        let mut bounces = HashMap::from([
+            // Already-running process (e.g. explorer.exe) with pre-set 2-hop cap
+            // stops at the first landing once its window appears.
+            (
+                explorer.to_owned(),
+                Bounce {
+                    start,
+                    until: Some(2.0 * bounce::HOP_SECONDS),
+                    launching: true,
+                },
+            ),
+            // Already-running tray app with no window keeps its 2-hop cap.
+            (
+                tray.to_owned(),
+                Bounce {
+                    start,
+                    until: Some(2.0 * bounce::HOP_SECONDS),
+                    launching: true,
+                },
+            ),
+            // Attention request keeps its full 3-hop bounce even while running.
+            (
+                attention.to_owned(),
+                Bounce {
+                    start,
+                    until: Some(3.0 * bounce::HOP_SECONDS),
+                    launching: false,
+                },
+            ),
+            // Cold launch stops at the current hop's landing once its window opens.
+            (
+                cold.to_owned(),
+                Bounce {
+                    start,
+                    until: None,
+                    launching: true,
+                },
+            ),
+        ]);
+
+        finish_launching_bounces(&mut bounces, &roster, opened_at);
+
+        assert_eq!(bounces[explorer].until, Some(bounce::HOP_SECONDS));
+        assert_eq!(bounces[tray].until, Some(2.0 * bounce::HOP_SECONDS));
+        assert_eq!(bounces[attention].until, Some(3.0 * bounce::HOP_SECONDS));
+        assert_eq!(bounces[cold].until, Some(bounce::HOP_SECONDS));
     }
 
     #[test]

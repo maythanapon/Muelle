@@ -6,6 +6,41 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [Unreleased]
+
+### English
+
+- Telegram Desktop and AyuGram open from the Dock again. Muelle started apps
+  with their path in lowercase, and apps that tell their running copy by its
+  exact path, as Telegram does, took it for another one and failed to start.
+  Apps now start with their path as it is on disk (#300, #302).
+
+- File Explorer pinned on the Windows taskbar no longer adds a second
+  Explorer icon to the Dock that keeps bouncing for ten seconds; an existing
+  one turns into the Dock's own Explorer. Explorer also stops bouncing as soon
+  as its window opens (#301).
+
+- Typing in Start no longer moves the search panel far to the right. With
+  Start aligned to the left, Muelle centred Windows Search on the display;
+  it now opens where Windows puts it, next to Start.
+
+### Español
+
+- Telegram Desktop y AyuGram vuelven a abrirse desde el Dock. Muelle abría
+  las apps con su ruta en minúsculas, y las apps que reconocen su copia
+  abierta por la ruta exacta, como Telegram, la tomaban por otra y no
+  llegaban a abrirse. Ahora se abren con la ruta tal como está en el disco
+  (#300, #302).
+
+- El Explorador de archivos anclado en la barra de Windows ya no añade al
+  Dock un segundo icono del Explorador que rebota diez segundos; el que ya
+  estaba pasa a ser el Explorador propio del Dock. El Explorador también deja
+  de rebotar en cuanto se abre su ventana (#301).
+
+- Escribir en Inicio ya no desplaza el panel de búsqueda muy a la derecha.
+  Con Inicio alineado a la izquierda, Muelle centraba la Búsqueda de Windows
+  en la pantalla; ahora se abre donde la pone Windows, junto a Inicio.
+
 ## [0.1.47]
 
 ### English
