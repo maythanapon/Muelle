@@ -508,6 +508,7 @@ test("retired Windows status-item overrides expose no controls and create no sav
       texts[language].menuBarMusic, texts[language].aiUsage,
       texts[language].accessoryBattery, texts[language].menuBarSystemMonitor, texts[language].menuBarCalendar,
       texts[language].menuBarNotifications, texts[language].menuBarAllDisplays,
+      texts[language].menuBarCalendarNext,
       texts[language].menuBarDimInactive,
       texts[language].menuBarLocalMusic,
       texts[language].menuBarCircle, texts[language].menuBarCircleMenu,
@@ -548,6 +549,30 @@ test("menu bar extras keep their defaults and each saves only its own choice", a
     view.fire(32);
     await settle();
     assert.deepEqual(view.calls.at(-1), { [extraKey]: true });
+  } finally { unmount(); }
+});
+
+test("the next event and reminders default on and each saves only its own choice", async () => {
+  const view = fixture("menubar", { menuBar: true, menuBarCalendar: true });
+  const unmount = await view.mount();
+  try {
+    const node = (label, prop) => [...elements(view.body())].find((item) =>
+      item.props.label === label && prop in item.props);
+    const next = texts.en.menuBarCalendarNext;
+    assert.equal(node(next, "checked").props.checked, true);
+    assert.equal(node(next, "open").props.open, true);
+    view.change(next, false);
+    view.fire(32);
+    await settle();
+    assert.deepEqual(view.calls.at(-1), { menuBarCalendarNext: false });
+    const reminder = node(texts.en.menuBarCalendarReminder, "options");
+    assert.equal(reminder.props.value, "10");
+    assert.deepEqual(reminder.props.options.map((option) => option.label),
+      ["Off", "5 min", "10 min", "15 min", "30 min"]);
+    reminder.props.onChange("0");
+    view.fire(32);
+    await settle();
+    assert.deepEqual(view.calls.at(-1), { menuBarCalendarReminder: 0 });
   } finally { unmount(); }
 });
 

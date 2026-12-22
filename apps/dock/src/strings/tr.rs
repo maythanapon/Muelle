@@ -145,6 +145,7 @@ pub(super) const TEXT: Strings = Strings {
     calendar_no_events: "Etkinlik yok",
     calendar_more: "+{} daha",
     calendar_all_day: "Tüm gün",
+    calendar_in_minutes: "{n} dk sonra",
     calendar_synced: "Eşitlendi {}",
     calendar_sync_failed: "{}: eşitleme başarısız",
     calendar_out_of_date: "{}: güncel değil",

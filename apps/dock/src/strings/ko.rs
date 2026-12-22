@@ -94,6 +94,7 @@ pub(super) const TEXT: Strings = Strings {
     calendar_no_events: "일정 없음",
     calendar_more: "{}개 더",
     calendar_all_day: "하루 종일",
+    calendar_in_minutes: "{n}분 후",
     calendar_synced: "동기화됨 {}",
     calendar_sync_failed: "{}: 동기화 실패",
     calendar_out_of_date: "{}: 오래됨",

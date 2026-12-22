@@ -90,6 +90,7 @@ pub(super) const TEXT: Strings = Strings {
     calendar_no_events: "Sin eventos",
     calendar_more: "{} más",
     calendar_all_day: "Todo el día",
+    calendar_in_minutes: "en {n} min",
     calendar_synced: "Sincronizado {}",
     calendar_sync_failed: "{}: error de sincronización",
     calendar_out_of_date: "{}: desactualizado",

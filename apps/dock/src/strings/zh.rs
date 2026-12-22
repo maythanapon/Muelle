@@ -51,6 +51,7 @@ pub(super) const TEXT: Strings = Strings {
     calendar_no_events: "没有日程",
     calendar_more: "还有 {} 项",
     calendar_all_day: "全天",
+    calendar_in_minutes: "{n} 分钟后",
     calendar_synced: "已同步 {}",
     calendar_sync_failed: "{}：同步失败",
     calendar_out_of_date: "{}：已过期",

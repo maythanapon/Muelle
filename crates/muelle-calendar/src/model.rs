@@ -92,6 +92,51 @@ pub fn agenda<'a>(
     list
 }
 
+/// The first event that has not started yet, however far off.
+#[must_use]
+pub fn next_event<'a>(
+    events: &'a [Event],
+    hidden: &HashSet<String>,
+    now: DateTime<Utc>,
+    local: &dyn Fn(NaiveDateTime) -> DateTime<Utc>,
+) -> Option<&'a Event> {
+    events
+        .iter()
+        .filter(|event| !hidden.contains(&event.feed))
+        .map(|event| (instants(event, local).0, event))
+        .filter(|(start, _)| *start > now)
+        .min_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.title.cmp(&b.1.title)))
+        .map(|(_, event)| event)
+}
+
+/// The timed events that start within `lead` of `now` and have not started,
+/// by start, then title.
+#[must_use]
+pub fn starting_soon<'a>(
+    events: &'a [Event],
+    hidden: &HashSet<String>,
+    now: DateTime<Utc>,
+    lead: Duration,
+) -> Vec<(DateTime<Utc>, &'a Event)> {
+    let mut soon: Vec<_> = events
+        .iter()
+        .filter(|event| !hidden.contains(&event.feed))
+        .filter_map(|event| match event.span {
+            Span::Timed { start, .. } => Some((start, event)),
+            Span::AllDay { .. } => None,
+        })
+        .filter(|(start, _)| *start > now && *start - lead <= now)
+        .collect();
+    soon.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.title.cmp(&b.1.title)));
+    soon
+}
+
+/// What a reminder is remembered by: a moved event is a new one.
+#[must_use]
+pub fn reminder_key(event: &Event, start: DateTime<Utc>) -> String {
+    format!("{}@{}", event.id, start.timestamp())
+}
+
 /// The feeds with an event on the day, in `order`.
 #[must_use]
 pub fn day_feeds<'a>(
@@ -220,6 +265,68 @@ mod tests {
         // February 2027 starts on a Monday: no days of January shown.
         assert_eq!(cells(2027, 2)[0], date(2027, 2, 1));
         assert_eq!(cells(2026, 12)[0], date(2026, 11, 30));
+    }
+
+    #[test]
+    fn next_event_is_shown_days_and_months_ahead() {
+        // Sunday morning; the only event is on Saturday.
+        let sunday = utc(2026, 12, 20, 3);
+        let saturday = [timed("trip", "g", utc(2026, 12, 26, 3), 1)];
+        let none = HashSet::new();
+        let next = |events: &[Event], hidden: &HashSet<String>| {
+            next_event(events, hidden, sunday, &bangkok).map(|e| e.title.clone())
+        };
+        assert_eq!(next(&saturday, &none).as_deref(), Some("trip"));
+        assert_eq!(next(&saturday, &HashSet::from(["g".to_owned()])), None);
+        let later = [timed("far", "g", utc(2027, 9, 1, 3), 1)];
+        assert_eq!(next(&later, &none).as_deref(), Some("far"));
+    }
+
+    #[test]
+    fn next_event_skips_what_started_and_counts_all_day_ones() {
+        let now = utc(2026, 12, 20, 3);
+        let events = [
+            timed("later", "g", utc(2026, 12, 22, 3), 1),
+            timed("running", "g", utc(2026, 12, 20, 2), 4),
+            timed("starting now", "g", now, 1),
+            all_day("today", date(2026, 12, 20), 1),
+            all_day("holiday", date(2026, 12, 21), 1),
+        ];
+        let next = next_event(&events, &HashSet::new(), now, &bangkok);
+        assert_eq!(next.map(|e| e.title.as_str()), Some("holiday"));
+    }
+
+    #[test]
+    fn starting_soon_covers_the_lead_time_until_the_start() {
+        let start = utc(2026, 12, 20, 7);
+        let events = [
+            timed("b", "g", start, 1),
+            timed("a", "g", start, 1),
+            timed("hidden", "h", start, 1),
+            all_day("holiday", date(2026, 12, 21), 1),
+        ];
+        let hidden = HashSet::from(["h".to_owned()]);
+        let titles = |now: DateTime<Utc>| -> Vec<&str> {
+            starting_soon(&events, &hidden, now, Duration::minutes(10))
+                .into_iter()
+                .map(|(_, e)| e.title.as_str())
+                .collect()
+        };
+        assert!(titles(start - Duration::minutes(11)).is_empty());
+        assert_eq!(titles(start - Duration::minutes(10)), ["a", "b"]);
+        assert_eq!(titles(start - Duration::seconds(1)), ["a", "b"]);
+        assert!(titles(start).is_empty());
+    }
+
+    #[test]
+    fn a_moved_event_has_a_new_reminder_key() {
+        let start = utc(2026, 12, 20, 7);
+        let event = timed("a", "g", start, 1);
+        assert_eq!(reminder_key(&event, start), reminder_key(&event, start));
+        assert_ne!(
+            reminder_key(&event, start),
+            reminder_key(&event, start + Duration::hours(1))
+        );
     }
 
     #[test]

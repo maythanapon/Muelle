@@ -424,6 +424,7 @@ impl App {
         };
         let kinds: Vec<ItemKind> = key.entries.iter().map(|entry| entry.kind).collect();
         let mut dock = layout(&kinds, &metrics);
+        let full_height = dock.height.round();
         let available = (length_room - 2.0 * px(FLOAT_MARGIN)).max(1.0);
         let spread = if edge.is_vertical() {
             Magnifier {
@@ -458,11 +459,14 @@ impl App {
             margin,
         );
         let frame = DockFrame::new(edge, (dock_x, dock_y), dock.height);
-        let strip = if self.config.hides_automatically() {
-            0
-        } else {
-            (dock.height + margin + px(key.window_gap as f32)) as i32
+        let strip = |height: f32| {
+            if self.config.hides_automatically() {
+                0
+            } else {
+                (height + margin + px(key.window_gap as f32)) as i32
+            }
         };
+        let (strip, full_strip) = (strip(dock.height), strip(full_height));
         let (box_width, box_height) = if edge.is_vertical() {
             (dock.height, dock.width)
         } else {
@@ -632,7 +636,7 @@ impl App {
                 DockEdge::Left => Edge::Left,
                 DockEdge::Right => Edge::Right,
             };
-            appbar.reserve(side, screen, strip);
+            appbar.reserve_fitted(side, screen, strip, full_strip);
         }
         super::lifecycle::probe("mirror: appbar.reserve done");
         Ok(())

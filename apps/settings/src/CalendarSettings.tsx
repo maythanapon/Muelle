@@ -9,6 +9,10 @@ interface Draft extends CalendarEntry {
 
 const COLORS = ["#4285F4", "#F4A261", "#2A9D8F", "#E76F51", "#9B5DE5", "#E9C46A"];
 
+/** Minutes before an event offered in Settings, with a hand-edited one kept. */
+export const reminderChoices = (chosen: number): number[] =>
+  [...new Set([0, 5, 10, 15, 30, chosen])].sort((a, b) => a - b);
+
 const toDrafts = (entries: CalendarEntry[]): Draft[] => entries.map((entry) => ({ ...entry, link: "" }));
 
 /**

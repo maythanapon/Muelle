@@ -3,13 +3,16 @@
 //!   (and the one-time import from the gadget).
 //! - `calendar-view.json`: the calendars hidden in the card. Only the dock
 //!   writes it.
+//! - `calendar-reminded.json`: the events already reminded of. Only the
+//!   dock writes it.
 //! - `calendar\<id>.json`: each feed's last good events and status, with a
 //!   fingerprint of the link they came from, never the link.
 
 use crate::expand::Event;
 use crate::model::FeedStatus;
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 use std::{fs, io};
@@ -42,6 +45,7 @@ pub struct FeedCache {
 
 const FEEDS: &str = "calendar.json";
 const VIEW: &str = "calendar-view.json";
+const REMINDED: &str = "calendar-reminded.json";
 const CACHE: &str = "calendar";
 
 /// `%LOCALAPPDATA%\Muelle`.
@@ -120,6 +124,21 @@ pub fn save_hidden(dir: &Path, hidden: &HashSet<String>) -> io::Result<()> {
     let mut hidden: Vec<&String> = hidden.iter().collect();
     hidden.sort();
     write_json(&dir.join(VIEW), &serde_json::json!({ "hidden": hidden }))
+}
+
+/// The reminders already shown, by `model::reminder_key`, with their start.
+#[must_use]
+pub fn load_reminded(dir: &Path) -> BTreeMap<String, DateTime<Utc>> {
+    read_json(&dir.join(REMINDED))
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+}
+
+/// # Errors
+/// When the file cannot be written.
+pub fn save_reminded(dir: &Path, reminded: &BTreeMap<String, DateTime<Utc>>) -> io::Result<()> {
+    write_json(&dir.join(REMINDED), reminded)
 }
 
 /// Hex SHA-256 of a link.
@@ -232,6 +251,18 @@ mod tests {
             enabled: true,
             url: url.into(),
         }
+    }
+
+    #[test]
+    fn reminders_shown_survive_a_restart() {
+        let dir = temp("reminded");
+        assert!(load_reminded(&dir).is_empty());
+        let shown = BTreeMap::from([("a@1".to_owned(), DateTime::<Utc>::UNIX_EPOCH)]);
+        save_reminded(&dir, &shown).unwrap();
+        assert_eq!(load_reminded(&dir), shown);
+        fs::write(dir.join(REMINDED), "broken").unwrap();
+        assert!(load_reminded(&dir).is_empty());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

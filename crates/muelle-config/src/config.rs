@@ -177,6 +177,12 @@ pub struct Config {
     /// feeds (kept apart, in `%LOCALAPPDATA%\Muelle\calendar.json`). Off by
     /// default: off, the clock opens what it always did and nothing downloads.
     pub menu_bar_calendar: bool,
+    /// With the calendar card: the next event beside the clock, however far
+    /// ahead. On by default.
+    pub menu_bar_calendar_next: bool,
+    /// With the calendar card: minutes before an event starts that the bar
+    /// reminds of it, up to 60; 0 for never. 10 by default.
+    pub menu_bar_calendar_reminder: u8,
     /// A circle before the name of the app in front.
     pub menu_bar_circle: bool,
     /// Pressing the circle opens a menu like macOS's Apple menu: settings,
@@ -390,6 +396,7 @@ impl Config {
     #[must_use]
     pub fn sanitized(mut self) -> Self {
         self.icon_size = self.icon_size.clamp(ICON_SIZE_RANGE.0, ICON_SIZE_RANGE.1);
+        self.menu_bar_calendar_reminder = self.menu_bar_calendar_reminder.min(60);
         self.icon_tile_scale = self
             .icon_tile_scale
             .clamp(ICON_TILE_SCALE_RANGE.0, ICON_TILE_SCALE_RANGE.1);
@@ -581,6 +588,8 @@ impl Default for Config {
             menu_bar_notifications: false,
             menu_bar_system_monitor: false,
             menu_bar_calendar: false,
+            menu_bar_calendar_next: true,
+            menu_bar_calendar_reminder: 10,
             menu_bar_all_displays: true,
             menu_bar_dim_inactive: false,
             menu_bar_window_tint: false,

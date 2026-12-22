@@ -370,6 +370,15 @@ impl MenuBar {
             shutdown_label = Some((items.len(), gfx.text_brush(left, size, false, ink)?));
             items.push((symbol(&[(glyph::POWER, 1.0)])?, Action::Shutdown));
         }
+        // The next event, beside the clock: when and what, after a dot in its
+        // calendar's colour. Left out where the bar has no room to spare.
+        let room = (width * 0.13).min(px(230.0));
+        if let Some(next) = look.next_event.as_ref().filter(|_| room >= px(110.0)) {
+            items.push((
+                gfx.text_brush_fitted(&next.label, size, 13.0, false, ink, room)?,
+                Action::NextEvent,
+            ));
+        }
         // Rain coming, beside the clock: the forecast's own rain picture,
         // then "Now" or "2h".
         let mut rain_label = None;
@@ -506,8 +515,26 @@ impl MenuBar {
                 place(&layers, label, right, 0.0)?;
                 right -= (6.0 * size).round();
             }
-            let left = right - item.width;
+            let mut left = right - item.width;
             place(&layers, item, left, 0.0)?;
+            if *action == Action::NextEvent
+                && let Some(next) = &look.next_event
+            {
+                let dot = (7.0 * size).round();
+                left -= (6.0 * size).round() + dot;
+                let (r, g, b) = next.color;
+                add_rounded_box(
+                    c,
+                    &layers,
+                    left.round(),
+                    ((height - dot) / 2.0).round(),
+                    dot,
+                    dot,
+                    dot / 2.0,
+                    rgba(r, g, b, 255),
+                    None,
+                )?;
+            }
             if *action == Action::Sound {
                 speaker = Some((left, left + item.width));
             }

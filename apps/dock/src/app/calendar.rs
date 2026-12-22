@@ -4,6 +4,7 @@
 use super::{App, MAIN_WINDOW};
 use muelle_calendar::{fetch::Http, model, store, sync};
 use std::{
+    collections::BTreeMap,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -23,8 +24,13 @@ pub(super) const REFRESH: u32 = WM_APP + 117;
 /// A calendar was hidden or shown in a card.
 pub(super) const VIEW: u32 = WM_APP + 118;
 pub(super) const TIMER: usize = super::CALENDAR_TIMER;
-/// The timer looks each minute for a changed feed list; it syncs every 15.
-const TICK_MS: u32 = 60_000;
+
+/// Until just after the next whole minute, where events start and reminders
+/// fall due. Each minute also looks for a changed feed list; a sync is every
+/// 15.
+fn next_minute_ms(now_ms: i64) -> u32 {
+    60_050 - now_ms.rem_euclid(60_000) as u32
+}
 
 #[derive(Default)]
 pub(super) struct State {
@@ -34,6 +40,8 @@ pub(super) struct State {
     last_sync: Option<Instant>,
     /// `calendar.json`'s time when last synced.
     feeds_seen: Option<SystemTime>,
+    /// The events already reminded of; read from disk with the first look.
+    reminded: Option<BTreeMap<String, chrono::DateTime<chrono::Utc>>>,
 }
 
 fn post(message: u32) {
@@ -81,18 +89,60 @@ impl App {
             muelle_shell::log::line(&format!("calendario: importación ({})", error.kind()));
         }
         self.show_calendar(sync::cached(&dir, &model::windows_local));
-        // SAFETY: A timer on our own window.
-        unsafe {
-            SetTimer(Some(hwnd), TIMER, TICK_MS, None);
-        }
+        self.arm_calendar_timer();
         self.start_calendar_sync();
     }
 
-    /// Each minute: a sync when 15 minutes have passed or the feed list changed.
+    fn arm_calendar_timer(&self) {
+        let hwnd = HWND(MAIN_WINDOW.load(Ordering::Relaxed) as *mut _);
+        // SAFETY: A timer on our own window; setting it again replaces it.
+        unsafe {
+            SetTimer(
+                Some(hwnd),
+                TIMER,
+                next_minute_ms(chrono::Utc::now().timestamp_millis()),
+                None,
+            );
+        }
+    }
+
+    /// Shows the reminders due now, once the bar is in sight.
+    pub(super) fn calendar_remind(&mut self) {
+        let lead = self.config.menu_bar_calendar_reminder;
+        if !self.calendar.on || lead == 0 {
+            return;
+        }
+        let Some(bar) = &mut self.menubar else {
+            return;
+        };
+        let dir = store::default_dir();
+        let reminded = self
+            .calendar
+            .reminded
+            .get_or_insert_with(|| store::load_reminded(&dir));
+        match bar.remind(&self.gfx, lead, reminded) {
+            Ok(true) => {
+                if let Err(error) = store::save_reminded(&dir, reminded) {
+                    muelle_shell::log::line(&format!("calendario: avisos ({})", error.kind()));
+                }
+            }
+            Ok(false) => {}
+            Err(error) => muelle_shell::log::line(&format!("calendario: {error:#}")),
+        }
+    }
+
+    /// Each minute: the next event and reminders, and a sync when 15 minutes have passed or the feed list changed.
     pub(super) fn calendar_tick(&mut self) {
         if !self.calendar.on {
             return;
         }
+        self.arm_calendar_timer();
+        if let Some(bar) = &mut self.menubar
+            && let Err(error) = bar.update_next_event(&self.gfx)
+        {
+            muelle_shell::log::line(&format!("calendario: {error:#}"));
+        }
+        self.calendar_remind();
         let due = self
             .calendar
             .last_sync
@@ -176,5 +226,18 @@ impl App {
         {
             muelle_shell::log::line(&format!("calendario: {error:#}"));
         }
+        self.calendar_remind();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::next_minute_ms;
+
+    #[test]
+    fn the_minute_timer_lands_just_after_each_whole_minute() {
+        assert_eq!(next_minute_ms(0), 60_050);
+        assert_eq!(next_minute_ms(59_999), 51);
+        assert_eq!(next_minute_ms(90_000), 30_050);
     }
 }

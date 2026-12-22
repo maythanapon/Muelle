@@ -25,6 +25,7 @@ mod keyboard;
 mod lifecycle;
 mod merged;
 mod music_visualizer;
+mod next_event;
 mod notice;
 mod paint;
 mod panels;
@@ -285,6 +286,8 @@ enum Action {
     Rain,
     /// A scheduled shutdown's countdown: its menu, to cancel it.
     Shutdown,
+    /// The next event: the Calendar card on its day.
+    NextEvent,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -300,6 +303,8 @@ pub struct MenuBarWidgets {
     pub system_monitor: bool,
     /// The clock opens the Calendar card (`Config::menu_bar_calendar`).
     pub calendar: bool,
+    /// The next event beside the clock, with the Calendar card.
+    pub next_event: bool,
     /// A circle before the app's name (`Config::menu_bar_circle`).
     pub circle: bool,
     /// The circle opens a menu (`Config::menu_bar_circle_menu`).
@@ -346,6 +351,7 @@ impl Default for MenuBarWidgets {
             notifications: false,
             system_monitor: false,
             calendar: false,
+            next_event: true,
             circle: true,
             circle_menu: true,
             icon: MenuBarIcon::Ring,
@@ -418,7 +424,7 @@ struct Look {
     usage_enabled: bool,
     active_providers: ActiveProviders,
     panel: Option<Island>,
-    notice: Option<crate::claude::Notice>,
+    notice: Option<notice::BarNotice>,
     usage_refreshing: bool,
     track: Option<Track>,
     library: media::LibrarySnapshot,
@@ -430,6 +436,8 @@ struct Look {
     rain: Option<muelle_weather::RainSoon>,
     /// Time left until a scheduled shutdown, "1:23:45".
     shutdown: Option<String>,
+    /// The next event, while chosen.
+    next_event: Option<next_event::NextEvent>,
     library_search: muelle_search::textfield::TextField,
     library_search_focused: bool,
     library_selected: Option<usize>,
@@ -1082,9 +1090,15 @@ pub struct MenuBar {
     previous_reveal: Option<merged::Reveal>,
     /// When the grown notch last started opening, and from what.
     opening: Option<(Instant, merged::Reveal)>,
-    notice: Option<crate::claude::Notice>,
+    notice: Option<notice::BarNotice>,
     /// The notice is on its way out.
     notice_closing: bool,
+    /// An event about to start, and when its notice goes; the time starts
+    /// once it shows.
+    reminder: Option<next_event::Reminder>,
+    reminder_until: Option<std::time::Instant>,
+    /// Read from the calendar each minute; the primary bar's only.
+    next_event: Option<next_event::NextEvent>,
     /// The island's own extent, where the grown notch closes to.
     closed_island: Span,
     /// Last window rectangle and visibility applied via `SetWindowPos`.

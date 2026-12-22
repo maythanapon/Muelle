@@ -57,6 +57,25 @@ fn keep_thickness(edge: Edge, mut rect: RECT, thickness: i32) -> RECT {
     rect
 }
 
+/// How much deeper than needed a fitted dock's strip may be, in pixels.
+const FIT_SLACK: i32 = 8;
+
+/// The depth to reserve for a dock that shrinks its icons to fit the screen.
+///
+/// Such a dock changes depth by a pixel or so with every app that opens or
+/// closes. Each new reservation resizes every maximized window and notifies
+/// every program, which was measured holding up the mouse for over a second.
+/// So the strip `held` stays while it covers the dock and is at most
+/// `FIT_SLACK` too deep; a new one leaves room to change either way. It never
+/// passes `full`, the depth of the dock before shrinking, so a dock that fits
+/// reserves exactly its own.
+fn steady_depth(held: Option<i32>, needed: i32, full: i32) -> i32 {
+    match held {
+        Some(depth) if (needed..=(needed + FIT_SLACK).min(full)).contains(&depth) => depth,
+        _ => (needed + FIT_SLACK / 2).min(full.max(needed)),
+    }
+}
+
 /// The system granted the strip: right edge, right depth. Along the edge it
 /// may be shorter (a side bar ends at the menu bar on top), which is fine;
 /// demanding the full length would retry, and notify, forever.
@@ -322,9 +341,19 @@ fn send_remove(hwnd: HWND) {
     crate::log::line(&format!("[appbar] REMOVE hwnd={:?}", hwnd.0));
 }
 
+/// The strip a fitted dock holds, and what it was worked out for.
+#[derive(Clone, Copy, Debug)]
+struct Fitted {
+    edge: Edge,
+    screen: RECT,
+    full: i32,
+    depth: i32,
+}
+
 pub struct AppBar {
     hwnd: HWND,
     reserved: Option<RECT>,
+    fitted: Option<Fitted>,
     worker: Option<Worker>,
 }
 
@@ -336,6 +365,7 @@ impl AppBar {
         send_new(hwnd, callback).then_some(Self {
             hwnd,
             reserved: None,
+            fitted: None,
             worker: None,
         })
     }
@@ -373,8 +403,28 @@ impl AppBar {
         Some(Self {
             hwnd,
             reserved: None,
+            fitted: None,
             worker: Some(Worker { shared }),
         })
+    }
+
+    /// Reserves the strip of a dock that needs `needed` pixels, and `full`
+    /// before its icons shrank to fit the screen. Refitting for one more app
+    /// keeps the strip (see [`steady_depth`]); another edge, display or dock
+    /// size setting (which changes `full`) works it out afresh.
+    pub fn reserve_fitted(&mut self, edge: Edge, screen: RECT, needed: i32, full: i32) {
+        let held = self
+            .fitted
+            .filter(|held| (held.edge, held.screen, held.full) == (edge, screen, full))
+            .map(|held| held.depth);
+        let depth = steady_depth(held, needed, full);
+        self.fitted = Some(Fitted {
+            edge,
+            screen,
+            full,
+            depth,
+        });
+        self.reserve(edge, screen, depth);
     }
 
     /// Reserves a strip `thickness` pixels deep along `edge` of monitor
@@ -458,6 +508,32 @@ mod tests {
         assert!(!granted(Edge::Left, pushed, wanted));
         assert_eq!(keep_thickness(Edge::Left, pushed, 90).right, 138);
         assert_eq!(keep_thickness(Edge::Right, wanted, 60).left, 30);
+    }
+
+    #[test]
+    fn a_full_dock_refitting_for_each_app_keeps_its_strip() {
+        // Measured: 67 and 66 px with 29 and 30 icons, one reservation each.
+        let held = steady_depth(None, 67, 80);
+        for needed in [66, 67, 65, 64, 68, 67] {
+            assert_eq!(steady_depth(Some(held), needed, 80), held);
+        }
+    }
+
+    #[test]
+    fn a_strip_always_covers_the_dock_and_never_wastes_more_than_the_slack() {
+        let mut held = None;
+        for needed in (40..=80).chain((40..=80).rev()) {
+            let depth = steady_depth(held, needed, 80);
+            assert!((needed..=(needed + FIT_SLACK).min(80)).contains(&depth));
+            held = Some(depth);
+        }
+    }
+
+    #[test]
+    fn a_dock_that_fits_reserves_exactly_its_depth() {
+        assert_eq!(steady_depth(None, 80, 80), 80);
+        assert_eq!(steady_depth(Some(76), 80, 80), 80);
+        assert_eq!(steady_depth(None, 0, 0), 0);
     }
 
     fn reservation(thickness: i32) -> Reservation {

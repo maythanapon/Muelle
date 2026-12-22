@@ -20,6 +20,7 @@ pub(super) enum Tip {
     Battery,
     Volume,
     Rain,
+    NextEvent,
 }
 
 /// One tool over the bar's window, moved to the icon under the pointer.

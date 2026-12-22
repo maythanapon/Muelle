@@ -67,7 +67,8 @@ impl MenuBar {
             bar.calendar.hidden.clone_from(hidden);
             bar.calendar.refreshing = false;
             bar.refresh(gfx)
-        })
+        })?;
+        self.update_next_event(gfx)
     }
 
     /// The calendars hidden in the card, on every bar.
@@ -75,7 +76,8 @@ impl MenuBar {
         self.each_bar(|bar| {
             bar.calendar.hidden.clone_from(hidden);
             bar.refresh(gfx)
-        })
+        })?;
+        self.update_next_event(gfx)
     }
 
     /// A sync started; `set_calendar` ends it.
@@ -247,6 +249,17 @@ fn detail_line(
     }
 }
 
+/// An event's row line in Windows' own formats and time zone.
+pub(super) fn event_detail(event: &Event) -> String {
+    let date = |day: NaiveDate| format_date(day.year(), day.month(), day.day(), "ddd d MMM");
+    detail_line(event, &local_wall, &date, &time_text)
+}
+
+pub(super) fn time_text(at: NaiveTime) -> String {
+    use chrono::Timelike;
+    format_time(at.hour(), at.minute())
+}
+
 /// Which calendars (by index) have an event on each of the grid's days.
 fn marks(
     snapshot: &Snapshot,
@@ -294,7 +307,7 @@ fn marks(
     marks
 }
 
-fn local_wall(at: DateTime<Utc>) -> NaiveDateTime {
+pub(super) fn local_wall(at: DateTime<Utc>) -> NaiveDateTime {
     at.with_timezone(&Local).naive_local()
 }
 
@@ -308,8 +321,15 @@ fn parse_color(hex: &str) -> Option<(u8, u8, u8)> {
     Some((channel(0)?, channel(2)?, channel(4)?))
 }
 
+/// A calendar whose colour cannot be read.
+pub(super) const DEFAULT_COLOR: (u8, u8, u8) = (142, 142, 147);
+
+pub(super) fn feed_rgb(feed: &FeedView) -> (u8, u8, u8) {
+    parse_color(&feed.color).unwrap_or(DEFAULT_COLOR)
+}
+
 fn feed_color(feed: &FeedView) -> windows::UI::Color {
-    let (r, g, b) = parse_color(&feed.color).unwrap_or((142, 142, 147));
+    let (r, g, b) = feed_rgb(feed);
     rgba(r, g, b, 255)
 }
 
@@ -699,11 +719,6 @@ impl MenuBar {
             )?;
             top += EMPTY_ROW;
         }
-        let date = |day: NaiveDate| format_date(day.year(), day.month(), day.day(), "ddd d MMM");
-        let time = |at: NaiveTime| {
-            use chrono::Timelike;
-            format_time(at.hour(), at.minute())
-        };
         for event in &list {
             if let Some(feed) = feeds.iter().find(|feed| feed.id == event.feed) {
                 add_rounded_box(
@@ -734,7 +749,7 @@ impl MenuBar {
                 gfx,
                 layers,
                 geometry,
-                &detail_line(event, &local_wall, &date, &time),
+                &event_detail(event),
                 10.5,
                 false,
                 ink,
@@ -763,7 +778,7 @@ impl MenuBar {
 
         // How the last sync went.
         if !feeds.is_empty() {
-            let time_of = |at: DateTime<Utc>| time(local_wall(at).time());
+            let time_of = |at: DateTime<Utc>| time_text(local_wall(at).time());
             if let Some(status) = status_line(feeds, now, &time_of) {
                 label(
                     gfx,

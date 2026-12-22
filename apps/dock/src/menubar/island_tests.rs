@@ -3324,3 +3324,82 @@ fn dark_island_popup_theme_matches_island_obsidian_surface_in_glass_and_solid() 
     assert_eq!(solid.popup_fill(), rgba(10, 12, 17, 255));
     assert!(!solid.has_backdrop());
 }
+
+#[test]
+#[ignore = "Hidden compositor fixture; synthetic calendar"]
+fn native_next_event_sits_beside_the_clock_and_opens_its_day() -> Result<()> {
+    use anyhow::Context;
+    let _queue = sta_queue()?;
+    let gfx = Gfx::new()?;
+    let mut bar = calendar_card_fixture(&gfx, Some(calendar_snapshot()))?;
+    let zone = |bar: &MenuBar, wanted: Action| {
+        bar.zones
+            .iter()
+            .find(|(_, _, action)| *action == wanted)
+            .map(|(left, right, _)| (*left, *right))
+    };
+    let next = bar.next_event.clone().context("next event")?;
+    assert!(next.label.ends_with("Standup"), "{}", next.label);
+    assert_eq!(next.color, (0x42, 0x85, 0xF4));
+    let (left, right) = zone(&bar, Action::NextEvent).context("next event zone")?;
+    let (clock, _) = zone(&bar, Action::Clock).context("clock zone")?;
+    assert!(left < right && right <= clock);
+    // The card is open from the fixture's click: this one closes it.
+    bar.click(&gfx, (left + right) / 2.0, 10.0)?;
+    assert_eq!(bar.panel, None);
+    bar.click(&gfx, (left + right) / 2.0, 10.0)?;
+    assert_eq!(bar.panel, Some(Island::Calendar));
+    assert_eq!(bar.calendar.selected, Some(next.day));
+    // With its calendar hidden, the other calendar's event is next.
+    bar.set_calendar_hidden(
+        &gfx,
+        &std::collections::HashSet::from(["google".to_owned()]),
+    )?;
+    let next = bar.next_event.clone().context("other calendar")?;
+    assert!(next.label.ends_with("Dentist"), "{}", next.label);
+    // Off in Settings, it leaves the bar.
+    let mut look = bar.look.clone().context("look")?;
+    look.next_event = None;
+    bar.apply_look(&gfx, look)?;
+    assert!(zone(&bar, Action::NextEvent).is_none());
+    Ok(())
+}
+
+#[test]
+#[ignore = "Hidden compositor fixture; synthetic calendar"]
+fn native_event_reminder_shows_once_and_opens_its_day() -> Result<()> {
+    use anyhow::Context;
+    let _queue = sta_queue()?;
+    let gfx = Gfx::new()?;
+    let mut snapshot = (*calendar_snapshot()).clone();
+    let start = chrono::Utc::now() + chrono::Duration::minutes(8);
+    for event in snapshot.events.iter_mut().take(2) {
+        event.span = muelle_calendar::expand::Span::Timed {
+            start,
+            end: start + chrono::Duration::hours(1),
+        };
+    }
+    let mut bar = calendar_card_fixture(&gfx, Some(std::sync::Arc::new(snapshot)))?;
+    let mut reminded = std::collections::BTreeMap::new();
+    // Under a full-screen app it waits, and is not taken for shown.
+    assert!(!bar.remind(&gfx, 10, &mut reminded)?);
+    assert!(reminded.is_empty());
+    bar.visible = true;
+    assert!(!bar.remind(&gfx, 0, &mut reminded)?, "off");
+    assert!(!bar.remind(&gfx, 5, &mut reminded)?, "too early");
+    assert!(bar.remind(&gfx, 10, &mut reminded)?);
+    assert_eq!(reminded.len(), 2);
+    let reminder = bar.reminder.clone().context("reminder")?;
+    assert_eq!(reminder.title, "Dentist");
+    assert!(reminder.when.contains('8') && reminder.when.contains("+1"));
+    assert_eq!(bar.panel, Some(Island::Notice));
+    assert!(bar.holds_notice());
+    let (x, y) = calendar_hit(&bar, |a| matches!(a, IslandAction::Notice(_))).context("Open")?;
+    bar.click(&gfx, x, y)?;
+    assert_eq!(bar.panel, Some(Island::Calendar));
+    assert_eq!(bar.calendar.selected, Some(reminder.day));
+    assert!(bar.reminder.is_none() && !bar.holds_notice());
+    assert!(!bar.remind(&gfx, 10, &mut reminded)?, "only once");
+    bar.visible = false;
+    Ok(())
+}

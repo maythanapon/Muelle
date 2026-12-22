@@ -220,6 +220,10 @@ export interface Config {
   menuBarSystemMonitor?: boolean;
   /** The Calendar card under the menu bar's clock; its calendars live apart, in calendar.json. */
   menuBarCalendar?: boolean;
+  /** The next event beside the clock, with the Calendar card. */
+  menuBarCalendarNext?: boolean;
+  /** Minutes before an event the bar reminds of it; 0 for never. */
+  menuBarCalendarReminder?: number;
   /** The menu bar on every display, not only the primary one. */
   menuBarAllDisplays?: boolean;
   /** As on macOS, the bar of a display not in use dims. */

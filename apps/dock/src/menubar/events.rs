@@ -573,6 +573,19 @@ impl MenuBar {
             Some(Action::Rain) => {}
             // Its menu opens outside the bar (`status_menu_at`).
             Some(Action::Shutdown) => {}
+            // The card on the event's day; a second click closes it.
+            Some(Action::NextEvent) => {
+                let day = self
+                    .look
+                    .as_ref()
+                    .and_then(|look| look.next_event.as_ref())
+                    .map(|next| next.day);
+                if let Some(day) = day
+                    && icon_panel_was_open != Some(Island::Calendar)
+                {
+                    self.open_calendar_on(gfx, day)?;
+                }
+            }
             // The dock opens it: it knows the apps that are running.
             Some(Action::SystemMenu) => {}
             Some(Action::QuickSettings) => launcher::open_quick_settings_from(origin),
@@ -902,6 +915,10 @@ impl MenuBar {
             calendar: self.calendar.clone(),
             rain: self.rain,
             shutdown: self.shutdown_text(),
+            next_event: self
+                .next_event
+                .clone()
+                .filter(|_| self.widgets.calendar && self.widgets.next_event),
             library_search: self.library_search.clone(),
             library_search_focused: self.library_search_focused,
             library_selected: self.library_selected,

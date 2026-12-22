@@ -74,6 +74,8 @@ pub struct Strings {
     /// Events that do not fit the screen, as "+3 more".
     pub calendar_more: &'static str,
     pub calendar_all_day: &'static str,
+    /// Until an event starts, in its reminder.
+    pub calendar_in_minutes: &'static str,
     pub calendar_synced: &'static str,
     pub calendar_sync_failed: &'static str,
     pub calendar_out_of_date: &'static str,

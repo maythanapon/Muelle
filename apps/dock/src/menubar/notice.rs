@@ -1,5 +1,5 @@
-//! The Claude Code notice the notch grows into: what finished or is waiting,
-//! and a button that opens the window it runs in.
+//! The notice the notch grows into: what Claude Code finished or waits for,
+//! or an event about to start, and a button that opens it.
 
 use anyhow::Result;
 use windows::{
@@ -12,6 +12,7 @@ use super::{
     Island, IslandAction, Look, MenuBar, NOTICE_HEIGHT, NOTICE_TIMER, NOTICE_WIDTH, Span,
     island::IslandGeometry,
     merged::{Reveal, content_span, merged_span, merged_surface},
+    next_event::Reminder,
     paint::{add_rounded_box, add_visual, rgba},
 };
 use crate::{
@@ -23,9 +24,15 @@ use crate::{
 
 const POLL_MS: u32 = 300;
 
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum BarNotice {
+    Claude(Notice),
+    Event(Reminder),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum NoticeButton {
-    /// Brings Claude Code's window to the front.
+    /// Brings Claude Code's window to the front, or opens the event's day.
     Open,
 }
 
@@ -46,13 +53,21 @@ impl MenuBar {
             claude::dismiss(notice);
             next = claude::pending();
         }
+        let next = match next {
+            // It goes first; a reminder it interrupts starts over after it.
+            Some(notice) => {
+                self.reminder_until = None;
+                Some(BarNotice::Claude(notice))
+            }
+            None => self.live_reminder().map(BarNotice::Event),
+        };
         match next {
             Some(notice) => self.show_notice(gfx, notice),
             None => self.close_notice(gfx),
         }
     }
 
-    fn show_notice(&mut self, gfx: &Gfx, notice: Notice) -> Result<()> {
+    fn show_notice(&mut self, gfx: &Gfx, notice: BarNotice) -> Result<()> {
         // SAFETY: A timer of our own live window.
         unsafe { SetTimer(Some(self.hwnd), NOTICE_TIMER, POLL_MS, None) };
         if !self.notice_closing && self.notice.as_ref() == Some(&notice) {
@@ -102,14 +117,26 @@ impl MenuBar {
         let Some(notice) = self.notice.clone() else {
             return Ok(());
         };
-        match button {
-            NoticeButton::Open if notice.window != 0 => {
-                muelle_shell::launcher::activate(&[notice.window]);
+        match (button, notice) {
+            (NoticeButton::Open, BarNotice::Claude(notice)) => {
+                if notice.window != 0 {
+                    muelle_shell::launcher::activate(&[notice.window]);
+                }
+                claude::dismiss(&notice);
+                self.claude_changed(gfx)
             }
-            NoticeButton::Open => {}
+            (NoticeButton::Open, BarNotice::Event(reminder)) => {
+                self.drop_reminder();
+                // SAFETY: A timer of our own live window.
+                unsafe {
+                    let _ = KillTimer(Some(self.hwnd), NOTICE_TIMER);
+                }
+                // The card takes the notice's place at once.
+                self.notice = None;
+                self.notice_closing = false;
+                self.open_calendar_on(gfx, reminder.day)
+            }
         }
-        claude::dismiss(&notice);
-        self.claude_changed(gfx)
     }
 
     /// Draws the notice under the island, or on its own without one.
@@ -160,7 +187,7 @@ impl MenuBar {
         gfx: &Gfx,
         layers: &VisualCollection,
         geometry: IslandGeometry,
-        notice: &Notice,
+        notice: &BarNotice,
     ) -> Result<()> {
         let px = |v| geometry.px(v);
         let c = &gfx.compositor;
@@ -169,10 +196,26 @@ impl MenuBar {
         let text = strings::text();
         let inset = px(18.0);
 
-        // One row: Claude's mark, what happened, where, and the button.
+        // One row: Claude's mark or the calendar's dot, what happened, where
+        // or when, and the button.
         let middle = px(21.0);
         let mut left = inset;
-        if let Some(logo) = usage::logo(Provider::Claude) {
+        if let BarNotice::Event(reminder) = notice {
+            let side = px(9.0);
+            let (r, g, b) = reminder.color;
+            add_rounded_box(
+                c,
+                layers,
+                left,
+                middle - side / 2.0,
+                side,
+                side,
+                side / 2.0,
+                rgba(r, g, b, 255),
+                None,
+            )?;
+            left += side + px(8.0);
+        } else if let Some(logo) = usage::logo(Provider::Claude) {
             let side = px(16.0);
             let brush = gfx.icon_brush(logo, side as u32)?;
             add_visual(
@@ -186,17 +229,31 @@ impl MenuBar {
             )?;
             left += side + px(8.0);
         }
-        let title = gfx.text_brush_sized(
-            match notice.kind {
-                Kind::Permission => text.claude_permission,
-                Kind::Question => text.claude_question,
-                Kind::Done => text.claude_done,
-            },
-            scale,
-            13.0,
-            true,
-            ink,
-        )?;
+        let label = gfx.text_brush_sized(text.notice_open, scale, 11.5, true, Ink::Light)?;
+        let (width, height) = (label.width + px(24.0), px(26.0));
+        let (x, y) = (geometry.width - px(12.0) - width, middle - height / 2.0);
+        // An event's title gives way to when it starts.
+        let (title, detail) = match notice {
+            BarNotice::Claude(notice) => {
+                let title = match notice.kind {
+                    Kind::Permission => text.claude_permission,
+                    Kind::Question => text.claude_question,
+                    Kind::Done => text.claude_done,
+                };
+                let title = gfx.text_brush_sized(title, scale, 13.0, true, ink)?;
+                let room = (x - px(20.0) - left - title.width).max(px(1.0));
+                let detail = (!notice.project.is_empty())
+                    .then(|| gfx.text_brush_fitted(&notice.project, scale, 11.5, false, ink, room))
+                    .transpose()?;
+                (title, detail)
+            }
+            BarNotice::Event(reminder) => {
+                let when = gfx.text_brush_sized(&reminder.when, scale, 11.5, false, ink)?;
+                let room = (x - px(20.0) - left - when.width).max(px(1.0));
+                let title = gfx.text_brush_fitted(&reminder.title, scale, 13.0, true, ink, room)?;
+                (title, Some(when))
+            }
+        };
         add_visual(
             c,
             layers,
@@ -208,26 +265,15 @@ impl MenuBar {
         )?;
         left += title.width + px(10.0);
 
-        let label = gfx.text_brush_sized(text.notice_open, scale, 11.5, true, Ink::Light)?;
-        let (width, height) = (label.width + px(24.0), px(26.0));
-        let (x, y) = (geometry.width - px(12.0) - width, middle - height / 2.0);
-        if !notice.project.is_empty() {
-            let project = gfx.text_brush_fitted(
-                &notice.project,
-                scale,
-                11.5,
-                false,
-                ink,
-                (x - px(10.0) - left).max(px(1.0)),
-            )?;
+        if let Some(detail) = detail {
             add_visual(
                 c,
                 layers,
-                &project.brush.cast()?,
+                &detail.brush.cast()?,
                 left,
-                middle - project.height / 2.0,
-                project.width,
-                project.height,
+                middle - detail.height / 2.0,
+                detail.width,
+                detail.height,
             )?
             .SetOpacity(0.6)?;
         }

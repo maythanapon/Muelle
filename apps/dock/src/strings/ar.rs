@@ -51,6 +51,7 @@ pub(super) const TEXT: Strings = Strings {
     calendar_no_events: "لا توجد أحداث",
     calendar_more: "{} أخرى",
     calendar_all_day: "طوال اليوم",
+    calendar_in_minutes: "خلال {n} دقيقة",
     calendar_synced: "تمت المزامنة {}",
     calendar_sync_failed: "{}: فشلت المزامنة",
     calendar_out_of_date: "{}: غير محدّث",

@@ -248,6 +248,9 @@ impl MenuBar {
             opening: None,
             notice: None,
             notice_closing: false,
+            reminder: None,
+            reminder_until: None,
+            next_event: None,
             closed_island: Span::default(),
             placed_window: None,
             pending_shrink: false,
@@ -375,6 +378,11 @@ impl MenuBar {
     /// primary display unless it hides itself. A side dock starts below it.
     pub fn strip_height(scale: f32) -> i32 {
         (HEIGHT * scale).round() as i32
+    }
+
+    /// Whether no full-screen app hides the bar.
+    pub fn is_visible(&self) -> bool {
+        self.visible
     }
 
     pub fn set_visible(&mut self, visible: bool) -> Result<()> {

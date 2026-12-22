@@ -432,6 +432,7 @@ impl App {
             dock
         };
         let mut dock = make_layout(&metrics);
+        let full_height = dock.height.round();
         let available = (length_room - 2.0 * px(FLOAT_MARGIN)).max(1.0);
         // A side dock often fills the height. Magnified, it spreads by up to
         // half its growth past each end, which would put the first icon
@@ -493,11 +494,14 @@ impl App {
         );
         let frame = DockFrame::new(edge, (dock_x, dock_y), dock.height);
         // A hidden dock leaves the whole screen to maximized windows.
-        let strip = if self.config.hides_automatically() {
-            0
-        } else {
-            (dock.height + margin + px(key.window_gap as f32)) as i32
+        let strip = |height: f32| {
+            if self.config.hides_automatically() {
+                0
+            } else {
+                (height + margin + px(key.window_gap as f32)) as i32
+            }
         };
+        let (strip, full_strip) = (strip(dock.height), strip(full_height));
         // The resting dock's box on screen: across the edge it is as deep as
         // the layout is tall.
         let (box_width, box_height) = if edge.is_vertical() {
@@ -720,7 +724,7 @@ impl App {
                 DockEdge::Left => Edge::Left,
                 DockEdge::Right => Edge::Right,
             };
-            appbar.reserve(side, reservation, strip);
+            appbar.reserve_fitted(side, reservation, strip, full_strip);
         }
         super::lifecycle::probe("refresh_dock: appbar.reserve done");
         self.sync_dock_mirrors(screen)?;

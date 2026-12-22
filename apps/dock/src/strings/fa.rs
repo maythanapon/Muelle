@@ -94,6 +94,7 @@ pub(super) const TEXT: Strings = Strings {
     calendar_no_events: "رویدادی وجود ندارد",
     calendar_more: "{} مورد دیگر",
     calendar_all_day: "تمام روز",
+    calendar_in_minutes: "{n} دقیقهٔ دیگر",
     calendar_synced: "همگام‌سازی‌شده {}",
     calendar_sync_failed: "{}: همگام‌سازی ناموفق بود",
     calendar_out_of_date: "{}: به‌روز نیست",

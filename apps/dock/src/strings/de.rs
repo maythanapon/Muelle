@@ -136,6 +136,7 @@ pub(super) const TEXT: Strings = Strings {
     calendar_no_events: "Keine Termine",
     calendar_more: "+{} weitere",
     calendar_all_day: "Ganztägig",
+    calendar_in_minutes: "in {n} Min.",
     calendar_synced: "Synchronisiert {}",
     calendar_sync_failed: "{}: Synchronisierung fehlgeschlagen",
     calendar_out_of_date: "{}: nicht aktuell",

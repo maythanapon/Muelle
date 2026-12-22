@@ -586,6 +586,7 @@ impl App {
             notifications: self.config.menu_bar_notifications,
             system_monitor: self.config.menu_bar_system_monitor,
             calendar: self.config.menu_bar_calendar,
+            next_event: self.config.menu_bar_calendar_next,
             circle: self.config.menu_bar_circle,
             circle_menu: self.config.menu_bar_circle_menu,
             icon: self.config.menu_bar_icon,

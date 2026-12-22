@@ -729,7 +729,9 @@ impl App {
                 tracker::display_is_fullscreen(dock.screen)
             }
         });
+        let mut bar_returned = false;
         if let Some(bar) = &mut self.menubar {
+            bar_returned = !bar.is_visible() && !bar_display_fullscreen;
             // A lone bar has no other display's bar to tell it from.
             let followed = self
                 .followed_display
@@ -778,6 +780,10 @@ impl App {
                 }
             }
             bar.sync_music_meter();
+        }
+        // A reminder that fell due under a full-screen app.
+        if bar_returned {
+            self.calendar_remind();
         }
         // Windows sometimes omits the shell event when a full-screen app
         // closes or switches desktops. Poll only while our UI is hidden.

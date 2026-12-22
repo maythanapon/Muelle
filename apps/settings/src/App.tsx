@@ -1,5 +1,5 @@
 import { getVersion } from "@tauri-apps/api/app";
-import { CalendarSettings } from "./CalendarSettings";
+import { CalendarSettings, reminderChoices } from "./CalendarSettings";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -1046,6 +1046,24 @@ export function App() {
                 </SubRow>
                 <SubRow label={t.calendarCalendars} hint={t.calendarCalendarsHint} stacked open={config.menuBar && (config.menuBarCalendar ?? false)}>
                   <CalendarSettings t={t} />
+                </SubRow>
+                <SubRow label={t.menuBarCalendarNext} hint={t.menuBarCalendarNextHint} open={config.menuBar && (config.menuBarCalendar ?? false)}>
+                  <Toggle
+                    label={t.menuBarCalendarNext}
+                    checked={config.menuBarCalendarNext ?? true}
+                    onChange={(menuBarCalendarNext) => update({ menuBarCalendarNext })}
+                  />
+                </SubRow>
+                <SubRow label={t.menuBarCalendarReminder} hint={t.menuBarCalendarReminderHint} open={config.menuBar && (config.menuBarCalendar ?? false)}>
+                  <Select
+                    label={t.menuBarCalendarReminder}
+                    value={String(config.menuBarCalendarReminder ?? 10)}
+                    options={reminderChoices(config.menuBarCalendarReminder ?? 10).map((minutes) => ({
+                      value: String(minutes),
+                      label: minutes ? t.calendarReminderMinutes.replace("{minutes}", String(minutes)) : t.calendarReminderOff,
+                    }))}
+                    onChange={(minutes) => update({ menuBarCalendarReminder: Number(minutes) })}
+                  />
                 </SubRow>
                 <SubRow label={t.menuBarDimInactive} hint={t.menuBarDimInactiveHint} open={config.menuBar && (config.menuBarAllDisplays ?? true)}>
                   <Toggle

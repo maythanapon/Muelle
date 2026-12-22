@@ -51,6 +51,7 @@ pub(super) const TEXT: Strings = Strings {
     calendar_no_events: "कोई इवेंट नहीं",
     calendar_more: "{} और",
     calendar_all_day: "पूरे दिन",
+    calendar_in_minutes: "{n} मिनट में",
     calendar_synced: "सिंक किया गया {}",
     calendar_sync_failed: "{}: सिंक विफल",
     calendar_out_of_date: "{}: पुराना",
