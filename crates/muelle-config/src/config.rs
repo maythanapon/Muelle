@@ -296,6 +296,7 @@ pub struct Config {
     pub check_updates: bool,
     /// With `check_updates`: once a day, while the user is away from the
     /// computer, new versions are downloaded and installed without asking.
+    /// Off by default in this fork: upstream's releases would replace it.
     pub auto_update: bool,
     pub language: Language,
     /// The look of the dock, the menu bar and their menus and panels.
@@ -631,7 +632,7 @@ impl Default for Config {
             mascot_always_visible: true,
             mascot_break_reminder: false,
             check_updates: true,
-            auto_update: true,
+            auto_update: false,
             language: Language::Auto,
             appearance: Appearance::Auto,
             menu_bar_appearance: None,
