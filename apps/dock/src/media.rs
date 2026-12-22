@@ -308,7 +308,14 @@ pub fn artwork(track: &Track) -> Option<&IconImage> {
     })
 }
 
+#[cfg(test)]
 fn read_artwork(thumbnail: IRandomAccessStreamReference) -> Option<Arc<IconImage>> {
+    read_artwork_hashed(thumbnail).map(|(image, _)| image)
+}
+
+/// The cover, with a hash of its encoded bytes to tell whether a session
+/// still reports the same picture as before.
+fn read_artwork_hashed(thumbnail: IRandomAccessStreamReference) -> Option<(Arc<IconImage>, u64)> {
     let stream =
         complete_with_timeout(thumbnail.OpenReadAsync().ok()?, Duration::from_millis(400))?;
     let size = stream.Size().ok()?;
@@ -326,9 +333,26 @@ fn read_artwork(thumbnail: IRandomAccessStreamReference) -> Option<Arc<IconImage
     }
     let mut bytes = vec![0; size as usize];
     reader.ReadBytes(&mut bytes).ok()?;
+    let hash = {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        bytes.hash(&mut hasher);
+        hasher.finish()
+    };
     imagery::decode(&bytes, 128, 16_000_000)
         .map(imagery::circular)
-        .map(Arc::new)
+        .map(|image| (Arc::new(image), hash))
+}
+
+/// Everything a session says about a track apart from its title. Players
+/// that play a file with no tags often leave the previous file's values here.
+#[derive(Clone, PartialEq, Eq)]
+struct Details {
+    artist: String,
+    album: String,
+    album_artist: String,
+    track_number: i32,
+    cover: Option<u64>,
 }
 
 #[derive(Clone)]
@@ -665,6 +689,10 @@ struct Current {
     title: String,
     artist: String,
     artwork: Option<Arc<IconImage>>,
+    /// The title and details last accepted as belonging to a real track.
+    accepted: Option<(String, Details)>,
+    /// Details already judged to be left over from an earlier track.
+    stale: Option<Details>,
     needs_track: bool,
 }
 
@@ -715,6 +743,8 @@ impl Current {
             title: String::new(),
             artist: String::new(),
             artwork: None,
+            accepted: None,
+            stale: None,
             needs_track: true,
         }
     }
@@ -739,8 +769,50 @@ impl Current {
                 .Artist()
                 .map(|value| value.to_string_lossy())
                 .unwrap_or_default();
-            self.artwork = properties.Thumbnail().ok().and_then(read_artwork);
+            let cover = properties.Thumbnail().ok().and_then(read_artwork_hashed);
+            let details = Details {
+                artist: self.artist.clone(),
+                album: properties
+                    .AlbumTitle()
+                    .map(|value| value.to_string_lossy())
+                    .unwrap_or_default(),
+                album_artist: properties
+                    .AlbumArtist()
+                    .map(|value| value.to_string_lossy())
+                    .unwrap_or_default(),
+                track_number: properties.TrackNumber().unwrap_or(0),
+                cover: cover.as_ref().map(|(_, hash)| *hash),
+            };
+            self.artwork = cover.map(|(image, _)| image);
+            if self.is_stale(&details) {
+                // An untagged file: show no artist, and let the island draw
+                // its gradient cover instead of the last file's picture.
+                self.artist.clear();
+                self.artwork = None;
+            }
         }
+    }
+
+    /// Whether `details` are the previous track's, repeated under a new title.
+    /// Two tracks of one album differ at least in their track number, so a new
+    /// title over the very same artist, album, track number and picture means
+    /// the player did not update them.
+    fn is_stale(&mut self, details: &Details) -> bool {
+        if self.stale.as_ref() == Some(details) {
+            return true;
+        }
+        let repeated = details.cover.is_some()
+            && self
+                .accepted
+                .as_ref()
+                .is_some_and(|(title, last)| *title != self.title && last == details);
+        if repeated {
+            self.stale = Some(details.clone());
+        } else {
+            self.stale = None;
+            self.accepted = Some((self.title.clone(), details.clone()));
+        }
+        repeated
     }
 
     fn watch_timeline(&mut self, enabled: bool, events: &Events) {
