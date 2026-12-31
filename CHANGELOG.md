@@ -23,6 +23,10 @@ copia la sección de la versión que se publica a la release de GitHub.
   the other displays while a full-screen game hides the main one's bar. GPU
   and video memory disappeared there, and the other readings froze.
 
+- With the Dock on every display, resting on an app's icon opens its window
+  previews on the other displays too, and a click on an app with several
+  windows offers them there. Only the main display's Dock did.
+
 ### Español
 
 - La mascota tiene una acción nueva en el Dock: se pone unas gafas de sol
@@ -39,6 +43,11 @@ copia la sección de la versión que se publica a la release de GitHub.
   actualizándose en las demás mientras un juego a pantalla completa oculta la
   de la principal. Allí desaparecían la GPU y la memoria de vídeo, y las otras
   lecturas se congelaban.
+
+- Con el Dock en todas las pantallas, dejar el puntero sobre el icono de una
+  app abre las vistas previas de sus ventanas también en las demás, y un clic
+  en una app con varias ventanas las ofrece allí. Solo lo hacía el Dock de la
+  pantalla principal.
 
 ## [0.1.48]
 

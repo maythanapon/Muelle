@@ -697,6 +697,7 @@ pub fn run() -> Result<()> {
             hovered: None,
             preview_candidate: None,
             preview: None,
+            preview_on: Default::default(),
             group_view: None,
             group_was_open: None,
             folder_stack: None,

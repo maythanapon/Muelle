@@ -1062,8 +1062,12 @@ pub(crate) struct App {
     recent_dedup: recent_dedup::RecentDedup,
     hovering: bool,
     hovered: Option<usize>,
-    preview_candidate: Option<String>,
+    /// The app whose previews open once the pointer has rested on it, and
+    /// the Dock it is on.
+    preview_candidate: Option<(Surface, String)>,
     preview: Option<MultiWindowView>,
+    /// The Dock `preview` opened from.
+    preview_on: Surface,
     /// A group's apps, unfolded above it after a click.
     group_view: Option<GroupView>,
     /// The group whose view a press on the dock closed: releasing on that

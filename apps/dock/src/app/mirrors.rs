@@ -187,6 +187,47 @@ impl DockMirror {
         })
     }
 
+    /// A mirror on hidden test-owned windows, registered with nothing.
+    #[cfg(test)]
+    pub(super) fn for_test(gfx: &crate::gfx::Gfx, screen: RECT) -> Result<Self> {
+        let create = || unsafe {
+            CreateWindowExW(
+                WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW,
+                w!("STATIC"),
+                w!("Muelle mirror regression"),
+                WS_POPUP,
+                screen.left,
+                screen.top,
+                1,
+                1,
+                None,
+                None,
+                None,
+                None,
+            )
+        };
+        let (visual, input) = (create()?, create()?);
+        let target = unsafe {
+            gfx.compositor
+                .cast::<ICompositorDesktopInterop>()?
+                .CreateDesktopWindowTarget(visual, true)?
+        };
+        Ok(Self {
+            screen,
+            visual,
+            input,
+            target,
+            appbar: None,
+            stage: None,
+            fullscreen: false,
+            hovering: false,
+            cursor: 0.0,
+            amount: Spring::at(0.0, HOVER_OMEGA),
+            slide: Spring::at(0.0, 24.0),
+            hovered: None,
+        })
+    }
+
     pub(super) fn place_windows(&self) -> Result<()> {
         let Some(stage) = &self.stage else {
             return Ok(());
@@ -206,7 +247,12 @@ impl DockMirror {
     }
 
     /// Repaints this mirror, with `drag` when the icon is dragged on it.
-    pub(super) fn render(&mut self, drag: Option<&Dragging>) -> Result<()> {
+    /// Previews open from it (`preview`) take the place of the icon's name.
+    pub(super) fn render(
+        &mut self,
+        drag: Option<&Dragging>,
+        preview: Option<Surface>,
+    ) -> Result<()> {
         let on_screen = self.on_screen();
         let Some(stage) = &mut self.stage else {
             return Ok(());
@@ -249,7 +295,9 @@ impl DockMirror {
         let at_rest = self.amount.value == 0.0 && dragged.is_none();
         stage.scene.apply(&Frame {
             state: &state,
-            hovered: self.hovered,
+            hovered: self
+                .hovered
+                .filter(|_| preview != Some(Surface::Mirror(self.input))),
             lifts: &lifts,
             drag: dragged,
             target,
@@ -301,6 +349,7 @@ impl App {
     pub(super) fn sync_dock_mirrors(&mut self, primary_screen: RECT) -> Result<()> {
         if !self.config.dock_all_displays {
             self.dock_mirrors.clear();
+            self.close_orphan_preview();
             return Ok(());
         }
         // The first Dock composition at startup would otherwise also create
@@ -340,6 +389,7 @@ impl App {
             .collect();
         self.dock_mirrors
             .retain(|mirror| others.iter().any(|m| m.screen == mirror.screen));
+        self.close_orphan_preview();
         for monitor in &others {
             if !self
                 .dock_mirrors
@@ -367,7 +417,19 @@ impl App {
         Ok(())
     }
 
-    fn refresh_dock_mirror(&mut self, index: usize, monitor: Monitor) -> Result<()> {
+    /// The display whose Dock the previews opened from is gone.
+    fn close_orphan_preview(&mut self) {
+        let gone = |on: Surface| {
+            matches!(on, Surface::Mirror(hwnd)
+                if !self.dock_mirrors.iter().any(|m| m.input == hwnd))
+        };
+        let candidate = self.preview_candidate.as_ref().map(|(on, _)| *on);
+        if candidate.is_some_and(gone) || self.preview_dock().is_some_and(gone) {
+            self.close_preview();
+        }
+    }
+
+    pub(super) fn refresh_dock_mirror(&mut self, index: usize, monitor: Monitor) -> Result<()> {
         let edge = self.position_on(monitor.screen);
         let key = StageKey {
             edge_gap: self.config.dock_edge_gap,
@@ -399,6 +461,8 @@ impl App {
         {
             return Ok(());
         }
+        // Its icons are about to move or change: as on the main Dock.
+        self.close_preview_on(Surface::Mirror(self.dock_mirrors[index].input));
 
         let scale = monitor.scale;
         let max_scale = key.max_scale;
@@ -618,6 +682,7 @@ impl App {
             clock_place: None,
             layout: dock,
         };
+        let preview = self.preview_dock();
         let mirror = &mut self.dock_mirrors[index];
         mirror.target.SetRoot(&stage.scene.root)?;
         super::lifecycle::probe("mirror: SetRoot done");
@@ -626,7 +691,7 @@ impl App {
         super::lifecycle::probe("mirror: display_is_fullscreen done");
         mirror.place_windows()?;
         super::lifecycle::probe("mirror: place_windows done");
-        mirror.render(self.drag.as_ref())?;
+        mirror.render(self.drag.as_ref(), preview)?;
         super::lifecycle::probe("mirror: render done");
         if self.edge_free
             && let Some(appbar) = &mut mirror.appbar
@@ -643,8 +708,9 @@ impl App {
     }
 
     pub(super) fn render_dock_mirrors(&mut self) -> Result<()> {
+        let preview = self.preview_dock();
         for mirror in &mut self.dock_mirrors {
-            mirror.render(self.drag.as_ref())?;
+            mirror.render(self.drag.as_ref(), preview)?;
         }
         Ok(())
     }
@@ -691,12 +757,14 @@ impl App {
 
     pub(super) fn update_dock_mirrors_fullscreen(&mut self) -> Result<bool> {
         let mut any_full = false;
+        let mut covered = Vec::new();
         for mirror in &mut self.dock_mirrors {
             let full = tracker::display_is_fullscreen(mirror.screen);
             any_full |= full;
             if mirror.fullscreen != full {
                 mirror.fullscreen = full;
                 if full {
+                    covered.push(Surface::Mirror(mirror.input));
                     mirror.hovering = false;
                     mirror.amount.target = 0.0;
                 }
@@ -707,15 +775,24 @@ impl App {
                 }
             }
         }
+        // Nothing of a Dock's stays over a full-screen app.
+        for on in covered {
+            self.close_preview_on(on);
+        }
         Ok(any_full)
     }
 
     pub(super) fn mirror_mouse_move(&mut self, hwnd: HWND) -> Result<()> {
+        let mut point = POINT::default();
+        // SAFETY: Writes only the local point.
+        unsafe { GetCursorPos(&mut point)? };
+        self.mirror_move_pointer(hwnd, point)
+    }
+
+    pub(super) fn mirror_move_pointer(&mut self, hwnd: HWND, point: POINT) -> Result<()> {
         let Some(index) = self.dock_mirrors.iter().position(|m| m.input == hwnd) else {
             return Ok(());
         };
-        let mut point = POINT::default();
-        unsafe { GetCursorPos(&mut point)? };
         // A press here becomes a drag past the threshold; the drag then
         // follows the pointer wherever it goes, off the Dock to remove too.
         let on = Surface::Mirror(hwnd);
@@ -730,6 +807,7 @@ impl App {
             self.last_frame = Instant::now();
             return self.drag_to(point);
         }
+        let preview = self.preview_dock();
         let mirror = &mut self.dock_mirrors[index];
         if mirror.fullscreen {
             return Ok(());
@@ -760,8 +838,9 @@ impl App {
         if !was_hovering {
             mirror.place_windows()?;
         }
-        mirror.render(self.drag.as_ref())?;
+        mirror.render(self.drag.as_ref(), preview)?;
         self.last_frame = Instant::now();
+        self.aim_preview(on);
         Ok(())
     }
 
@@ -775,14 +854,16 @@ impl App {
         let Some(index) = self.dock_mirrors.iter().position(|m| m.input == hwnd) else {
             return Ok(());
         };
-        let mirror = &mut self.dock_mirrors[index];
-        if !mirror.hovering {
+        if !self.dock_mirrors[index].hovering {
             return Ok(());
         }
+        self.cancel_preview_dwell_on(on);
+        let preview = self.preview_dock();
+        let mirror = &mut self.dock_mirrors[index];
         mirror.hovering = false;
         mirror.amount.target = 0.0;
         mirror.place_windows()?;
-        mirror.render(self.drag.as_ref())?;
+        mirror.render(self.drag.as_ref(), preview)?;
         self.last_frame = Instant::now();
         if self.config.hides_automatically() {
             // SAFETY: Timer on the main Dock's window, whose expiry decides
@@ -795,6 +876,7 @@ impl App {
     /// Hover driven by a drag from another app, which takes the mouse: as
     /// `App::hover_at` for the main Dock.
     pub(super) fn mirror_hover_at(&mut self, hwnd: HWND, point: POINT) -> Result<()> {
+        let preview = self.preview_dock();
         let Some(mirror) = self.dock_mirrors.iter_mut().find(|m| m.input == hwnd) else {
             return Ok(());
         };
@@ -809,7 +891,7 @@ impl App {
             self.last_frame = Instant::now();
             mirror.place_windows()?;
         }
-        mirror.render(self.drag.as_ref())
+        mirror.render(self.drag.as_ref(), preview)
     }
 
     fn mirror_entry_at(&self, hwnd: HWND) -> Option<(Entry, POINT, RECT)> {
@@ -849,7 +931,7 @@ impl App {
             return Ok(None);
         };
         Ok(match role {
-            Role::App => self.click_app_on(id, Some(screen)),
+            Role::App => self.click_app_on(id, Surface::Mirror(hwnd)),
             Role::Start => Some(self.open_start(self.mirror_start_anchor(hwnd))),
             Role::Window => window_of(&id).and_then(|w| self.activating(vec![w])),
             Role::Folder | Role::PinnedFolder | Role::Trash | Role::Shortcuts => {
@@ -866,7 +948,7 @@ impl App {
                     })
                     .or_else(|| entry.members.first())
                     .cloned();
-                member.and_then(|id| self.click_app_on(id, Some(screen)))
+                member.and_then(|id| self.click_app_on(id, Surface::Mirror(hwnd)))
             }
         })
     }
@@ -877,7 +959,9 @@ impl App {
         if self.menu_open {
             return Ok(());
         }
-        self.close_preview();
+        if !self.press_keeps_preview(Surface::Mirror(hwnd)) {
+            self.close_preview();
+        }
         self.close_group_view();
         self.close_folder_stack();
         self.group_was_open = None;

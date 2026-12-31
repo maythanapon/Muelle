@@ -147,7 +147,7 @@ impl App {
                 || self.hovering
                 || self.drag.is_some()
                 || self.switching
-                || self.preview.is_some()
+                || self.preview_dock() == Some(Surface::Main)
                 || self.group_view.is_some()
                 || self.folder_stack.is_some())
         {
@@ -194,6 +194,8 @@ impl App {
         let menus = self.menu_open || self.start_open;
         // A press or a drag on a mirror holds that one out, as on the main Dock.
         let held = self.held_surface();
+        // Its open previews hold it too: they hang from one of its icons.
+        let previewing = self.preview_dock();
         let omega = self.config.dock_auto_hide_speed.omega();
         let mut changed = false;
         for mirror in &mut self.dock_mirrors {
@@ -217,7 +219,9 @@ impl App {
                 auto_hide,
                 smart_hide,
                 covered,
-                mirror.hovering || menus || held == Some(Surface::Mirror(mirror.input)),
+                mirror.hovering
+                    || menus
+                    || [held, previewing].contains(&Some(Surface::Mirror(mirror.input))),
             );
             mirror.slide.omega = omega;
             let target = if hidden { 1.0 } else { 0.0 };

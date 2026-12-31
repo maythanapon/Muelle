@@ -143,7 +143,7 @@ impl App {
         // never hear the pointer leave and stay magnified.
         self.track_leave()?;
         self.render()?;
-        self.aim_preview();
+        self.aim_preview(Surface::Main);
         Ok(())
     }
 
@@ -241,10 +241,7 @@ impl App {
             return Ok(());
         }
         self.hovering = false;
-        self.cancel_preview_dwell();
-        if self.preview.is_none() {
-            self.close_preview();
-        }
+        self.cancel_preview_dwell_on(Surface::Main);
         self.amount.target = 0.0;
         self.last_frame = Instant::now();
         if self.config.hides_automatically() {
@@ -266,7 +263,7 @@ impl App {
     }
 
     pub(super) fn on_press(&mut self) -> Result<()> {
-        if !self.press_keeps_preview() {
+        if !self.press_keeps_preview(Surface::Main) {
             self.close_preview();
         }
         // Any press on the dock closes an unfolded group; on the group
@@ -409,20 +406,12 @@ impl App {
     /// dock), bring its window to the front, or minimize it if it is the app
     /// in front.
     pub(super) fn click_app(&mut self, id: String) -> Option<Outside> {
-        self.click_app_on(id, self.app_display())
+        self.click_app_on(id, Surface::Main)
     }
 
-    pub(super) fn click_app_on(
-        &mut self,
-        id: String,
-        screen: Option<windows::Win32::Foundation::RECT>,
-    ) -> Option<Outside> {
-        let screen = if self.config.dock_apps == muelle_config::DockApps::All {
-            None
-        } else {
-            screen
-        };
-        let windows = self.windows_of_on(&id, screen);
+    /// The same on the Dock `on`, for the windows it shows.
+    pub(super) fn click_app_on(&mut self, id: String, on: Surface) -> Option<Outside> {
+        let windows = self.windows_of_on(&id, self.app_display_on(on));
         // As on the Windows taskbar: Shift+click opens another window of the
         // app, Ctrl+Shift+click opens it as administrator.
         // SAFETY: Read-only keyboard state queries.
@@ -455,8 +444,7 @@ impl App {
             Some(Outside::Open(id))
         } else if windows.len() > 1
             && self.config.click_shows_windows
-            && screen == self.app_display()
-            && self.show_windows_on_click(&id)
+            && self.show_windows_on_click(on, &id)
         {
             None
         } else if self

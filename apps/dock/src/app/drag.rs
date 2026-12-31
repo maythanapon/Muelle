@@ -265,9 +265,10 @@ impl App {
         match on {
             Surface::Main => self.render(),
             Surface::Mirror(hwnd) => {
+                let preview = self.preview_dock();
                 let drag = self.drag.as_ref();
                 match self.dock_mirrors.iter_mut().find(|m| m.input == hwnd) {
-                    Some(mirror) => mirror.render(drag),
+                    Some(mirror) => mirror.render(drag, preview),
                     None => Ok(()),
                 }
             }
