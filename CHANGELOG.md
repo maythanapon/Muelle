@@ -41,6 +41,10 @@ copia la sección de la versión que se publica a la release de GitHub.
 - Opening the System card no longer freezes the Dock while a sleeping hard
   disk spins up.
 
+- The Dock and the menu bar appear within about seven seconds of starting even
+  while Windows is slow to resize every app's windows. They could stay out of
+  view for 15 to 21 seconds with several displays.
+
 ### Español
 
 - En Windows 10, la flecha de la barra superior vuelve a abrir los iconos ocultos de la
@@ -76,6 +80,10 @@ copia la sección de la versión que se publica a la release de GitHub.
 
 - Abrir la tarjeta Sistema ya no congela el Dock mientras un disco duro en
   reposo arranca.
+
+- El Dock y la barra superior aparecen a los siete segundos del inicio, más o
+  menos, aunque Windows tarde en ajustar las ventanas de todas las apps. Con
+  varias pantallas podían tardar entre 15 y 21 segundos.
 
 ## [0.1.60]
 

@@ -352,20 +352,23 @@ pub(crate) fn startup_cloak(hwnd: HWND) {
     let Ok(mut cloaked) = STARTUP_CLOAKED.lock() else {
         return;
     };
-    if cloaked.contains(&(hwnd.0 as isize)) {
+    // Again under the lock: another thread may have ended the wait meanwhile,
+    // and nothing would show a window cloaked after that.
+    if !startup_hidden() || cloaked.contains(&(hwnd.0 as isize)) {
         return;
     }
     cloaked.push(hwnd.0 as isize);
     set_cloak(hwnd, true);
 }
 
-/// Ends `startup_cloak` for every window it cloaked.
+/// Ends `startup_cloak` for every window it cloaked. From any thread.
 pub(crate) fn startup_uncloak() {
-    STARTUP_HIDDEN.store(false, std::sync::atomic::Ordering::Relaxed);
-    let cloaked = STARTUP_CLOAKED
-        .lock()
-        .map(|mut list| std::mem::take(&mut *list))
-        .unwrap_or_default();
+    let cloaked = {
+        let list = STARTUP_CLOAKED.lock();
+        STARTUP_HIDDEN.store(false, std::sync::atomic::Ordering::Relaxed);
+        list.map(|mut list| std::mem::take(&mut *list))
+            .unwrap_or_default()
+    };
     for hwnd in cloaked {
         let hwnd = HWND(hwnd as *mut _);
         // SAFETY: Only queries whether the handle is still a window.

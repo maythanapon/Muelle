@@ -452,10 +452,39 @@ pub(super) fn note_work_area_change() {
     }
 }
 
+/// Shows the windows `REVEAL_MAX_WAIT` from now if they still are not.
+///
+/// The timer that reveals them cannot be counted on for that: Windows sends
+/// each work-area change to every window here, and those come before any
+/// timer. On a PC where each took 0.1-0.5 s to answer, the Dock stayed out of
+/// view for 15-21 s.
+fn reveal_at_the_latest() {
+    let started = thread::Builder::new()
+        .name("muelle-reveal".into())
+        .spawn(|| {
+            thread::sleep(REVEAL_MAX_WAIT);
+            if super::startup_hidden() {
+                super::startup_uncloak();
+                probe("REVEAL at the latest: the message loop is busy");
+            }
+        });
+    if let Err(error) = started {
+        // The timer still does it, if later.
+        muelle_shell::log::line(&format!("inicio: sin límite para aparecer: {error}"));
+    }
+}
+
 impl App {
     /// See `STARTUP_HIDDEN`: shows the Dock, the menu bar, their copies and
     /// cards once the work-area changes of startup have settled.
     pub(super) fn reveal_when_settled(&mut self) -> Result<()> {
+        if !super::startup_hidden() {
+            // SAFETY: Our own timer on our own window.
+            unsafe {
+                let _ = KillTimer(Some(self.input), super::REVEAL_TIMER);
+            }
+            return Ok(());
+        }
         let Some(t0) = PROBE_T0.get() else {
             return Ok(());
         };
@@ -1135,6 +1164,9 @@ impl App {
         muelle_shell::appbar::open_reservation_gate();
         probe("menubar start: reservation gate opened");
         let _ = GATE_OPENED.set(Instant::now());
+        if super::startup_hidden() {
+            reveal_at_the_latest();
+        }
         // SAFETY: A timer on our own window, on its UI thread.
         unsafe { SetTimer(Some(self.input), super::REVEAL_TIMER, REVEAL_CHECK_MS, None) };
         muelle_shell::log::line(&format!(
@@ -1302,5 +1334,66 @@ impl App {
             || !self.flights.is_empty()
             || self.moving_since.is_some()
             || self.dock_mirrors_animating()
+    }
+}
+
+#[cfg(test)]
+mod reveal_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "Owned window off the screens only; waits out the six seconds"]
+    fn native_a_busy_message_loop_does_not_keep_the_dock_out_of_view() -> Result<()> {
+        use windows::Win32::{
+            Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
+            UI::WindowsAndMessaging::{SW_SHOWNA, ShowWindow},
+        };
+        let cloaked = |window: HWND| -> Result<bool> {
+            let mut value = 0u32;
+            // SAFETY: Writes a DWORD into a local of that size.
+            unsafe {
+                DwmGetWindowAttribute(
+                    window,
+                    DWMWA_CLOAKED,
+                    (&raw mut value).cast(),
+                    size_of::<u32>() as u32,
+                )?;
+            }
+            Ok(value != 0)
+        };
+        // SAFETY: A window of a system class, owned by this thread.
+        let window = unsafe {
+            CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                w!("Static"),
+                w!("muelle-reveal-test"),
+                WS_POPUP,
+                -32000,
+                -32000,
+                16,
+                16,
+                None,
+                None,
+                None,
+                None,
+            )?
+        };
+        super::super::STARTUP_HIDDEN.store(true, Ordering::Relaxed);
+        super::super::startup_cloak(window);
+        // SAFETY: Our own window.
+        unsafe {
+            let _ = ShowWindow(window, SW_SHOWNA);
+        }
+        assert!(cloaked(window)?);
+        reveal_at_the_latest();
+        // This thread never reads a message, so no timer could reveal it.
+        thread::sleep(REVEAL_MAX_WAIT + std::time::Duration::from_secs(1));
+        assert!(!cloaked(window)? && !super::super::startup_hidden());
+        // A window that comes after that is not cloaked, for good.
+        super::super::startup_cloak(window);
+        assert!(!cloaked(window)?);
+        // SAFETY: Our own window.
+        unsafe { DestroyWindow(window)? };
+        Ok(())
     }
 }
