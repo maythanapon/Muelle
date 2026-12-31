@@ -120,9 +120,9 @@ Var MuelleDockUnlocked
 !macroend
 
 !macro NSIS_HOOK_PREINSTALL
-  !insertmacro MUELLE_STOP_DOCK
   ; Never report success with the old dock left in place: a silent install
   ; skips a file it cannot write. Nothing has been copied yet.
+  !insertmacro MUELLE_STOP_DOCK
   ${If} $MuelleDockStopped <> 1
     SetErrorLevel 2
     Abort "Muelle could not be closed, so it was not updated. Quit Muelle and run the installer again."
