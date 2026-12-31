@@ -20,14 +20,28 @@ mod bluetooth;
 mod claude;
 mod clock;
 mod desktop_corner;
+mod desktop_date;
+mod dock_accessories;
+mod dock_media;
+mod dock_monitor;
+mod dock_notice;
+mod dock_popup;
+mod dock_quote;
+mod dock_shelf;
+mod dock_status;
+mod dock_usage;
 mod drop;
 mod edge_watch;
 mod flight;
+mod focus;
 mod folder_menu;
 mod folder_stack_view;
 mod gfx;
 mod group_view;
 mod guard;
+mod hang;
+mod holiday;
+mod jump_lists;
 mod mascot;
 mod media;
 mod menu;
@@ -36,6 +50,8 @@ mod minimize_hook;
 mod moments;
 mod multi_window_view;
 mod overlays;
+mod postcards;
+mod quote;
 mod recovery;
 mod scene;
 mod search_worker;
@@ -99,7 +115,10 @@ fn main() -> Result<()> {
         }
         ["--restore"] => {
             app::request_quit();
-            if !taskbar::give_back() {
+            let restored = taskbar::give_back();
+            muelle_shell::desktop_icons::release();
+            muelle_shell::desktop_icons::finish();
+            if !restored {
                 bail!(
                     "no se confirmó la restauración de la barra de Windows; se conserva el respaldo"
                 );
@@ -121,7 +140,8 @@ fn main() -> Result<()> {
         [guard::LAUNCH_FLAG, pid, recovery::RECOVERED_FLAG] => {
             guard::launch_detached(pid.parse().context("pid no válido")?, true)
         }
-        ["--usage-worker"] => usage::worker_main(),
+        ["--usage-worker"] => usage::worker_main(None),
+        ["--usage-worker", "--scope", scope] => usage::worker_main(Some(scope)),
         [accessories::FLAG] => accessories::worker_main(None),
         [accessories::FLAG, visibility] => accessories::worker_main(Some(visibility)),
         [accessories::USB_FLAG] => accessories::usb_worker_main(),
@@ -177,7 +197,16 @@ fn run_dock(recovered: bool) -> Result<()> {
     }
     // Keep the recovery channel alive through startup errors and final cleanup.
     let _recovery_event = guard::spawn(recovered)?;
+    if let Err(error) = hang::answer() {
+        muelle_shell::log::line(&format!("sin aviso de bloqueos: {error}"));
+    }
+    // Before anything reads or changes the work area.
+    muelle_shell::desktop_icons::recover();
+    muelle_shell::desktop_icons::remember();
     let result = initialize_dock();
+    // An update waits for this exit: the log tells what held it up.
+    let closing = std::time::Instant::now();
+    muelle_shell::log::line("cierre: interfaz terminada");
     if let Err(error) = &result {
         recovery::graphics_error(error);
         muelle_shell::log::line(&format!(
@@ -188,6 +217,15 @@ fn run_dock(recovered: bool) -> Result<()> {
     if !app::taskbar_given_back() {
         taskbar::give_back_on_exit();
     }
+    muelle_shell::desktop_icons::release();
+    // Icons the work-area changes moved to another display go back before
+    // the process, and the thread putting them back, end.
+    muelle_shell::desktop_icons::finish();
+    muelle_shell::desktop_icons::forget();
+    muelle_shell::log::line(&format!(
+        "cierre: escritorio devuelto en {} ms",
+        closing.elapsed().as_millis()
+    ));
     muelle_shell::log::flush();
     result
 }

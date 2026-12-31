@@ -258,10 +258,10 @@ const schema = [
               <DownloadCount />
               <Icon name="arrow-right" size={18} />
             </Button>
-            <a class="guide-secondary" href="/download">
+            <Button href="/download" variant="secondary">
               Requirements and install options
-              <Icon name="arrow-right" size={14} />
-            </a>
+              <Icon name="arrow-right" size={16} />
+            </Button>
           </div>
         </section>
 
@@ -429,19 +429,8 @@ const schema = [
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 18px;
+    gap: 14px;
     margin-top: 28px;
-  }
-
-  .guide-secondary {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-weight: 600;
-  }
-
-  .guide-secondary:hover {
-    color: var(--color-signal);
   }
 
   .guide-grid {

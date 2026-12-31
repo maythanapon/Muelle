@@ -351,7 +351,7 @@ pub fn app_exists(id: &str) -> bool {
     const DRIVE_FIXED: u32 = 3;
     // SAFETY: Read-only query on a drive root.
     let fixed = unsafe { GetDriveTypeW(&HSTRING::from(root)) } == DRIVE_FIXED;
-    !fixed || path.exists()
+    !fixed || !matches!(path.try_exists(), Ok(false))
 }
 
 /// The package family of a Store app's `shell:AppsFolder\\Family!App`:
@@ -449,6 +449,66 @@ fn shortcut_id_with(link: &Path, keep_argument_links: bool) -> Option<String> {
     })
 }
 
+/// The dock's id for `target`, an app of the Start menu's list
+/// (`shell:AppsFolder\...`): the program itself for a plain shortcut to one,
+/// as its windows are tracked, else the app as Windows lists it. `None` for
+/// Explorer, which the dock pins by a setting.
+///
+/// Requires COM to be initialized on the calling thread.
+#[must_use]
+pub fn listed_app_id(target: &str) -> Option<String> {
+    let app = target.strip_prefix(APPS_FOLDER)?;
+    if app.eq_ignore_ascii_case(EXPLORER_APP_ID) {
+        return None;
+    }
+    // SAFETY: Reads two properties of an existing shell item.
+    let (program, arguments) = unsafe {
+        let item: IShellItem2 = SHCreateItemFromParsingName(&HSTRING::from(target), None).ok()?;
+        let read = |key| item.GetString(key).ok().and_then(|text| take_string(text));
+        (
+            read(&PKEY_Link_TargetParsingPath),
+            read(&PKEY_Link_Arguments).unwrap_or_default(),
+        )
+    };
+    Some(match program {
+        Some(program)
+            if plain_arguments(&arguments)
+                && is_program(&program)
+                && Path::new(&program).is_file() =>
+        {
+            normalize_id(&program)
+        }
+        _ => target.to_owned(),
+    })
+}
+
+/// Whether a shortcut only opens its program: without arguments, or with the
+/// tag Chromium browsers add to say where they were opened from.
+fn plain_arguments(arguments: &str) -> bool {
+    let arguments = arguments.trim();
+    arguments.is_empty()
+        || (arguments.starts_with("--source-shortcut-location=") && !arguments.contains(' '))
+}
+
+/// The dock's pin, of `pins`, that stands for the app `id` of
+/// [`listed_app_id`]: the same one before a browser's default profile.
+#[must_use]
+pub fn pin_of<'a>(pins: &'a [String], id: &str) -> Option<&'a String> {
+    pins.iter()
+        .find(|pin| *pin == id)
+        .or_else(|| pins.iter().find(|pin| is_pin_of(pin, id)))
+}
+
+/// Whether the dock's `pin` stands for the app `id` of [`listed_app_id`]: the
+/// same one, or a browser pinned by its default profile.
+fn is_pin_of(pin: &str, id: &str) -> bool {
+    pin == id
+        || crate::browser_profiles::Profile::parse(pin).is_some_and(|profile| {
+            profile.is_default()
+                && crate::browser_profiles::program(pin).is_some_and(|program| program == id)
+        })
+}
+
 /// `true` when Windows lists `app_id` as an app of its own rather than as a
 /// shortcut to `program`, the program that runs it: a web app inside a
 /// browser. The browser's own identity (`MSEdge`, `Chrome`) is a shortcut to
@@ -465,6 +525,55 @@ pub fn is_separate_app(app_id: &str, program: &str) -> bool {
         )
     };
     item.is_ok_and(|item| separate_item(&item, program))
+}
+
+/// Whether `app_id` is registered in `shell:AppsFolder` as its own app for a
+/// window belonging to a packaged process (for example, an artifact app
+/// installed from Claude Desktop, issue #469).
+///
+/// Packaged browsers still check shortcut arguments so ordinary browser
+/// windows stay grouped under the browser.
+///
+/// Requires COM to be initialized on the calling thread.
+#[must_use]
+pub fn is_separate_packaged_app(app_id: &str, program: Option<&str>) -> bool {
+    if app_id.is_empty() {
+        return false;
+    }
+    // SAFETY: Resolves only the registered app's existing shell item.
+    let item = unsafe {
+        SHCreateItemFromParsingName::<_, _, IShellItem2>(
+            &HSTRING::from(format!("{APPS_FOLDER}{app_id}")),
+            None,
+        )
+    };
+    item.is_ok_and(|item| match program {
+        Some(program)
+            if crate::browser_profiles::is_gecko(program)
+                || crate::browser_profiles::browser_name(program).is_some() =>
+        {
+            separate_item(&item, program)
+        }
+        _ => true,
+    })
+}
+
+/// Resolves a registered desktop app without opening it.
+pub(crate) fn registered_app(app_id: &str) -> Option<(String, String)> {
+    // SAFETY: Reads the existing AppsFolder item's identity and shortcut target.
+    unsafe {
+        let item: IShellItem2 =
+            SHCreateItemFromParsingName(&HSTRING::from(format!("{APPS_FOLDER}{app_id}")), None)
+                .ok()?;
+        let target = take_string(item.GetString(&PKEY_Link_TargetParsingPath).ok()?)?;
+        let id = item
+            .GetString(&PKEY_AppUserModel_ID)
+            .ok()
+            .and_then(|id| take_string(id))
+            .filter(|id| !id.is_empty())
+            .unwrap_or_else(|| app_id.to_owned());
+        Some((id, target))
+    }
 }
 
 fn separate_item(item: &IShellItem2, program: &str) -> bool {
@@ -576,6 +685,49 @@ pub fn launch_target(id: &str) -> Option<String> {
             })
         })
         .map(|link| link.to_string_lossy().into_owned())
+}
+
+/// The shortcut that asks `id`, open in the notification area, for its window
+/// back. A plain launch makes some apps start a second copy, such as WeChat,
+/// whose own shortcuts say with an argument where they are opened from.
+///
+/// The taskbar's shortcut goes first, then the Start menu's: only if all those
+/// of the program agree on the arguments, so none of them (a safe mode, an
+/// uninstaller) is opened by mistake.
+///
+/// Requires COM to be initialized on the calling thread.
+#[must_use]
+pub fn reopen_target(id: &str) -> Option<String> {
+    let shortcuts = |roots: [Option<PathBuf>; 2], depth: usize| {
+        let mut links = Vec::new();
+        for root in roots.into_iter().flatten() {
+            collect_links_in_dir(&root, depth, &mut Vec::new(), &mut links);
+        }
+        links
+            .into_iter()
+            .filter_map(|link| {
+                let (target, arguments) = read_link(&link)?;
+                (normalize_id(&target?) == id)
+                    .then(|| (link.to_string_lossy().into_owned(), arguments))
+            })
+            .collect::<Vec<_>>()
+    };
+    agreed_shortcut(shortcuts([taskbar_folder(), None], 0)).or_else(|| {
+        agreed_shortcut(shortcuts(
+            [user_start_menu_programs(), common_start_menu_programs()],
+            1,
+        ))
+    })
+}
+
+/// The first of a program's `(shortcut, arguments)` when all carry the same
+/// arguments, and there are any.
+fn agreed_shortcut(shortcuts: Vec<(String, String)>) -> Option<String> {
+    let (_, arguments) = shortcuts.first()?;
+    if arguments.is_empty() || shortcuts.iter().any(|(_, other)| other != arguments) {
+        return None;
+    }
+    shortcuts.into_iter().next().map(|(link, _)| link)
 }
 
 /// Any shortcut, kept by Muelle or pinned to the Windows taskbar, that opens
@@ -1052,6 +1204,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_app_is_asked_for_its_window_only_through_shortcuts_that_agree() {
+        let links = |all: &[(&str, &str)]| {
+            agreed_shortcut(
+                all.iter()
+                    .map(|&(link, arguments)| (link.to_owned(), arguments.to_owned()))
+                    .collect(),
+            )
+        };
+        assert_eq!(links(&[]), None);
+        // Nothing to add to a plain launch.
+        assert_eq!(links(&[("a.lnk", "")]), None);
+        assert_eq!(
+            links(&[("a.lnk", "--scene=1"), ("b.lnk", "--scene=1")]).as_deref(),
+            Some("a.lnk")
+        );
+        assert_eq!(
+            links(&[("a.lnk", "--scene=1"), ("b.lnk", "/uninstall")]),
+            None
+        );
+        assert_eq!(links(&[("a.lnk", "--safe"), ("b.lnk", "")]), None);
+    }
+
+    #[test]
     fn package_family_is_read_only_from_store_app_ids() {
         assert_eq!(
             package_family(r"shell:AppsFolder\Microsoft.WindowsNotepad_8wekyb3d8bbwe!App"),
@@ -1184,6 +1359,32 @@ mod tests {
         );
         // Missing icon file is ignored cleanly.
         assert_eq!(custom_icon_from_location(exe, "", ico, 0, |_| false), None);
+    }
+
+    #[test]
+    fn a_browser_is_pinned_as_itself_or_by_its_default_profile() {
+        let edge = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe";
+        let id = normalize_id(edge);
+        let profile = |folder: &str| {
+            let command = format!("\"{edge}\" --profile-directory=\"{folder}\"");
+            crate::browser_profiles::Profile::from_command(edge, "MSEdge", &command)
+                .map(|profile| profile.id())
+                .unwrap_or_default()
+        };
+        assert!(is_pin_of(&id, &id) && is_pin_of(&profile("Default"), &id));
+        assert!(!is_pin_of(&profile("Profile 1"), &id));
+        assert!(!is_pin_of(&profile("Default"), "c:\\other\\msedge.exe"));
+        let pins = [profile("Profile 1"), profile("Default"), "a".to_owned()];
+        assert_eq!(pin_of(&pins, &id), Some(&pins[1]));
+        assert_eq!(pin_of(&pins, "a"), Some(&pins[2]));
+        assert_eq!(pin_of(&pins[..1], &id), None);
+        let both = [profile("Default"), id.clone()];
+        assert_eq!(pin_of(&both, &id), Some(&id));
+        assert!(plain_arguments("") && plain_arguments("--source-shortcut-location=start-menu"));
+        assert!(!plain_arguments("--app-id=abc") && !plain_arguments("-k start"));
+        assert!(!plain_arguments(
+            "--source-shortcut-location=start-menu --app-id=abc"
+        ));
     }
 
     #[test]

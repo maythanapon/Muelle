@@ -85,6 +85,14 @@ dibujar su animación; las devuelve al cerrarse.
 (Windows 10 versión 1903 o posterior, o Windows 11; 64 bits) o elige una versión en
 [Releases](https://github.com/crafter-station/Muelle/releases).
 
+O con WinGet, desde una terminal:
+
+```powershell
+winget install CrafterStation.Muelle
+```
+
+Después, Muelle se actualiza solo.
+
 1. Ejecuta `Muelle-Setup.exe`. Se instala solo para tu usuario: sin permisos de
    administrador, sin asistente, en unos dos segundos.
 2. Muelle es nuevo, así que SmartScreen puede no reconocerlo todavía y decir que

@@ -1,0 +1,71 @@
+---
+/** Mascots of the gallery living on a real Muelle Liquid Glass Dock. */
+import Icon from "@/components/ui/Icon.astro";
+import { postcards } from "@/data/postcards";
+
+const picture = (scene: string) =>
+  postcards.find((card) => card.scene === scene)?.picture ?? "";
+---
+
+<section
+  class="mp"
+  aria-label="Mascots living on a Muelle Dock"
+  data-playground
+  data-morning={picture("candy-land")}
+  data-evening={picture("machu-picchu")}
+  data-night={picture("northern-lights")}
+>
+  <i class="mp-sky" data-sky aria-hidden="true"></i>
+  <i class="mp-stars" aria-hidden="true"></i>
+  <i class="mp-glow" aria-hidden="true"></i>
+
+  <div class="mp-topbar">
+    <span class="mp-brand" aria-hidden="true">
+      <Icon name="windows" size={12} class="mp-win-icon" />
+      <b>Muelle</b>
+    </span>
+
+    <div class="mp-right">
+      <span class="mp-status-icons" aria-hidden="true">
+        <Icon name="wifi" size={13} />
+        <Icon name="volume" size={13} />
+        <Icon name="battery" size={14} />
+        <span class="mp-clock" data-play-clock>
+          12:00
+        </span>
+      </span>
+    </div>
+  </div>
+
+  <p class="mp-hint" role="status" aria-live="polite" data-play-hint>
+    Click to pet, drag across the Dock, or drop by the mailbox to send a
+    postcard
+  </p>
+
+  <div class="mp-shelf">
+    <div class="mp-dock" data-play-dock aria-hidden="true"></div>
+
+    <div class="mp-mail-dock" data-mail-dock>
+      <button
+        class="mp-box"
+        type="button"
+        aria-label="Write a postcard"
+        data-mailbox
+      >
+        <canvas width="24" height="33" aria-hidden="true"></canvas>
+        <span class="mp-box-tag" aria-hidden="true">
+          Postcard
+        </span>
+      </button>
+    </div>
+  </div>
+
+  <canvas class="mp-stage" aria-hidden="true" data-play-stage></canvas>
+  <span
+    class="mp-name"
+    dir="auto"
+    aria-hidden="true"
+    data-play-name
+    hidden
+  ></span>
+</section>

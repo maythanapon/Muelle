@@ -4,7 +4,7 @@ use super::{
     art::{PET_MIRROR, PET_WIDTH, color},
     capybara::CAPYBARA,
     cat::CAT,
-    crab::{BODY, LEGS, WIDTH},
+    crab::{BODY, LEGS, WIDTH, crab_marks},
     fox::FOX,
     girl::GIRL,
     mochi::MOCHI,
@@ -56,7 +56,7 @@ fn sprites_should_be_rectangular_and_faces_inside_the_body() {
         assert!(row.len() <= WIDTH + 1, "{row}");
     }
     for face in Face::ALL {
-        for &(row, column, _) in face.marks() {
+        for &(row, column, _) in crab_marks(face) {
             assert!(row < BODY.len() && column < WIDTH, "{face:?}");
             assert_ne!(BODY[row].as_bytes()[column], b'.', "{face:?} off the body");
         }

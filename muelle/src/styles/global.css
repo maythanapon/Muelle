@@ -1,4 +1,6 @@
 @import "tailwindcss";
+@import "./buttons.css";
+@import "./surfaces.css";
 
 @theme inline {
   --font-sans: var(--font-jakarta), system-ui, sans-serif;
@@ -22,13 +24,7 @@
 }
 
 :root {
-  --gradient-primary: linear-gradient(
-    105deg,
-    #f9ecfc 0%,
-    #f3d7ee 35%,
-    #fad26c 70%,
-    #f357de 100%
-  );
+  --gradient-primary: linear-gradient(105deg, #f9ecfc 0%, #f3d7ee 35%, #fad26c 70%, #f357de 100%);
 }
 
 @utility bg-primary-gradient {
@@ -106,5 +102,28 @@
     html {
       scroll-behavior: auto;
     }
+  }
+}
+
+/* The frost the app draws on the Dock's glass, from its top left corner. The
+   docks set their own `background`, so this has to weigh more than they do. */
+:root
+  body
+  :is(.dock, .cards-glass, .anatomy-glass, .preview-dock, .flip-dock, .moments-dock, .fv-glass) {
+  background-image: url("../assets/decorators/frost.webp");
+  background-repeat: no-repeat;
+  background-position: 0 0;
+  background-size: auto 95%;
+}
+
+button {
+  cursor: pointer;
+}
+
+/* The launch card (see BaseLayout) would cover the title and the download button
+ * of a phone, and does not fit in a short window. */
+@media (max-width: 639px), (max-height: 599px) {
+  crafter-launch {
+    display: none;
   }
 }

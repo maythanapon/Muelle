@@ -5,7 +5,7 @@
 use super::{
     Character, Gfx,
     art::{Face, cells, paint, shrink},
-    sprite,
+    custom, sprite,
 };
 use anyhow::Result;
 use std::{cell::Cell, time::Duration};
@@ -59,6 +59,13 @@ fn fit(character: Character) -> Fit {
         // Its raised hands sit where the arms would.
         Character::Mochi => shades(6, 5, 6, 2, 0),
         Character::Santa => shades(11, 6, 5, 2, 1),
+        // Over its eyes, wherever the design has them.
+        Character::Custom => custom::with(|design| {
+            let (row, column) = design.eye();
+            let left = column - 3;
+            shades(row - 1, left, 6, 12 - 2 * left, 1)
+        })
+        .unwrap_or_else(|| fit(Character::Santa)),
         Character::Girl => Fit {
             kind: Kind::Hearts,
             ..shades(11, 8, 7, 0, 0)
@@ -472,7 +479,7 @@ impl Groove {
 mod tests {
     use super::super::{
         art::{Pet, color, pet, pose_image},
-        crab::crab_grid,
+        crab::{crab_grid, crab_marks},
     };
     use super::*;
 
@@ -500,7 +507,7 @@ mod tests {
             ),
             None => (crab_grid(face, false), {
                 let mut grid = crab_grid(Face::Neutral, false);
-                for &(row, column, _) in Face::Neutral.marks() {
+                for &(row, column, _) in crab_marks(Face::Neutral) {
                     grid[row][column] = b'o';
                 }
                 grid
@@ -530,7 +537,7 @@ mod tests {
                 Character::Mochi => (6..9, [6..10, 13..18]),
                 Character::Santa => (11..14, [7..11, 13..17]),
                 Character::Girl => (12..15, [10..14, 16..20]),
-                Character::Capybara => return None,
+                Character::Capybara | Character::Custom => return None,
             })
         };
         for character in CHARACTERS {

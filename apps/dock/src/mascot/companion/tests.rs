@@ -1,5 +1,8 @@
 //! The companion's rounds, and its native windows offscreen.
 use super::*;
+use anyhow::Context;
+use muelle_core::frame::DockEdge;
+use windows::Win32::{Foundation::RECT, UI::WindowsAndMessaging::GetWindowRect};
 
 #[test]
 fn every_dock_round_is_mostly_rest_and_returns_home() {
@@ -12,7 +15,7 @@ fn every_dock_round_is_mostly_rest_and_returns_home() {
                 _ => None,
             })
             .collect();
-        assert_eq!(walks, [Spot::Away, Spot::Home]);
+        assert_eq!(walks, [Stop::Away, Stop::Home]);
         let rest: f32 = acts
             .iter()
             .map(|act| match act {
@@ -32,7 +35,7 @@ fn a_bar_visit_crosses_and_comes_back_then_travels() {
         .iter()
         .filter(|act| matches!(act, Act::Walk(_)))
         .collect();
-    assert_eq!(walks, [&Act::Walk(Spot::Away), &Act::Walk(Spot::Home)]);
+    assert_eq!(walks, [&Act::Walk(Stop::Away), &Act::Walk(Stop::Home)]);
     assert_eq!(&acts[acts.len() - 2..], [Act::Leave, Act::Travel]);
     assert_eq!(acts.iter().filter(|act| **act == Act::Workout).count(), 1);
 }
@@ -51,9 +54,8 @@ fn each_dock_cycle_includes_one_complete_workout() {
 }
 
 #[test]
-fn each_dock_cycle_puts_its_sunglasses_on_once_and_the_bar_never() {
-    for trip in [false, true] {
-        let acts = dock_cycle(trip);
+fn the_dock_and_each_bar_visit_put_the_sunglasses_on_once() {
+    for acts in [dock_cycle(false), dock_cycle(true), bar_cycle()] {
         assert_eq!(acts.iter().filter(|act| **act == Act::Groove).count(), 1);
         // Never straight after the workout: a rest in between.
         for pair in acts.windows(2) {
@@ -63,7 +65,6 @@ fn each_dock_cycle_puts_its_sunglasses_on_once_and_the_bar_never() {
             ));
         }
     }
-    assert!(!bar_cycle().contains(&Act::Groove));
 }
 
 #[test]
@@ -91,7 +92,6 @@ fn walking_stays_inside_tiny_and_large_docks_at_every_scale() {
 #[test]
 #[ignore = "Offscreen test-owned companion windows only; no input or system setting changes"]
 fn native_companions_greet_walk_visit_the_bar_and_release_their_windows() -> Result<()> {
-    use muelle_core::frame::DockEdge;
     use windows::Win32::{
         System::WinRT::{
             CreateDispatcherQueueController, DQTAT_COM_STA, DQTYPE_THREAD_CURRENT,
@@ -196,6 +196,18 @@ fn native_companions_greet_walk_visit_the_bar_and_release_their_windows() -> Res
                     assert_eq!(cached.Opacity()?, 0.0);
                     assert_eq!(view.neutral.Opacity()?, 1.0);
                 }
+                // At its laptop it stays put; put away, nothing is left.
+                assert!(view.set_motion(true)?.is_some());
+                let poses = view.path.Children()?.Count()?;
+                let stood = view.x;
+                view.work(&gfx, true)?;
+                assert_eq!(view.path.Children()?.Count()?, poses + 1);
+                assert_eq!(view.advance(&gfx)?, Next::Wait(desk::TYPING));
+                assert!(view.still && view.x == stood);
+                view.work(&gfx, false)?;
+                assert_eq!(view.neutral.Offset()?, Vector3::new(0.0, 0.0, 0.0));
+                assert_eq!(view.path.Children()?.Count()?, poses);
+                assert_eq!(view.set_motion(false)?, None);
                 // In style: made once, then reused; interrupted, it takes
                 // the prop off and stands upright.
                 assert!(view.set_motion(true)?.is_some());
@@ -236,6 +248,65 @@ fn native_companions_greet_walk_visit_the_bar_and_release_their_windows() -> Res
             assert!(view.on_bar());
         }
     }
+    // The postcard is handed over from where it stands, on every side.
+    for (edge, toward) in [
+        (DockEdge::Bottom, Toward::Up),
+        (DockEdge::Left, Toward::Right),
+        (DockEdge::Right, Toward::Left),
+    ] {
+        let place = Place::Along {
+            left: -32000,
+            right: -31200,
+            top: -32000,
+            edge,
+        };
+        let mut view = Companion::new(&gfx, Character::Fox, place, 1.0, Entrance::Quiet, None)?;
+        view.set_motion(true)?;
+        assert!(view.hands_over().is_none(), "nothing to hand over");
+        view.carry(&gfx, true)?;
+        let spot = view.hands_over().context("it carries its postcard")?;
+        assert_eq!(spot.toward, toward);
+        let mut hit = RECT::default();
+        // SAFETY: Our own window.
+        unsafe { GetWindowRect(view.hit, &mut hit)? };
+        assert!((hit.left..=hit.right).contains(&spot.at.x), "{hit:?}");
+        assert!((hit.top..=hit.bottom).contains(&spot.at.y), "{hit:?}");
+        // As the picture with its envelope, turned with it.
+        let (width, height) = (hit.right - hit.left, hit.bottom - hit.top);
+        let along = if edge.is_vertical() { height } else { width };
+        assert!((along as f32 - view.reach()).abs() <= 1.0 && view.reach() > view.size.0);
+        view.carry(&gfx, false)?;
+        assert!(view.hands_over().is_none());
+    }
     assert_eq!(unsafe { GetForegroundWindow() }, foreground);
     Ok(())
+}
+
+#[test]
+fn the_envelope_stays_inside_the_window_at_the_end_of_the_menu_bar() {
+    let over = mail_image(1.0, false).width as f32 - HELD_OVER;
+    for character in [
+        Character::Crab,
+        Character::Cat,
+        Character::Fox,
+        Character::Capybara,
+        Character::Mochi,
+        Character::Girl,
+        Character::Santa,
+    ] {
+        let (columns, rows) = cells(character);
+        let (_, room) = insets(character, (columns as f32, rows as f32));
+        assert!(room >= over, "{character:?}: {room} < {over}");
+    }
+}
+
+#[test]
+fn at_work_it_never_wanders_and_leaves_the_bar_in_the_end() {
+    let dock = desk_cycle(false);
+    assert!(dock.contains(&Act::Type));
+    assert!(!dock.iter().any(|act| matches!(
+        act,
+        Act::Walk(_) | Act::Workout | Act::Groove | Act::Leave | Act::Travel
+    )));
+    assert!(desk_cycle(true).ends_with(&[Act::Leave, Act::Travel]));
 }

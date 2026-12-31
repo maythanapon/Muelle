@@ -10,6 +10,13 @@ impl App {
         let items = items(&data, context.language);
         let r = context.anchor;
         let (anchor, placement) = match context.edge {
+            _ if self.weather_hangs_from_bar() => (
+                POINT {
+                    x: (r.left + r.right) / 2,
+                    y: r.bottom,
+                },
+                menu::Placement::Below,
+            ),
             muelle_core::frame::DockEdge::Bottom => (
                 POINT {
                     x: (r.left + r.right) / 2,

@@ -128,6 +128,14 @@
 (Windows 10 نسخهٔ 1903 یا جدیدتر، یا Windows 11؛ 64 بیتی) یا نسخه‌ای را از
 [Releases](https://github.com/crafter-station/Muelle/releases) انتخاب کنید.
 
+یا با WinGet، از ترمینال:
+
+```powershell
+winget install CrafterStation.Muelle
+```
+
+پس از آن Muelle خودش را به‌روز نگه می‌دارد.
+
 1. `Muelle-Setup.exe` را اجرا کنید. این برنامه فقط برای کاربر شما نصب می‌شود:
    بدون نیاز به دسترسی مدیر، بدون جادوگر نصب، در حدود دو ثانیه.
 2. Muelle تازه است، پس ممکن است Windows SmartScreen هنوز آن را نشناسد و بگوید

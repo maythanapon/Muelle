@@ -58,13 +58,13 @@ body:
       description: |
         Your Muelle settings let us reproduce the bug with the same setup.
 
-        **Easiest:** in Muelle's Settings, click **Copy diagnostics** (next to Updates) and paste here. It includes your version, Windows build, displays and settings, with your location and user name already removed.
+        **Easiest:** in Muelle's Settings, click **Copy diagnostics** (next to Updates) and paste here. It includes your version, Windows build, displays, settings and the last times the Dock froze, with your location and user name already removed.
 
         **Without that button** (older versions): open `%APPDATA%\Muelle\config.json` (paste that path into the Explorer address bar) and paste its contents here. First delete the values of `weatherLocation`, `weatherAutoCity` and `weatherCity` (they hold your location), and replace your Windows user name in file paths (`pinned`, `recent`, `taskbarPins`, `pinnedFolders`, `menuBarIconFile`) with `USER`.
 
         Tus ajustes de Muelle nos permiten reproducir el error con la misma configuración.
 
-        **Lo más fácil:** en Ajustes de Muelle, pulsa **Copiar diagnóstico** (junto a Actualizaciones) y pégalo aquí. Incluye tu versión, la compilación de Windows, tus pantallas y tus ajustes, ya sin tu ubicación ni tu nombre de usuario.
+        **Lo más fácil:** en Ajustes de Muelle, pulsa **Copiar diagnóstico** (junto a Actualizaciones) y pégalo aquí. Incluye tu versión, la compilación de Windows, tus pantallas, tus ajustes y las últimas veces que el Dock se bloqueó, ya sin tu ubicación ni tu nombre de usuario.
 
         **Sin ese botón** (versiones anteriores): abre `%APPDATA%\Muelle\config.json` (pega esa ruta en la barra de direcciones del Explorador) y pega aquí su contenido. Antes, borra los valores de `weatherLocation`, `weatherAutoCity` y `weatherCity` (contienen tu ubicación) y cambia tu nombre de usuario de Windows en las rutas de archivos (`pinned`, `recent`, `taskbarPins`, `pinnedFolders`, `menuBarIconFile`) por `USER`.
 

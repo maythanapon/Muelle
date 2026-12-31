@@ -155,10 +155,10 @@ const breadcrumbs = [
               View the source
               <Icon name="github" size={18} />
             </Button>
-            <a class="about-secondary" href="/changelog">
+            <Button href="/changelog" variant="secondary">
               Read the changelog
-              <Icon name="arrow-right" size={14} />
-            </a>
+              <Icon name="arrow-right" size={16} />
+            </Button>
           </div>
         </div>
         <dl class="about-facts">
@@ -274,17 +274,8 @@ const breadcrumbs = [
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 18px;
+    gap: 14px;
     margin-top: 8px;
-  }
-  .about-secondary {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-weight: 600;
-  }
-  .about-secondary:hover {
-    color: var(--color-signal);
   }
   .about-facts {
     display: grid;

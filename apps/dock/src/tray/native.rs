@@ -6,20 +6,20 @@
 //! and the handler frees nothing. The tray needs no property events anyway:
 //! icons are added and removed as structure changes. The registry watch refreshes
 //! cached images when Explorer replaces them; it is not a live NIM_MODIFY image
-//! source (issue #121). More registry/property events cannot supply those pixels.
+//! source (issue #121): `muelle_shell::tray_feed` is.
 use super::Signal;
 use windows::{
     Win32::{
-        Foundation::{HWND, LPARAM, RECT},
+        Foundation::{E_FAIL, HWND, LPARAM, RECT},
         System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, SAFEARRAY},
         UI::{
             Accessibility::*,
             WindowsAndMessaging::{
-                ASFW_ANY, AllowSetForegroundWindow, EnumChildWindows, FindWindowW, GetClassNameW,
+                ASFW_ANY, AllowSetForegroundWindow, EnumChildWindows, GetClassNameW,
             },
         },
     },
-    core::{BOOL, Interface, Ref, implement, w},
+    core::{BOOL, Error, Interface, Ref, implement},
 };
 
 #[implement(IUIAutomationStructureChangedEventHandler)]
@@ -88,7 +88,8 @@ impl Client {
         // SAFETY: Read-only traversal. The bridge exposes the real tray buttons even
         // when Shell_TrayWnd itself exposes only its legacy, empty accessibility tree.
         unsafe {
-            let taskbar = FindWindowW(w!("Shell_TrayWnd"), None)?;
+            let taskbar =
+                muelle_shell::tray_feed::taskbar().ok_or_else(|| Error::from_hresult(E_FAIL))?;
             let mut bridges = Vec::<isize>::new();
             let _ = EnumChildWindows(
                 Some(taskbar),
@@ -117,9 +118,7 @@ impl Client {
                     root.FindFirst(TreeScope_Descendants, &condition).ok()?;
                     Some(root)
                 })
-                .ok_or_else(|| {
-                    windows::core::Error::from_hresult(windows::Win32::Foundation::E_FAIL)
-                })?;
+                .ok_or_else(|| Error::from_hresult(E_FAIL))?;
             // The XAML bridge is a query fragment, not the event tree's owner.
             // Subscribe through Shell's HWND root so removal events are in scope.
             let event_root = self.automation.ElementFromHandle(taskbar)?;

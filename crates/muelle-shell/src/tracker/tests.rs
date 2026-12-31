@@ -687,6 +687,13 @@ fn normalize_id_should_keep_packaged_app_ids_untouched() {
 }
 
 #[test]
+fn only_the_file_dialog_host_of_windows_is_a_file_picker() {
+    assert!(is_file_picker(r"C:\Windows\System32\PickerHost.exe"));
+    assert!(!is_file_picker(r"C:\Tools\PickerHost.exe"));
+    assert!(!is_file_picker(r"C:\Windows\System32\notepad.exe"));
+}
+
+#[test]
 fn own_executable_matches_shell_workers_but_not_settings() {
     let own = Some(r"C:\Program Files\Muelle\muelle.exe");
     assert!(is_own_executable(
@@ -786,4 +793,143 @@ fn request_close_window_posts_sc_close_and_reaches_wm_close_via_default_proc()
     }
     assert!(!request_close_window(0));
     Ok(())
+}
+
+#[test]
+fn settings_next_to_the_dock_is_not_a_system_host() -> std::io::Result<()> {
+    let settings = std::env::current_exe()?.with_file_name("muelle-settings.exe");
+    let id = normalize_id(&settings.to_string_lossy());
+    assert!(!is_system_ui_host(&id));
+    Ok(())
+}
+
+#[test]
+fn shell_hosts_must_belong_to_windows() {
+    let root = r"c:\windows";
+    assert!(system_ui_host_under(
+        r"C:\Windows\System32\OpenWith.exe",
+        root
+    ));
+    assert!(!system_ui_host_under(
+        r"C:\Windows.old\System32\OpenWith.exe",
+        root
+    ));
+    assert!(!system_ui_host_under(r"C:\Apps\OpenWith.exe", root));
+}
+
+#[test]
+fn helper_paths_require_the_expected_install_layout() {
+    use std::path::Path;
+    assert_eq!(
+        steam_launcher_path(Path::new(r"D:\Steam\bin\cef\cef.win64\steamwebhelper.exe")).as_deref(),
+        Some(Path::new(r"D:\Steam\steam.exe"))
+    );
+    assert!(steam_launcher_path(Path::new(r"D:\Tools\steamwebhelper.exe")).is_none());
+    assert_eq!(
+        squirrel_registration(Path::new(r"D:\Discord\app-1.0.0\Discord.exe")),
+        Some((
+            "com.squirrel.Discord.Discord".into(),
+            r"D:\Discord\Discord.exe".into()
+        ))
+    );
+    assert!(squirrel_registration(Path::new(r"D:\Discord\app-dev\Discord.exe")).is_none());
+}
+
+/// Windows keeps "restore to maximized" set on a window that was minimized
+/// maximized, restored, and then made smaller. It only means something while
+/// the window is minimized (issue #464). The window is fully transparent.
+#[test]
+fn a_window_made_smaller_flies_from_where_it_is() -> windows::core::Result<()> {
+    use windows::{
+        Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, SW_HIDE, SW_RESTORE, SetWindowPlacement, ShowWindow,
+            WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_MINIMIZE, WS_OVERLAPPEDWINDOW,
+        },
+        core::w,
+    };
+    // SAFETY: Calls on a window this test creates and destroys. A layered
+    // window shows nothing until it is given its opacity.
+    unsafe {
+        let window = CreateWindowExW(
+            WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+            w!("STATIC"),
+            w!("Genie fixture"),
+            WS_OVERLAPPEDWINDOW | WS_MINIMIZE,
+            120,
+            90,
+            600,
+            400,
+            None,
+            None,
+            None,
+            None,
+        )?;
+        let mut placement = WINDOWPLACEMENT {
+            length: size_of::<WINDOWPLACEMENT>() as u32,
+            ..Default::default()
+        };
+        GetWindowPlacement(window, &mut placement)?;
+        placement.flags = WPF_RESTORETOMAXIMIZED;
+        placement.showCmd = SW_HIDE.0 as u32;
+        SetWindowPlacement(window, &placement)?;
+        let _ = ShowWindow(window, SW_RESTORE);
+        let maximized = IsZoomed(window).as_bool();
+        let from_maximized = rect_before_minimize(window.0 as isize, None);
+        let _ = ShowWindow(window, SW_RESTORE);
+        GetWindowPlacement(window, &mut placement)?;
+        let marked = placement.flags.0 & WPF_RESTORETOMAXIMIZED.0 != 0;
+        let now = screen_rect(window.0 as isize);
+        // What the Dock noted when it last looked is older than where it is.
+        let old = RECT {
+            left: 0,
+            top: 0,
+            right: 300,
+            bottom: 300,
+        };
+        let flown = rect_before_minimize(window.0 as isize, Some(old));
+        DestroyWindow(window)?;
+        assert!(maximized, "Windows did not restore it maximized");
+        assert!(marked, "Windows did not keep the mark");
+        let Some((rect, false)) = now else {
+            panic!("neither minimized nor maximized: {now:?}");
+        };
+        assert_eq!(flown, Some((rect, rect)));
+        assert!(from_maximized.is_some_and(|(whole, work)| whole != work && work != rect));
+    }
+    Ok(())
+}
+
+#[test]
+fn packaged_window_uses_its_own_registered_app_identity() {
+    let claude = "shell:AppsFolder\\Claude_pzs8sxrjxfjjc!Claude";
+    let artifact = "Anthropic.Claude.ArtifactApp.demo-123";
+
+    assert_eq!(
+        packaged_window_identity(claude.to_owned(), Some(artifact.to_owned()), |aumid| {
+            aumid == artifact
+        }),
+        format!("{APPS_FOLDER}{artifact}")
+    );
+    // Unregistered window AUMIDs stay grouped under the package.
+    assert_eq!(
+        packaged_window_identity(claude.to_owned(), Some(artifact.to_owned()), |_| false),
+        claude
+    );
+    // Same AUMID as the package (regardless of case) stays on the package
+    // without asking the shell.
+    assert_eq!(
+        packaged_window_identity(
+            claude.to_owned(),
+            Some("claude_pzs8sxrjxfjjc!claude".to_owned()),
+            |_| panic!("must not query shell for package's own AUMID")
+        ),
+        claude
+    );
+    // No window AUMID keeps the package identity.
+    assert_eq!(
+        packaged_window_identity(claude.to_owned(), None, |_| {
+            panic!("must not query shell without a window AUMID")
+        }),
+        claude
+    );
 }

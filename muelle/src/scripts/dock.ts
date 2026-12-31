@@ -188,8 +188,7 @@ export function initDock(root: HTMLElement, reduceMotion: boolean) {
       const target =
         pointer === null
           ? resting
-          : resting *
-            (1 + (peak - 1) * Math.exp(-(distance * distance) / (2 * sigma * sigma)));
+          : resting * (1 + (peak - 1) * Math.exp(-(distance * distance) / (2 * sigma * sigma)));
       const delta = target - widths[index];
 
       if (Math.abs(delta) > SETTLE) {
@@ -248,7 +247,8 @@ export function initDock(root: HTMLElement, reduceMotion: boolean) {
 
   // Clicking an icon bounces it, as the original did.
   dock.addEventListener("click", (event) => {
-    const item = event.target instanceof Element ? event.target.closest<HTMLElement>(".dock-item") : null;
+    const item =
+      event.target instanceof Element ? event.target.closest<HTMLElement>(".dock-item") : null;
     if (item && !isSlot(item)) press(item);
   });
 
@@ -274,10 +274,12 @@ export function initDock(root: HTMLElement, reduceMotion: boolean) {
   // icons and would drag the slot away from where the window is heading. Once it has
   // landed the dock is live again, hover included.
   window.addEventListener("muelle:genie", (event) => {
-    const { flying } = (event as CustomEvent<{
-      flying: boolean;
-      minimized: boolean;
-    }>).detail;
+    const { flying } = (
+      event as CustomEvent<{
+        flying: boolean;
+        minimized: boolean;
+      }>
+    ).detail;
     geniePaused = flying;
     auto = !geniePaused;
     nextClick = 0;

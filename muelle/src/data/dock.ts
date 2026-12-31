@@ -1,5 +1,5 @@
 import type { ImageMetadata } from "astro";
-import fileExplorer from "@/assets/icons/file-explorer.webp";
+import finder from "@/assets/icons/finder.webp";
 import microsoftPhotos from "@/assets/icons/microsoft-photos.webp";
 import microsoftStore from "@/assets/icons/microsoft-store.webp";
 import msnWeather from "@/assets/icons/msn-weather.webp";
@@ -27,7 +27,7 @@ export const dockWeather = { condition: "Sunny", place: "Lisbon", degrees: "24°
 
 export const dockItems: DockItem[] = [
   { id: "start", label: "Start", kind: "app" },
-  { id: "explorer", label: "File Explorer", icon: fileExplorer, kind: "app", open: true },
+  { id: "explorer", label: "File Explorer", icon: finder, kind: "app", open: true },
   { id: "store", label: "Microsoft Store", icon: microsoftStore, kind: "app", optional: true },
   { id: "terminal", label: "Windows Terminal", icon: windowsTerminal, kind: "app", open: true },
   { id: "photos", label: "Microsoft Photos", icon: microsoftPhotos, kind: "app", optional: true },

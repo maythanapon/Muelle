@@ -15,7 +15,13 @@ export function initHeroMotion() {
   const mock = document.querySelector<HTMLElement>("[data-hero-mock]");
   if (!copy.length || !mock) return;
 
-  const intro = gsap.from(copy, { y: 28, opacity: 0, duration: 1, stagger: 0.1, ease: "power3.out" });
+  const intro = gsap.from(copy, {
+    y: 28,
+    opacity: 0,
+    duration: 1,
+    stagger: 0.1,
+    ease: "power3.out",
+  });
 
   gsap.from(mock, {
     y: 70,

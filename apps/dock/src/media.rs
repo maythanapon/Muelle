@@ -45,6 +45,10 @@ const TIMELINE: u8 = 8;
 const LOCAL: u8 = 16;
 const TIMEOUT: Duration = Duration::from_secs(3);
 
+/// Bitmask flags for independent timeline/progress consumers sharing one `Watch`.
+pub const PROGRESS_MENUBAR: u8 = 1;
+pub const PROGRESS_DOCK: u8 = 2;
+
 /// A local monotonic anchor, advanced without querying the player on each tick.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Timeline {
@@ -391,6 +395,7 @@ pub struct Watch {
     local_commands: SyncSender<LocalCommand>,
     seek: Arc<Mutex<SeekMailbox>>,
     progress: Arc<AtomicBool>,
+    progress_mask: AtomicU8,
     selection: Arc<Mutex<Option<(u64, u64)>>>,
 }
 
@@ -432,6 +437,7 @@ impl Watch {
             local_commands,
             seek: Arc::new(Mutex::new(SeekMailbox::default())),
             progress: Arc::new(AtomicBool::new(false)),
+            progress_mask: AtomicU8::new(0),
             selection: Arc::new(Mutex::new(None)),
         }
     }
@@ -489,6 +495,7 @@ impl Watch {
             local_commands,
             seek,
             progress,
+            progress_mask: AtomicU8::new(0),
             selection,
         })
     }
@@ -580,10 +587,28 @@ impl Watch {
         self.events.mark(0);
     }
 
-    /// Subscribe only while the music popup is visible. Closing it also stops
-    /// timeline reads, independently of the existing metadata/playback watch.
+    /// Subscribe only while a music popup or card progress bar is visible.
+    /// Closing all consumers stops timeline reads independently of metadata/playback.
     pub fn show_progress(&self, visible: bool) {
-        if self.progress.swap(visible, Ordering::AcqRel) != visible {
+        self.show_progress_for(PROGRESS_MENUBAR, visible);
+    }
+
+    /// Reference-counted timeline subscription per UI consumer (`PROGRESS_MENUBAR` / `PROGRESS_DOCK`).
+    pub fn show_progress_for(&self, consumer: u8, visible: bool) {
+        let previous = if visible {
+            self.progress_mask.fetch_or(consumer, Ordering::AcqRel)
+        } else {
+            self.progress_mask.fetch_and(!consumer, Ordering::AcqRel)
+        };
+        let next = if visible {
+            previous | consumer
+        } else {
+            previous & !consumer
+        };
+        let was = previous != 0;
+        let now = next != 0;
+        if was != now {
+            self.progress.store(now, Ordering::Release);
             self.events.mark(TIMELINE);
         }
     }
@@ -1719,6 +1744,7 @@ mod native_probe {
             local_commands,
             seek: Arc::new(Mutex::new(SeekMailbox::default())),
             progress: Arc::new(AtomicBool::new(false)),
+            progress_mask: AtomicU8::new(0),
             selection: Arc::new(Mutex::new(None)),
         };
         watch.show_progress(false);
@@ -1727,7 +1753,13 @@ mod native_probe {
         assert!(inbox.try_recv().is_ok());
         watch.show_progress(true);
         assert!(inbox.try_recv().is_err());
+        // A second consumer subscribing while the first is active does not wake twice,
+        // and unsubscribing the first keeps timeline enabled until both are off.
+        watch.show_progress_for(PROGRESS_DOCK, true);
+        assert!(inbox.try_recv().is_err());
         watch.show_progress(false);
+        assert!(inbox.try_recv().is_err());
+        watch.show_progress_for(PROGRESS_DOCK, false);
         assert!(inbox.try_recv().is_ok());
     }
 

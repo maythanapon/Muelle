@@ -1,11 +1,12 @@
 //! Read-only identity and icon cache. Never changes Windows' visibility choices.
+use muelle_shell::tray_feed::Identity;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
 };
 use windows::{
     Win32::{
-        Foundation::{CloseHandle, HWND, LPARAM},
+        Foundation::{CloseHandle, HWND, LPARAM, RECT},
         System::{
             Registry::*,
             Threading::{
@@ -262,7 +263,7 @@ pub(super) fn owners(records: &[Record]) -> HashMap<PathBuf, Vec<isize>> {
 pub(super) fn location(
     record: &Record,
     owners: &HashMap<PathBuf, Vec<isize>>,
-) -> Option<windows::Win32::Foundation::RECT> {
+) -> Option<(RECT, Identity)> {
     let mut identifier = NOTIFYICONIDENTIFIER {
         cbSize: size_of::<NOTIFYICONIDENTIFIER>() as u32,
         ..Default::default()
@@ -270,7 +271,8 @@ pub(super) fn location(
     if let Some(guid) = record.guid {
         identifier.guidItem = guid;
         // SAFETY: Shell validates a documented GUID identity without invoking the app.
-        return unsafe { Shell_NotifyIconGetRect(&identifier).ok() };
+        let rect = unsafe { Shell_NotifyIconGetRect(&identifier) }.ok()?;
+        return Some((rect, Identity::Guid(guid)));
     }
     identifier.uID = record.uid?;
     let path = path_key(record.executable.as_ref()?);
@@ -278,7 +280,7 @@ pub(super) fn location(
         identifier.hWnd = HWND(*window as _);
         // SAFETY: Exact executable + HWND + UID, not tooltip or basename guessing.
         if let Ok(rect) = unsafe { Shell_NotifyIconGetRect(&identifier) } {
-            return Some(rect);
+            return Some((rect, Identity::Window(*window, identifier.uID)));
         }
     }
     None

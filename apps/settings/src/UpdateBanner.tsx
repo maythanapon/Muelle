@@ -45,11 +45,23 @@ export function UpdateBanner({
         ↓
       </span>
       <div className="update-text">
-        <p className="update-title">{t.updateBannerTitle.replace("{version}", info.version)}</p>
-        <p className={failed ? "update-detail update-detail-error" : "update-detail"}>{detail}</p>
+        <p className="update-title">
+          {t.updateBannerTitle.replace("{version}", info.version)}
+        </p>
+        <p
+          className={
+            failed ? "update-detail update-detail-error" : "update-detail"
+          }
+        >
+          {detail}
+        </p>
         {installing ? (
           <div
-            className={percent === null ? "update-progress is-unknown" : "update-progress"}
+            className={
+              percent === null
+                ? "update-progress is-unknown"
+                : "update-progress"
+            }
             role="progressbar"
             aria-label={t.updateNow}
             aria-valuemin={0}
@@ -72,7 +84,11 @@ export function UpdateBanner({
               {t.updateLater}
             </button>
           )}
-          <button type="button" className="push push-primary" onClick={onInstall}>
+          <button
+            type="button"
+            className="push push-primary"
+            onClick={onInstall}
+          >
             {failed ? t.updateRetry : t.updateNow}
           </button>
         </div>

@@ -24,7 +24,7 @@ use windows::{
     Devices::HumanInterfaceDevice::HidDevice,
     Win32::{
         Foundation::{HANDLE, WAIT_OBJECT_0},
-        System::{JobObjects::AssignProcessToJobObject, Threading::WaitForSingleObject},
+        System::Threading::WaitForSingleObject,
     },
 };
 
@@ -97,6 +97,17 @@ pub fn selector() -> Result<String> {
                 .to_string(),
             );
         }
+        if profile.model == Model::CompxSplit {
+            selectors.push(
+                HidDevice::GetDeviceSelectorVidPid(
+                    protocol::COMPX_SPLIT_REPLY_PAGE,
+                    protocol::COMPX_SPLIT_REPLY_USAGE,
+                    profile.vendor,
+                    profile.product,
+                )?
+                .to_string(),
+            );
+        }
     }
     Ok(selectors
         .iter()
@@ -115,12 +126,7 @@ fn probe(paths: &[String]) -> Result<Vec<Reading>> {
         .stderr(Stdio::null())
         .spawn()?;
     // The non-inherited job also cleans up if the watcher process crashes.
-    unsafe {
-        if let Err(error) = AssignProcessToJobObject(job.0, HANDLE(child.as_raw_handle())) {
-            let _ = child.kill();
-            return Err(error.into());
-        }
-    }
+    job.assign(&mut child)?;
     query_child(&mut child, paths, 4000)
 }
 
@@ -165,7 +171,9 @@ fn decode_response(output: &[u8], paths: &[String]) -> Result<Vec<Reading>> {
                 && r.percent.is_none_or(|n| n <= 100)
                 && match profile.model {
                     Model::Logitech => (1..=profile.slots).contains(&r.slot),
-                    Model::Compx | Model::Razer => r.slot == 1 && r.kind == Kind::Mouse,
+                    Model::Compx | Model::CompxSplit | Model::Razer => {
+                        r.slot == 1 && r.kind == Kind::Mouse
+                    }
                     Model::Yichip => {
                         r.slot == 1 && matches!(r.kind, Kind::Keyboard | Kind::Mouse)
                     }
@@ -238,7 +246,7 @@ impl Sources {
                 id,
                 paths: BTreeSet::from([path]),
                 generation: self.generation,
-                next: Instant::now(),
+                next: Instant::now() + profile.settle(),
                 failures: 0,
                 devices: Vec::new(),
             },
@@ -302,7 +310,11 @@ impl Sources {
         if let Some((path, entry)) = self
             .entries
             .iter_mut()
-            .filter(|(_, entry)| entry.next <= Instant::now())
+            .filter(|(path, entry)| {
+                entry.next <= Instant::now()
+                    && protocol::profile_path(path)
+                        .is_some_and(|profile| entry.paths.len() >= profile.min_collections())
+            })
             .min_by_key(|(_, entry)| entry.next)
             && let Some(pool) = &self.pool
         {
@@ -319,7 +331,14 @@ impl Sources {
         if self.in_flight.is_some() {
             None
         } else {
-            self.entries.values().map(|entry| entry.next).min()
+            self.entries
+                .iter()
+                .filter(|(path, entry)| {
+                    protocol::profile_path(path)
+                        .is_some_and(|profile| entry.paths.len() >= profile.min_collections())
+                })
+                .map(|(_, entry)| entry.next)
+                .min()
         }
     }
     pub fn expiry_deadline(&self) -> Option<Instant> {
@@ -397,7 +416,9 @@ impl Sources {
                                 format!("{}/{}", entry.id, reading.slot)
                             },
                             name: match (model, reading.kind) {
-                                (Some(Model::Compx), _) => "Compx 2.4 GHz mouse".into(),
+                                (Some(Model::Compx | Model::CompxSplit), _) => {
+                                    "Compx 2.4 GHz mouse".into()
+                                }
                                 (Some(Model::Razer), _) => "Razer wireless mouse".into(),
                                 (Some(Model::Yichip), Kind::Keyboard) => "2.4 GHz keyboard".into(),
                                 (Some(Model::Yichip), _) => "2.4 GHz mouse".into(),
@@ -533,6 +554,22 @@ mod tests {
         assert!(sources.complete(done(Ok(vec![reading]))).is_some());
         assert!(sources.complete(done(Ok(Vec::new()))).is_none());
         assert_eq!(sources.devices().count(), 0);
+    }
+
+    #[test]
+    fn blackshark_dongle_settles_before_its_first_query() {
+        let path = r"\\?\hid#vid_1532&pid_0577&mi_05&col03#7&1&0&0002#{hid}";
+        let other = r"\\?\hid#vid_1532&pid_0577&mi_03#7&1&0&0000#{hid}";
+        let mut sources = Sources::default();
+        sources.add(other.into(), "audio".into());
+        assert!(sources.entries.is_empty(), "only interface 5 is asked");
+        let start = Instant::now();
+        sources.add(path.into(), "headset".into());
+        assert!(
+            sources
+                .deadline()
+                .is_some_and(|next| next >= start + Duration::from_secs(10))
+        );
     }
 
     #[test]
@@ -761,9 +798,7 @@ mod tests {
             .stderr(Stdio::null())
             .spawn()?;
         let handle = HANDLE(child.as_raw_handle());
-        unsafe {
-            AssignProcessToJobObject(job.0, handle)?;
-        }
+        job.assign(&mut child)?;
         let start = Instant::now();
         assert!(query_child(&mut child, &["fixture".into()], 100).is_err());
         drop(job);
@@ -906,6 +941,55 @@ mod tests {
 
         let query = selector()?;
         assert!(query.contains("VendorId:=5426") && query.contains("ProductId:=197"));
+        // Dareu A950 (VID 0x260D = 9741, PID 0x1074 = 4212): waits for both
+        // FF02:0002 (command) and FF01:0000 (reply) collections before probing.
+        assert!(query.contains("VendorId:=9741") && query.contains("ProductId:=4212"));
+        let dareu_cmd = r"\\?\hid#vid_260d&pid_1074&mi_01&col07#8&12345678&0&0006#{hid-guid}";
+        let dareu_rep = r"\\?\hid#vid_260d&pid_1074&mi_01&col05#8&12345678&0&0004#{hid-guid}";
+        let mut dareu_sources = Sources::default();
+        dareu_sources.add(dareu_cmd.into(), "dareu".into());
+        assert!(
+            dareu_sources.deadline().is_none(),
+            "split Compx receiver must wait until both command and reply collections arrive"
+        );
+        dareu_sources.add(dareu_rep.into(), "dareu".into());
+        assert_eq!(dareu_sources.entries.len(), 1);
+        assert!(dareu_sources.deadline().is_some());
+        let dareu_reading = Reading {
+            slot: 1,
+            kind: Kind::Mouse,
+            percent: Some(100),
+        };
+        assert_eq!(
+            decode_response(
+                &encode(Ok(vec![dareu_reading.clone()]))?,
+                &[dareu_cmd.into(), dareu_rep.into()]
+            )?,
+            vec![dareu_reading]
+        );
+        // KLIM Blaze Pro (VID 0x260D = 9741, PID 0x1026 = 4134): same split
+        // Compx pairing behavior as Dareu A950.
+        assert!(query.contains("VendorId:=9741") && query.contains("ProductId:=4134"));
+        let klim_cmd = r"\\?\hid#vid_260d&pid_1026&mi_01&col07#8&12345678&0&0006#{hid-guid}";
+        let klim_rep = r"\\?\hid#vid_260d&pid_1026&mi_01&col05#8&12345678&0&0004#{hid-guid}";
+        let mut klim_sources = Sources::default();
+        klim_sources.add(klim_cmd.into(), "klim".into());
+        assert!(klim_sources.deadline().is_none());
+        klim_sources.add(klim_rep.into(), "klim".into());
+        assert_eq!(klim_sources.entries.len(), 1);
+        assert!(klim_sources.deadline().is_some());
+        let klim_reading = Reading {
+            slot: 1,
+            kind: Kind::Mouse,
+            percent: Some(70),
+        };
+        assert_eq!(
+            decode_response(
+                &encode(Ok(vec![klim_reading.clone()]))?,
+                &[klim_cmd.into(), klim_rep.into()]
+            )?,
+            vec![klim_reading]
+        );
         Ok(())
     }
 }

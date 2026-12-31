@@ -21,12 +21,15 @@ pub fn text(language: Language) -> &'static Text {
         Language::Pt => &PT,
         Language::Ru => &RU,
         Language::Zh => &ZH,
+        Language::ZhTw => &ZH_TW,
         Language::Hi => &HI,
         Language::Ar => &AR,
         Language::Bn => &BN,
         Language::Ko => &KO,
         Language::Fa => &FA,
         Language::Tr => &TR,
+        Language::Vi => &VI,
+        Language::It => &IT,
         _ => &EN,
     }
 }
@@ -101,6 +104,30 @@ const ES: Text = Text {
     stale: "Datos anteriores",
     settings: "Ubicación y clima…",
     disable: "Desactivar clima",
+};
+const IT: Text = Text {
+    conditions: [
+        "Sereno",
+        "Parzialmente nuvoloso",
+        "Coperto",
+        "Nebbia",
+        "Pioviggine",
+        "Pioggia",
+        "Pioggia gelata",
+        "Neve",
+        "Rovesci",
+        "Temporale",
+        "Meteo non disponibile",
+    ],
+    title: "Meteo",
+    loading: "Caricamento meteo…",
+    location_needed: "Scegli la posizione",
+    unavailable: "Meteo non disponibile",
+    current_location: "Posizione attuale",
+    saved_location: "Posizione salvata",
+    stale: "Dati precedenti",
+    settings: "Posizione e meteo…",
+    disable: "Disattiva meteo",
 };
 const DE: Text = Text {
     conditions: [
@@ -222,6 +249,30 @@ const ZH: Text = Text {
     settings: "位置与天气…",
     disable: "关闭天气",
 };
+const ZH_TW: Text = Text {
+    conditions: [
+        "晴",
+        "局部多雲",
+        "陰",
+        "霧",
+        "毛毛雨",
+        "雨",
+        "凍雨",
+        "雪",
+        "陣雨",
+        "雷暴",
+        "天氣不可用",
+    ],
+    title: "天氣",
+    loading: "正在取得天氣…",
+    location_needed: "設定位置",
+    unavailable: "天氣不可用",
+    current_location: "目前位置",
+    saved_location: "已儲存的位置",
+    stale: "較早資料",
+    settings: "位置與天氣…",
+    disable: "關閉天氣",
+};
 const HI: Text = Text {
     conditions: [
         "साफ़",
@@ -293,6 +344,30 @@ const BN: Text = Text {
     stale: "আগের তথ্য",
     settings: "অবস্থান ও আবহাওয়া…",
     disable: "আবহাওয়া বন্ধ করুন",
+};
+const VI: Text = Text {
+    conditions: [
+        "Quang đãng",
+        "Có mây",
+        "U ám",
+        "Sương mù",
+        "Mưa phùn",
+        "Mưa",
+        "Mưa đông đá",
+        "Tuyết",
+        "Mưa rào",
+        "Giông bão",
+        "Không có dữ liệu",
+    ],
+    title: "Thời tiết",
+    loading: "Đang tải thời tiết…",
+    location_needed: "Chọn vị trí",
+    unavailable: "Không có dữ liệu",
+    current_location: "Vị trí hiện tại",
+    saved_location: "Vị trí đã lưu",
+    stale: "Dữ liệu cũ",
+    settings: "Vị trí và thời tiết…",
+    disable: "Tắt thời tiết",
 };
 impl Text {
     pub fn condition(&self, condition: Condition) -> &'static str {

@@ -138,6 +138,7 @@ impl Refresh {
                     Error::RateLimited { retry_after } | Error::Unavailable { retry_after } => {
                         exponential.max(retry_after.min(Duration::from_secs(24 * 3600)))
                     }
+                    Error::Network(_) if self.failures == 1 => Duration::from_secs(5),
                     _ => exponential,
                 };
                 self.retry_at = Some(now + delay);

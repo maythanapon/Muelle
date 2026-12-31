@@ -78,7 +78,7 @@ impl App {
         if !hovering
             || fullscreen
             || self.menu_open
-            || self.weather.popup.is_some()
+            || self.card_popup_open()
             || self.press.is_some()
             || self.drag.is_some()
             || self.drag_over
@@ -116,6 +116,14 @@ impl App {
             WindowPreviews::Never => false,
         };
         shown.then_some((id, index))
+    }
+
+    /// Whether the pointer is still on the icon whose previews are open.
+    pub(super) fn pointer_on_preview_icon(&self) -> bool {
+        self.preview.as_ref().is_some_and(|view| {
+            self.preview_target(self.preview_on)
+                .is_some_and(|(id, _)| id == view.app_id)
+        })
     }
 
     /// The pointer moved on the Dock `on`: starts, keeps or drops the wait
@@ -439,6 +447,70 @@ mod preview_order_tests {
             app.preview_target(Surface::Main)
                 .is_some_and(|(id, _)| id == "browser")
         );
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "Offscreen owned HWNDs and DWM only; no user input, focus or settings changes"]
+    fn only_the_icon_under_the_pointer_holds_its_previews_open() -> anyhow::Result<()> {
+        use crate::{
+            app::{
+                Entry, Role,
+                visibility::tests::{Fixture, queue},
+            },
+            multi_window_view::{Anchor, MultiWindowView},
+            scene::Theme,
+        };
+        use muelle_core::{frame::DockEdge, layout::ItemKind};
+        use windows::Win32::Foundation::RECT;
+        let _queue = queue()?;
+        let mut fixture = Fixture::new()?;
+        let app = &mut fixture.app;
+        let source = app.visual.0 as isize;
+        app.windows = vec![
+            window(source, "putty", false),
+            window(app.input.0 as isize, "editor", false),
+        ];
+        app.entries = ["putty", "editor"]
+            .map(|id| Entry {
+                kind: ItemKind::Icon,
+                id: Some(id.into()),
+                role: Role::App,
+                running: true,
+                members: Vec::new(),
+            })
+            .to_vec();
+        app.hovering = true;
+        app.hovered = Some(0);
+        assert!(!app.pointer_on_preview_icon(), "nothing is open");
+        app.preview = Some(MultiWindowView::show(
+            &app.gfx,
+            "putty".into(),
+            vec![source],
+            &Anchor {
+                icon: RECT {
+                    left: -32000,
+                    top: -31000,
+                    right: -31940,
+                    bottom: -30940,
+                },
+                screen: RECT {
+                    left: -33000,
+                    top: -33000,
+                    right: -30000,
+                    bottom: -30000,
+                },
+                edge: DockEdge::Bottom,
+            },
+            1.0,
+            Theme::new(crate::appearance::current()),
+        )?);
+        assert!(app.pointer_on_preview_icon());
+        app.hovered = Some(1);
+        assert!(!app.pointer_on_preview_icon(), "on another icon");
+        app.hovered = Some(0);
+        app.hovering = false;
+        assert!(!app.pointer_on_preview_icon(), "off the dock");
         Ok(())
     }
 

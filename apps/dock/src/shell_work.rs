@@ -44,8 +44,14 @@ pub enum SettingsPage {
     Weather,
     /// The Island page.
     Island,
-    /// The Menu Bar page, where the calendars are set up.
+    /// The phrases on the Menu Bar page.
     MenuBar,
+    /// The calendars on the Menu Bar page.
+    Calendar,
+    /// The phrases among the Dock's cards.
+    Dock,
+    /// The date on the desktop.
+    Desktop,
 }
 const MAX_REQUEST_BYTES: u64 = 4 * 1024 * 1024;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -130,6 +136,15 @@ impl Action {
                     SettingsPage::MenuBar => {
                         command.args(["--section", "menubar"]);
                     }
+                    SettingsPage::Calendar => {
+                        command.args(["--section", "calendar"]);
+                    }
+                    SettingsPage::Dock => {
+                        command.args(["--section", "dock"]);
+                    }
+                    SettingsPage::Desktop => {
+                        command.args(["--section", "desktop"]);
+                    }
                 }
                 let child = command.spawn()?;
                 unsafe {
@@ -137,8 +152,13 @@ impl Action {
                 }
             }
             // Through its shortcut when it has one with arguments (issue #8).
+            // One open in the notification area is asked for its window.
             Self::Open { id } => {
-                launcher::open(&muelle_shell::pins::launch_target(&id).unwrap_or(id))?
+                let reopen = muelle_shell::tracker::has_hidden_main_window(&id)
+                    .then(|| muelle_shell::pins::reopen_target(&id))
+                    .flatten();
+                let target = reopen.or_else(|| muelle_shell::pins::launch_target(&id));
+                launcher::open(&target.unwrap_or(id))?;
             }
             Self::OpenAsAdmin { id } => {
                 launcher::open_as_admin(&muelle_shell::pins::launch_target(&id).unwrap_or(id))?;
@@ -378,6 +398,17 @@ mod tests {
             read_action(serde_json::to_vec(&island)?.as_slice())?,
             Action::Settings {
                 page: SettingsPage::Island,
+                ..
+            }
+        ));
+        let bar = serde_json::to_vec(&Action::Settings {
+            page: SettingsPage::MenuBar,
+            point: (0, 0),
+        })?;
+        assert!(matches!(
+            read_action(bar.as_slice())?,
+            Action::Settings {
+                page: SettingsPage::MenuBar,
                 ..
             }
         ));

@@ -245,6 +245,7 @@ fn run_worker_inner(hwnd: HWND, callback: u32, shared: &Shared) {
     wait_reservation_gate();
     send_new(hwnd, callback);
     let (lock, signal) = &**shared;
+    let mut reserved = false;
     loop {
         let step = {
             let Ok(mut pending) = lock.lock() else {
@@ -256,7 +257,7 @@ fn run_worker_inner(hwnd: HWND, callback: u32, shared: &Shared) {
                 }
                 match signal.wait(pending) {
                     Ok(next) => pending = next,
-                    Err(_) => return send_remove(hwnd),
+                    Err(_) => return send_remove(hwnd, reserved),
                 }
             }
         };
@@ -264,6 +265,7 @@ fn run_worker_inner(hwnd: HWND, callback: u32, shared: &Shared) {
             Step::Remove => break,
             Step::Reserve(reservation) => {
                 wait_reservation_gate();
+                reserved = true;
                 let granted = send_reserve(
                     hwnd,
                     reservation.edge,
@@ -276,7 +278,7 @@ fn run_worker_inner(hwnd: HWND, callback: u32, shared: &Shared) {
             }
         }
     }
-    send_remove(hwnd);
+    send_remove(hwnd, reserved);
 }
 
 fn send_new(hwnd: HWND, callback: u32) -> bool {
@@ -306,6 +308,7 @@ fn send_reserve(hwnd: HWND, edge: Edge, wanted: RECT, thickness: i32) -> bool {
         rc: wanted,
         ..Default::default()
     };
+    crate::desktop_icons::hold();
     // SAFETY: `data` has its size initialized and remains valid for both synchronous calls.
     unsafe {
         SHAppBarMessage(ABM_QUERYPOS, &mut data);
@@ -330,12 +333,17 @@ fn send_reserve(hwnd: HWND, edge: Edge, wanted: RECT, thickness: i32) -> bool {
     ok
 }
 
-fn send_remove(hwnd: HWND) {
+/// Removes the AppBar; `reserved` says whether it held a strip, which moves
+/// the desktop icons when it goes.
+fn send_remove(hwnd: HWND, reserved: bool) {
     let mut data = APPBARDATA {
         cbSize: size_of::<APPBARDATA>() as u32,
         hWnd: hwnd,
         ..Default::default()
     };
+    if reserved {
+        crate::desktop_icons::hold();
+    }
     // SAFETY: `data` has its size initialized and remains valid for the synchronous call.
     unsafe { SHAppBarMessage(ABM_REMOVE, &mut data) };
     crate::log::line(&format!("[appbar] REMOVE hwnd={:?}", hwnd.0));
@@ -427,6 +435,13 @@ impl AppBar {
         self.reserve(edge, screen, depth);
     }
 
+    /// Clears the cached reservation so the next `reserve` call re-applies
+    /// `ABM_QUERYPOS` / `ABM_SETPOS` (e.g. after unlocking the session when
+    /// Explorer may have reset the monitor's work area).
+    pub fn invalidate(&mut self) {
+        self.reserved = None;
+    }
+
     /// Reserves a strip `thickness` pixels deep along `edge` of monitor
     /// `screen`. Calls the system only when the strip changes because each
     /// reservation triggers a settings-change notification; repeating it would
@@ -466,7 +481,7 @@ impl Drop for AppBar {
         match &self.worker {
             // The thread removes the AppBar once its current call returns.
             Some(worker) => worker.update(|pending| pending.remove = true),
-            None => send_remove(self.hwnd),
+            None => send_remove(self.hwnd, self.reserved.is_some()),
         }
     }
 }

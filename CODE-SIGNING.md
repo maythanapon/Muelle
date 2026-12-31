@@ -78,6 +78,15 @@ artifact for 30 days, even if submission fails. Submission needs
 `WINGET_TOKEN` (see above). If the token is missing or expired, add it and
 rerun the same version with *Submit* enabled.
 
+If it fails with "The forked repository could not be synced", the owner of the
+token opens their `winget-pkgs` fork on GitHub, chooses **Sync fork**, and the
+same version is rerun with *Submit* enabled. GitHub also refuses to sync with a
+token when `winget-pkgs` changed its workflows, unless the token has the
+`workflow` scope: add it if this keeps happening.
+
+The package is `CrafterStation.Muelle`. The catalog may be behind the latest
+release; Muelle updates itself after it is installed.
+
 ## Checks that run in CI without credentials
 
 The `ci.yml` workflow runs these on every push:

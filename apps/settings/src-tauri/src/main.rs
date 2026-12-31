@@ -8,7 +8,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod calendar;
+mod desktop_date;
 mod diagnostics;
+mod mascot_gallery;
+mod mascot_maker;
+mod mascot_reference;
 mod navigation;
 mod search;
 mod wallpapers;
@@ -281,6 +285,13 @@ async fn wallpaper_preview(window: tauri::WebviewWindow) -> Option<String> {
 /// A picture as a data URI, which the window may show.
 fn data_uri(image: muelle_shell::icons::IconImage) -> Option<String> {
     use base64::Engine;
+    Some(format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(png(image)?)
+    ))
+}
+
+fn png(image: muelle_shell::icons::IconImage) -> Option<Vec<u8>> {
     let mut rgba = image.bgra;
     for pixel in rgba.as_chunks_mut::<4>().0 {
         // The pixels are premultiplied; PNG keeps straight color and alpha.
@@ -295,15 +306,12 @@ fn data_uri(image: muelle_shell::icons::IconImage) -> Option<String> {
     }
     let mut bytes = Vec::new();
     {
-        let mut encoder = png::Encoder::new(&mut bytes, image.width, image.height);
-        encoder.set_color(png::ColorType::Rgba);
-        encoder.set_depth(png::BitDepth::Eight);
+        let mut encoder = ::png::Encoder::new(&mut bytes, image.width, image.height);
+        encoder.set_color(::png::ColorType::Rgba);
+        encoder.set_depth(::png::BitDepth::Eight);
         encoder.write_header().ok()?.write_image_data(&rgba).ok()?;
     }
-    Some(format!(
-        "data:image/png;base64,{}",
-        base64::engine::general_purpose::STANDARD.encode(bytes)
-    ))
+    Some(bytes)
 }
 
 /// Asks for a picture for the menu bar's icon and keeps a copy of it, whose
@@ -441,7 +449,42 @@ fn show_window(app: &AppHandle, point: Option<(i32, i32)>) {
             let _ = window.show();
             let _ = window.set_focus();
         }
-        Err(error) => eprintln!("muelle-settings: {error}"),
+        Err(error) => {
+            muelle_shell::log::line(&format!("settings: create window: {error}"));
+            if app.get_webview_window("main").is_none() {
+                app.exit(1);
+            }
+        }
+    }
+}
+
+// The single-instance plugin invokes us synchronously inside WM_COPYDATA.
+// Hop off that stack before queueing window creation on the UI thread.
+fn defer_launch(dispatch: impl FnOnce() + Send + 'static) {
+    tauri::async_runtime::spawn(async move { dispatch() });
+}
+
+fn handle_launch(app: &AppHandle, args: &[String]) {
+    let section = search::section_from(args.iter().cloned());
+    let weather = args.iter().any(|arg| arg == navigation::WEATHER_ARG);
+    if weather {
+        app.state::<navigation::Navigation>().request_weather();
+    }
+    let linked = mascot_gallery::linked_from(args.iter().cloned());
+    let shows_mascot = linked.is_some();
+    if let Some(id) = linked {
+        app.state::<mascot_gallery::Linked>().set(id);
+    }
+    show_window(app, navigation::display_point(args));
+    if shows_mascot {
+        let _ = app.emit(mascot_gallery::EVENT, ());
+    }
+    // A window just opened reads the section for itself.
+    if let Some(section) = section {
+        let _ = app.emit("show-section", section);
+    }
+    if weather {
+        let _ = app.emit(navigation::EVENT, ());
     }
 }
 
@@ -458,32 +501,31 @@ fn main() {
     let result = tauri::Builder::default()
         // First, so a second launch exits before doing anything else.
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
-            let section = search::section_from(args.iter().cloned());
-            // The open window checks for updates itself; a background update
-            // started meanwhile has nothing to do.
-            if !args.iter().any(|arg| arg == UPDATE_ARG) {
-                let weather = args.iter().any(|arg| arg == navigation::WEATHER_ARG);
-                if weather {
-                    app.state::<navigation::Navigation>().request_weather();
-                }
-                show_window(app, navigation::display_point(&args));
-                // A window just opened reads the section for itself.
-                if let Some(section) = section {
-                    let _ = app.emit("show-section", section);
-                }
-                if weather {
-                    let _ = app.emit(navigation::EVENT, ());
-                }
+            if args.iter().any(|arg| arg == UPDATE_ARG) {
+                return;
             }
+            let app = app.clone();
+            defer_launch(move || {
+                let dispatch = app.clone();
+                if let Err(error) = dispatch.run_on_main_thread(move || handle_launch(&app, &args))
+                {
+                    muelle_shell::log::line(&format!("settings: dispatch: {error}"));
+                }
+            });
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(PendingUpdate::default())
         .manage(navigation::Navigation::new(
             env::args().any(|arg| arg == navigation::WEATHER_ARG),
         ))
+        .manage(mascot_maker::Making::default())
+        .manage(mascot_gallery::Linked::default())
         .manage(weather::LocationRequest::default())
         .manage(weather_cities::CitySearch::default())
         .setup(move |app| {
+            if let Some(id) = mascot_gallery::linked_from(env::args()) {
+                app.state::<mascot_gallery::Linked>().set(id);
+            }
             if background {
                 tauri::async_runtime::spawn(update_in_background(app.handle().clone()));
             } else {
@@ -508,6 +550,20 @@ fn main() {
             pick_clock_target,
             pick_menu_icon,
             menu_icon_preview,
+            desktop_date::desktop_date_preview,
+            desktop_date::pick_date_font,
+            desktop_date::date_fonts,
+            mascot_maker::mascot_makers,
+            mascot_maker::create_mascot,
+            mascot_maker::cancel_mascot,
+            mascot_maker::read_mascot,
+            mascot_maker::mascot_instructions,
+            mascot_maker::mascot_correction,
+            mascot_gallery::publish_mascot,
+            mascot_gallery::unpublish_mascot,
+            mascot_gallery::published_mascot,
+            mascot_gallery::open_mascot_gallery,
+            mascot_gallery::linked_mascot,
             check_update,
             install_update,
             open_release_notes,
@@ -535,5 +591,26 @@ fn main() {
         .run(tauri::generate_context!());
     if let Err(error) = result {
         eprintln!("muelle-settings: {error}");
+    }
+}
+
+#[cfg(test)]
+mod launch_tests {
+    use super::*;
+    #[test]
+    fn second_launch_dispatch_leaves_the_message_thread()
+    -> Result<(), std::sync::mpsc::RecvTimeoutError> {
+        let caller = std::thread::current().id();
+        let (send, receive) = std::sync::mpsc::channel();
+        for _ in 0..20 {
+            let tx = send.clone();
+            defer_launch(move || {
+                let _ = tx.send(std::thread::current().id());
+            });
+        }
+        for _ in 0..20 {
+            assert_ne!(receive.recv_timeout(Duration::from_secs(5))?, caller);
+        }
+        Ok(())
     }
 }

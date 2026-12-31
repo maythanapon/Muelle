@@ -1,0 +1,331 @@
+---
+import en from "../../../../apps/settings/src/i18n/en.json";
+import {
+  FEATURE_CATALOG,
+  SPOTLIGHT_ROTATE_MS,
+} from "../../../../apps/settings/src/whatsNewCatalog";
+
+interface BadgeItem {
+  id: string;
+  title: string;
+  href: string;
+}
+
+const items: BadgeItem[] = FEATURE_CATALOG.map((entry) => ({
+  id: entry.id,
+  title: entry.heroTitle ?? String(en[entry.titleKey as keyof typeof en] ?? ""),
+  href: entry.href ?? "/changelog",
+})).filter((entry) => entry.title.length > 0);
+
+const first = items[0];
+---
+
+{first && (
+  <div data-h class="flex justify-center">
+    <a
+      href={first.href}
+      class="whats-new-badge group"
+      data-whats-new-badge
+      data-rotate-ms={SPOTLIGHT_ROTATE_MS}
+      data-multi={items.length > 1 ? "true" : undefined}
+    >
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        xmlns:xlink="http://www.w3.org/1999/xlink"
+        aria-hidden="true"
+        role="img"
+        class="iconify iconify--lucide text-accent whats-new-icon"
+        width="14"
+        height="14"
+        viewBox="0 0 24 24"
+      >
+        <g
+          fill="none"
+          stroke="currentColor"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          stroke-width="2"
+        >
+          <path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594zM20 2v4m2-2h-4" />
+          <circle cx="4" cy="20" r="2" />
+        </g>
+      </svg>
+
+      <span class="whats-new-track" aria-live="polite">
+        {items.map((item, idx) => (
+          <span
+            class="whats-new-item"
+            data-whats-new-item
+            data-href={item.href}
+            data-state={idx === 0 ? "active" : "idle"}
+            aria-hidden={idx === 0 ? undefined : "true"}
+          >
+            {item.title}
+          </span>
+        ))}
+      </span>
+
+      <svg
+        class="whats-new-arrow"
+        width="12"
+        height="12"
+        viewBox="0 0 12 12"
+        fill="none"
+        aria-hidden="true"
+      >
+        <path
+          d="M2.75 6h6.5M6.5 3.25 9.25 6 6.5 8.75"
+          stroke="currentColor"
+          stroke-width="1.4"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+      </svg>
+
+      <span class="whats-new-glint" aria-hidden="true" />
+    </a>
+  </div>
+)}
+
+<style>
+  .whats-new-badge {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 13px 6px 11px;
+    border-radius: 9999px;
+    border: 1px solid rgb(255 255 255 / 0.14);
+    background: rgb(14 16 20 / 0.38);
+    color: rgb(242 241 236 / 0.94);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    line-height: 1.2;
+    letter-spacing: -0.01em;
+    text-decoration: none;
+    backdrop-filter: blur(14px) saturate(165%);
+    -webkit-backdrop-filter: blur(14px) saturate(165%);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.14),
+      0 6px 20px rgb(0 0 0 / 0.22);
+    transition:
+      border-color 180ms ease,
+      background-color 180ms ease,
+      box-shadow 200ms ease,
+      transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .whats-new-badge:hover {
+    border-color: rgb(255 255 255 / 0.26);
+    background: rgb(20 23 29 / 0.54);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.22),
+      0 8px 24px rgb(0 0 0 / 0.3);
+    transform: translateY(-1px);
+  }
+
+  .whats-new-badge:focus-visible {
+    outline: 2px solid var(--color-amber);
+    outline-offset: 3px;
+  }
+
+  .whats-new-icon {
+    flex: none;
+    color: var(--color-amber);
+    filter: drop-shadow(0 0 6px rgb(255 181 71 / 0.38));
+    transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .whats-new-badge:hover .whats-new-icon {
+    transform: rotate(10deg) scale(1.06);
+  }
+
+  .whats-new-track {
+    display: grid;
+    align-items: center;
+    overflow: hidden;
+    padding-block: 1px;
+  }
+
+  .whats-new-item {
+    grid-area: 1 / 1;
+    white-space: nowrap;
+    opacity: 0;
+    transform: translateY(9px);
+    filter: blur(3px);
+    pointer-events: none;
+    transition:
+      opacity 420ms cubic-bezier(0.22, 1, 0.36, 1),
+      transform 420ms cubic-bezier(0.22, 1, 0.36, 1),
+      filter 420ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .whats-new-item[data-state="idle"] {
+    transition: none;
+  }
+
+  .whats-new-item[data-state="active"] {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+    pointer-events: auto;
+  }
+
+  .whats-new-item[data-state="exit"] {
+    opacity: 0;
+    transform: translateY(-9px);
+    filter: blur(3px);
+  }
+
+  .whats-new-arrow {
+    flex: none;
+    color: rgb(242 241 236 / 0.56);
+    transition:
+      transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+      color 180ms ease;
+  }
+
+  .whats-new-badge:hover .whats-new-arrow {
+    color: rgb(242 241 236 / 0.94);
+    transform: translateX(2px);
+  }
+
+  .whats-new-glint {
+    position: absolute;
+    top: -12.5px;
+    right: 12px;
+    width: 24px;
+    height: 24px;
+    pointer-events: none;
+    transform: rotate(-20deg);
+    filter: blur(0.4px);
+  }
+
+  .whats-new-glint::before,
+  .whats-new-glint::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    transform-origin: center;
+  }
+
+  .whats-new-glint::before {
+    width: 1px;
+    height: 100%;
+    background: linear-gradient(
+      to bottom,
+      transparent,
+      rgb(255 255 255 / 0.88),
+      transparent
+    );
+  }
+
+  .whats-new-glint::after {
+    width: 100%;
+    height: 1px;
+    background: linear-gradient(
+      to left,
+      transparent,
+      rgb(255 255 255 / 0.88),
+      transparent
+    );
+  }
+
+  .whats-new-badge:hover .whats-new-glint::before,
+  .whats-new-badge:hover .whats-new-glint::after {
+    animation: whats-new-glint-spin 2.4s ease-in-out;
+  }
+
+  @keyframes whats-new-glint-spin {
+    0% {
+      transform: rotate(0deg) scale(1);
+    }
+    50% {
+      transform: rotate(180deg) scale(1.65);
+    }
+    100% {
+      transform: rotate(360deg) scale(1);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .whats-new-badge,
+    .whats-new-icon,
+    .whats-new-item,
+    .whats-new-arrow,
+    .whats-new-glint::before,
+    .whats-new-glint::after {
+      animation: none;
+      transition: none;
+      filter: none;
+      transform: none;
+    }
+  }
+</style>
+
+<script>
+  const badges = document.querySelectorAll<HTMLAnchorElement>(
+    "[data-whats-new-badge]",
+  );
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+  for (const badge of badges) {
+    const items = Array.from(
+      badge.querySelectorAll<HTMLElement>("[data-whats-new-item]"),
+    );
+    if (items.length <= 1 || reducedMotion.matches) continue;
+
+    const intervalMs = Math.max(2500, Number(badge.dataset.rotateMs) || 5500);
+    let current = 0;
+    let paused = false;
+    let timer: number | undefined;
+
+    const step = () => {
+      if (paused || document.hidden) {
+        schedule();
+        return;
+      }
+      const prev = items[current];
+      const nextIndex = (current + 1) % items.length;
+      const next = items[nextIndex];
+
+      prev.dataset.state = "exit";
+      prev.setAttribute("aria-hidden", "true");
+
+      // Prepare entering item from below before activating.
+      next.dataset.state = "idle";
+      void next.offsetWidth;
+      next.dataset.state = "active";
+      next.removeAttribute("aria-hidden");
+
+      const nextHref = next.dataset.href;
+      if (nextHref) badge.setAttribute("href", nextHref);
+
+      current = nextIndex;
+      schedule();
+    };
+
+    const schedule = () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      timer = window.setTimeout(step, intervalMs);
+    };
+
+    const pause = () => {
+      paused = true;
+    };
+    const resume = () => {
+      paused = false;
+    };
+
+    badge.addEventListener("mouseenter", pause);
+    badge.addEventListener("mouseleave", resume);
+    badge.addEventListener("focusin", pause);
+    badge.addEventListener("focusout", resume);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) schedule();
+    });
+
+    schedule();
+  }
+</script>

@@ -178,6 +178,24 @@ pub(super) fn dismiss(panel: HWND) -> bool {
     )
 }
 
+/// Closes the Windows panel in front, if any, for one of ours that opens
+/// without taking the focus: Windows would keep its own open, and over it.
+/// What was in front under the panel gets the focus back.
+pub fn dismiss_open_panel() {
+    let Some(panel) = foreground() else {
+        return;
+    };
+    let panel = panel.0 as isize;
+    if let Err(error) = thread::Builder::new()
+        .name("muelle-dismiss-panel".into())
+        .spawn(move || {
+            let _ = dismiss(HWND(panel as *mut _));
+        })
+    {
+        crate::log::line(&format!("cerrar panel de Windows: {error}"));
+    }
+}
+
 fn dismiss_with(
     panel: HWND,
     current: impl Fn() -> HWND,

@@ -125,6 +125,8 @@ pub enum MascotCharacter {
     Capybara,
     Mochi,
     Girl,
+    /// The user's own (`Config::mascot_design`); Santa while there is none.
+    Custom,
     /// Santa. Also what an unknown value from a newer version reads
     /// as (serde needs the fallback variant last).
     #[default]
@@ -150,6 +152,13 @@ pub enum GenieSpeed {
 pub enum DockWidget {
     Weather,
     Clock,
+    Media,
+    Status,
+    Usage,
+    Monitor,
+    Shelf,
+    Quote,
+    Accessories,
     /// A card from a newer version; ignored.
     #[serde(other)]
     Unknown,
@@ -157,7 +166,17 @@ pub enum DockWidget {
 
 impl DockWidget {
     /// Every card, in the order they first appear.
-    pub const ALL: [Self; 2] = [Self::Clock, Self::Weather];
+    pub const ALL: [Self; 9] = [
+        Self::Clock,
+        Self::Weather,
+        Self::Media,
+        Self::Usage,
+        Self::Monitor,
+        Self::Shelf,
+        Self::Quote,
+        Self::Accessories,
+        Self::Status,
+    ];
 }
 
 /// Which apps open their window previews while hovered. A click on an app

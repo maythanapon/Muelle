@@ -316,6 +316,7 @@ struct Formats {
     aside: IDWriteTextFormat,
     glyph: IDWriteTextFormat,
     /// Names under the launcher's icons.
+    small_glyph: IDWriteTextFormat,
     label: IDWriteTextFormat,
     /// The launcher's section titles.
     section: IDWriteTextFormat,
@@ -376,6 +377,7 @@ impl Renderer {
                 detail: text(w!("Segoe UI"), 11.5, DWRITE_FONT_WEIGHT_NORMAL)?,
                 aside: text(w!("Segoe UI"), 11.5, DWRITE_FONT_WEIGHT_NORMAL)?,
                 glyph: text(icon_font(), 20.0, DWRITE_FONT_WEIGHT_NORMAL)?,
+                small_glyph: text(icon_font(), 16.0, DWRITE_FONT_WEIGHT_NORMAL)?,
                 label: text(w!("Segoe UI"), 13.0, DWRITE_FONT_WEIGHT_NORMAL)?,
                 section: text(w!("Segoe UI"), 14.0, DWRITE_FONT_WEIGHT_SEMI_BOLD)?,
                 search_glyph: text(icon_font(), 22.0, DWRITE_FONT_WEIGHT_NORMAL)?,
@@ -396,6 +398,9 @@ impl Renderer {
                 .SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
             formats
                 .glyph
+                .SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+            formats
+                .small_glyph
                 .SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
             formats
                 .search_glyph
@@ -1279,7 +1284,7 @@ mod tests {
         Ok(())
     }
 
-    fn sample_look(glass: Glass) -> Look {
+    pub(super) fn sample_look(glass: Glass) -> Look {
         Look {
             width: 640.0,
             compact: false,

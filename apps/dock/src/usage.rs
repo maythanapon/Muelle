@@ -13,6 +13,7 @@ mod desktop;
 mod gemini;
 mod monitor;
 mod opencode;
+mod process;
 mod zai;
 
 #[cfg(test)]
@@ -50,6 +51,10 @@ pub struct Window {
 }
 
 impl Window {
+    fn has_reset(&self, now: DateTime<Utc>) -> bool {
+        self.resets_at.is_some_and(|at| at <= now)
+    }
+
     pub fn title(&self) -> String {
         if let Some(label) = &self.label {
             label.clone()
@@ -75,6 +80,9 @@ pub struct ProviderUsage {
     pub state: State,
     pub windows: Vec<Window>,
     pub fetched_at: Option<SystemTime>,
+    /// Gemini CLI and Antigravity share a slot but have different quotas and cadences.
+    #[serde(default)]
+    pub(crate) antigravity: bool,
     /// Present only for a verified, passive Desktop observation; never a token.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) local_account: Option<LocalAccount>,
@@ -86,6 +94,7 @@ impl Default for ProviderUsage {
             state: State::Loading,
             windows: Vec::new(),
             fetched_at: None,
+            antigravity: false,
             local_account: None,
         }
     }
@@ -93,30 +102,52 @@ impl Default for ProviderUsage {
 
 impl ProviderUsage {
     pub fn compact_text(&self) -> String {
-        if let Some(window) = self.main_window() {
-            format!("{}%", window.used_percent)
-        } else {
-            "—".to_owned()
-        }
+        self.bar_text(false)
     }
 
     /// What the menu bar says: the current limit and, if asked, the weekly one.
     pub fn bar_text(&self, weekly: bool) -> String {
-        let text = self.compact_text();
-        let week = self
-            .main_window()
-            .filter(|_| weekly)
-            .and_then(|_| self.windows.iter().skip(1).find(|w| w.minutes == 10_080));
-        match week {
-            Some(week) => format!("{text} · {}%", week.used_percent),
-            None => text,
+        let mut windows = self.windows_at(Utc::now());
+        let Some(main) = windows.next() else {
+            return "—".to_owned();
+        };
+        if weekly && let Some(week) = windows.find(|window| window.minutes == 10_080) {
+            format!("{}% · {}%", main.used_percent, week.used_percent)
+        } else {
+            format!("{}%", main.used_percent)
         }
     }
 
     pub fn main_window(&self) -> Option<&Window> {
+        self.windows_at(Utc::now()).next()
+    }
+
+    /// A view can outlive its snapshot. Once the main window resets, never
+    /// promote a secondary limit into its place.
+    pub fn windows_at(&self, now: DateTime<Utc>) -> impl Iterator<Item = &Window> {
+        let current = !self.local_expired(now.into()) && !self.main_window_reset(now);
+        self.windows
+            .iter()
+            .filter(move |window| current && !window.has_reset(now))
+    }
+
+    fn main_window_reset(&self, now: DateTime<Utc>) -> bool {
         self.windows
             .first()
-            .filter(|_| !self.local_expired(SystemTime::now()))
+            .is_some_and(|window| window.has_reset(now))
+    }
+
+    pub fn is_stale(&self) -> bool {
+        let interval = if self.antigravity {
+            monitor::ANTIGRAVITY_REFRESH_INTERVAL
+        } else {
+            monitor::REFRESH_INTERVAL
+        };
+        self.state == State::Unavailable
+            || (self.local_account.is_none()
+                && self
+                    .age_minutes()
+                    .is_some_and(|minutes| minutes > interval.as_secs() / 60))
     }
 
     fn local_expired(&self, now: SystemTime) -> bool {
@@ -145,6 +176,21 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    fn expire_resets(&mut self) {
+        let now = Utc::now();
+        for usage in &mut self.providers {
+            if usage.main_window_reset(now) {
+                usage.windows.clear();
+                if usage.state == State::Ready {
+                    usage.state = State::Loading;
+                }
+                usage.fetched_at = None;
+            } else {
+                usage.windows.retain(|window| !window.has_reset(now));
+            }
+        }
+    }
+
     pub fn get(&self, provider: Provider) -> &ProviderUsage {
         &self.providers[provider as usize]
     }
@@ -190,7 +236,7 @@ impl Provider {
     }
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActiveProviders(pub [bool; Provider::COUNT]);
 
 impl ActiveProviders {
@@ -257,7 +303,7 @@ fn ready(windows: Vec<Window>) -> ProviderUsage {
         state: State::Ready,
         windows,
         fetched_at: Some(SystemTime::now()),
-        local_account: None,
+        ..Default::default()
     }
 }
 

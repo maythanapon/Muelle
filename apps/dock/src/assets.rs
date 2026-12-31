@@ -54,14 +54,16 @@ pub struct Visuals {
     replaced: HashMap<String, &'static IconImage>,
     generations: HashMap<String, u64>,
     generation: u64,
+    light_theme: bool,
     window: Arc<AtomicIsize>,
 }
 
 impl Visuals {
     pub fn new(window: HWND, message: u32) -> Result<Self> {
-        Self::start(
+        Self::start_with_theme(
             window,
             message,
+            muelle_shell::system::uses_light_theme(),
             |id, variant| IconCache::default().stored(id, variant, ICON_SIZE),
             |id, variant| {
                 IconCache::default()
@@ -72,11 +74,22 @@ impl Visuals {
         )
     }
 
-    /// `stored` gives what was saved last time without asking the shell;
-    /// `load` the checked visual, from the shell when the saved one is stale.
+    #[cfg(test)]
     fn start(
         window: HWND,
         message: u32,
+        stored: impl Fn(&str, &str) -> Option<AppVisual> + Send + Sync + 'static,
+        load: impl Fn(&str, &str) -> Option<AppVisual> + Send + Sync + 'static,
+    ) -> Result<Self> {
+        Self::start_with_theme(window, message, false, stored, load)
+    }
+
+    /// `stored` gives what was saved last time without asking the shell;
+    /// `load` the checked visual, from the shell when the saved one is stale.
+    fn start_with_theme(
+        window: HWND,
+        message: u32,
+        light_theme: bool,
         stored: impl Fn(&str, &str) -> Option<AppVisual> + Send + Sync + 'static,
         load: impl Fn(&str, &str) -> Option<AppVisual> + Send + Sync + 'static,
     ) -> Result<Self> {
@@ -181,6 +194,7 @@ impl Visuals {
             replaced: HashMap::new(),
             generations: HashMap::new(),
             generation: 0,
+            light_theme,
             window,
         })
     }
@@ -285,6 +299,34 @@ impl Visuals {
         self.generations.insert(id.to_owned(), self.generation);
         // Retain the previous pixels until replacement. An unchanged native
         // profile check must not rebuild the Dock or upload the same avatar.
+    }
+
+    /// Reloads packaged (`shell:AppsFolder\...`) icons when Windows flips
+    /// between light and dark mode (#476), keeping previous pixels visible
+    /// until the new theme's icons arrive.
+    pub fn sync_system_theme(&mut self, light_theme: bool) {
+        if self.light_theme == light_theme {
+            return;
+        }
+        self.light_theme = light_theme;
+        let mut themed: Vec<(String, &'static str)> = self
+            .ready
+            .keys()
+            .chain(self.pending.iter())
+            .filter(|request| request.id.starts_with(muelle_shell::tracker::APPS_FOLDER))
+            .map(|request| (request.id.clone(), request.variant))
+            .collect();
+        themed.sort_unstable();
+        themed.dedup();
+        let mut seen = HashSet::new();
+        for (id, _) in &themed {
+            if seen.insert(id.clone()) {
+                self.invalidate(id);
+            }
+        }
+        for (id, variant) in themed {
+            let _ = self.get(&id, variant);
+        }
     }
 
     pub fn avatar(&self, id: &str) -> Option<Rc<muelle_shell::icons::IconImage>> {
@@ -737,6 +779,92 @@ mod tests {
         );
         visuals.replace_icon("explorer", None);
         assert_eq!(load(&mut visuals), own);
+        Ok(())
+    }
+
+    #[test]
+    fn system_theme_flip_reloads_packaged_icons_only() -> Result<()> {
+        use std::sync::atomic::{AtomicBool, AtomicUsize};
+
+        let light = Arc::new(AtomicBool::new(false));
+        let desktop_loads = Arc::new(AtomicUsize::new(0));
+        let light_for_load = Arc::clone(&light);
+        let desktop_for_load = Arc::clone(&desktop_loads);
+        let packaged_id = "shell:AppsFolder\\Example.App_12345!App";
+        let desktop_id = r"C:\Apps\tool.exe";
+
+        let mut visuals = Visuals::start_with_theme(
+            HWND::default(),
+            0,
+            false,
+            |_, _| None,
+            move |id, _| {
+                let shade = if id.starts_with(muelle_shell::tracker::APPS_FOLDER) {
+                    if light_for_load.load(Ordering::Acquire) {
+                        250
+                    } else {
+                        20
+                    }
+                } else {
+                    desktop_for_load.fetch_add(1, Ordering::AcqRel);
+                    128
+                };
+                Some(AppVisual {
+                    name: id.to_owned(),
+                    icon: muelle_shell::icons::IconImage {
+                        width: 1,
+                        height: 1,
+                        bgra: vec![shade, shade, shade, 255],
+                    },
+                    unbadged: None,
+                    avatar: None,
+                })
+            },
+        )?;
+
+        visuals.get(packaged_id, "");
+        visuals.get(desktop_id, "");
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !visuals.pending.is_empty() && Instant::now() < deadline {
+            visuals.collect();
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(
+            visuals
+                .peek(packaged_id, "")
+                .map(|visual| visual.icon.bgra[0]),
+            Some(20)
+        );
+        assert_eq!(desktop_loads.load(Ordering::Acquire), 1);
+
+        // Same theme is a no-op.
+        visuals.sync_system_theme(false);
+        assert!(visuals.pending.is_empty());
+
+        // Switching to light mode reloads packaged icons while keeping the
+        // old pixels visible until the replacement arrives, and leaves
+        // classic desktop executables alone.
+        light.store(true, Ordering::Release);
+        visuals.sync_system_theme(true);
+        assert!(
+            visuals.peek(packaged_id, "").is_some(),
+            "previous icon stays visible while reloading"
+        );
+        let mut changed = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !visuals.pending.is_empty() && Instant::now() < deadline {
+            changed.extend(visuals.collect());
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert!(visuals.pending.is_empty());
+        assert_eq!(changed, vec![packaged_id.to_owned()]);
+        assert_eq!(
+            visuals
+                .peek(packaged_id, "")
+                .map(|visual| visual.icon.bgra[0]),
+            Some(250)
+        );
+        assert_eq!(desktop_loads.load(Ordering::Acquire), 1);
         Ok(())
     }
 

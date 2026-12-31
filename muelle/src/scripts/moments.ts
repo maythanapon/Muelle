@@ -61,7 +61,9 @@ export function initMoments(root: HTMLElement) {
   const setPower = (state?: "charging" | "saver") => {
     if (state) power.dataset.state = state;
     else delete power.dataset.state;
-    if (powerLabel) powerLabel.textContent = state === "charging" ? "Charging" : state === "saver" ? "Energy saver" : "";
+    if (powerLabel)
+      powerLabel.textContent =
+        state === "charging" ? "Charging" : state === "saver" ? "Energy saver" : "";
   };
 
   const select = (index: number) => {
@@ -115,7 +117,10 @@ export function initMoments(root: HTMLElement) {
     if (id !== run) return;
     if (moment.battery) setPower();
     if (auto && visible) {
-      timer = window.setTimeout(() => void playMoment((current + 1) % crabMoments.length), PAUSE_MS);
+      timer = window.setTimeout(
+        () => void playMoment((current + 1) % crabMoments.length),
+        PAUSE_MS,
+      );
     }
   };
 

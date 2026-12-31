@@ -17,9 +17,21 @@ if (!appVersion) throw new Error("Missing stable workspace.package.version in Ca
 // change with each release (version, size), so they follow Cargo.toml as well.
 /** @type {Record<string, string[]>} */
 const pageSources = {
-  "/": ["src/pages/index.astro", "src/components/sections", "src/components/showcase", "src/data", "../Cargo.toml"],
-  "/download": ["src/pages/download.astro", "src/components/showcase/Download.astro", "../Cargo.toml"],
+  "/": [
+    "src/pages/index.astro",
+    "src/components/sections",
+    "src/components/showcase",
+    "src/data",
+    "../apps/settings/src/whatsNewCatalog.ts",
+    "../Cargo.toml",
+  ],
+  "/download": [
+    "src/pages/download.astro",
+    "src/components/showcase/Download.astro",
+    "../Cargo.toml",
+  ],
   "/changelog": ["src/pages/changelog.astro", "../CHANGELOG.md"],
+  "/mascots": ["src/pages/mascots.astro", "src/scripts/mascots.ts"],
   "/privacy": ["src/pages/privacy.astro", "src/data/policies.ts"],
   "/code-signing-policy": ["src/pages/code-signing-policy.astro", "src/data/policies.ts"],
 };
@@ -27,7 +39,9 @@ const pageSources = {
 function lastModified(path) {
   const sources = pageSources[path] ?? [`src/pages${path}.astro`];
   try {
-    const date = execFileSync("git", ["log", "-1", "--format=%cI", "--", ...sources], { encoding: "utf8" }).trim();
+    const date = execFileSync("git", ["log", "-1", "--format=%cI", "--", ...sources], {
+      encoding: "utf8",
+    }).trim();
     return date || undefined;
   } catch {
     // No git (an archive build): leave lastmod out rather than guess.
@@ -49,7 +63,15 @@ export default defineConfig({
         if (path === "/") {
           item.changefreq = ChangeFreqEnum.WEEKLY;
           item.priority = 1.0;
-        } else if (["/compare", "/features", "/download", "/make-windows-11-look-like-mac"].includes(path)) {
+        } else if (
+          [
+            "/compare",
+            "/features",
+            "/mascots",
+            "/download",
+            "/make-windows-11-look-like-mac",
+          ].includes(path)
+        ) {
           item.changefreq = ChangeFreqEnum.WEEKLY;
           item.priority = 0.9;
         } else if (path === "/changelog") {
@@ -69,7 +91,15 @@ export default defineConfig({
   vite: {
     plugins: [tailwindcss()],
     define: { "import.meta.env.PUBLIC_APP_VERSION": JSON.stringify(appVersion) },
-    server: { fs: { allow: [".", "../apps/settings"] } },
+    server: {
+      fs: { allow: [".", "../apps/settings", "../assets/postcards"] },
+      proxy: {
+        "/api": {
+          target: "https://muelle.crafter.run",
+          changeOrigin: true,
+        },
+      },
+    },
   },
   fonts: [
     {

@@ -11,11 +11,15 @@ use muelle_calendar::{
 };
 use std::{
     collections::BTreeMap,
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration as Wait, Instant},
 };
 
 /// How long a reminder stays.
 const REMINDER_SHOWN: Wait = Wait::from_secs(10);
+
+/// Set by a copy of the bar whose user is done with the reminder.
+static REMINDER_ENDED: AtomicBool = AtomicBool::new(false);
 
 /// The first event that has not started, as the bar tells it.
 #[derive(Clone, Debug, PartialEq)]
@@ -31,12 +35,13 @@ pub(super) struct NextEvent {
 
 /// An event about to start.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct Reminder {
+pub(crate) struct Reminder {
     pub title: String,
     /// "in 10 min · 14:00".
     pub when: String,
     pub color: (u8, u8, u8),
     pub day: NaiveDate,
+    pub start: DateTime<Utc>,
 }
 
 /// "14:00" today, "Sat 14:00" in the next six days, "3 Jan" further off;
@@ -125,8 +130,8 @@ impl MenuBar {
 
     /// Reminds of the events starting within `lead` minutes and not in
     /// `reminded`, and adds them to it. Waits while the bar is out of sight
-    /// (a full-screen app) or another reminder is up. Returns whether
-    /// `reminded` changed.
+    /// (a full-screen app) or another reminder is up; with a popup open, the
+    /// reminder shows once it closes. Returns whether `reminded` changed.
     pub fn remind(
         &mut self,
         gfx: &Gfx,
@@ -176,23 +181,41 @@ impl MenuBar {
             when,
             color: self.event_color(event),
             day: wall.date(),
+            start,
         });
         self.reminder_until = None;
+        REMINDER_ENDED.store(false, Ordering::Relaxed);
         self.claude_changed(gfx)?;
         Ok(true)
     }
 
     /// The reminder to show now, whose ten seconds start with it; it is
-    /// dropped when they pass or the bar goes out of sight.
+    /// dropped when they pass, the bar goes out of sight, or the event starts
+    /// before a popup made room for it.
     pub(super) fn live_reminder(&mut self) -> Option<Reminder> {
-        self.reminder.as_ref()?;
+        let start = self.reminder.as_ref()?.start;
+        if self.reminder_until.is_none() && Utc::now() >= start {
+            self.drop_reminder();
+            return None;
+        }
         let until = *self
             .reminder_until
             .get_or_insert_with(|| Instant::now() + REMINDER_SHOWN);
-        if !self.visible || Instant::now() >= until {
+        let ended = REMINDER_ENDED.swap(false, Ordering::Relaxed);
+        if ended || !self.visible || Instant::now() >= until {
             self.drop_reminder();
         }
         self.reminder.clone()
+    }
+
+    /// The user is done with the reminder on this bar. On a copy, the primary
+    /// bar, which holds it, drops it when it next looks at the notices.
+    pub(super) fn end_reminder(&mut self) {
+        if self.mirror.is_some() {
+            REMINDER_ENDED.store(true, Ordering::Relaxed);
+        } else {
+            self.drop_reminder();
+        }
     }
 
     pub(super) fn drop_reminder(&mut self) {

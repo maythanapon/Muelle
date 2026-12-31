@@ -2,9 +2,10 @@
 use super::{
     Character, Gfx,
     art::{Face, cells, shrink, workout_image},
-    sprite,
+    custom, sprite,
 };
 use anyhow::Result;
+use muelle_config::MascotDesign;
 use std::time::Duration;
 use windows::{
     Foundation::TimeSpan,
@@ -40,6 +41,30 @@ pub(crate) struct Rig {
     pub high: f32,
     pub bar_size: (f32, f32),
     pub thickness: f32,
+}
+
+/// Center, shoulders, grips, the bar's lowest and highest rows, its width, its
+/// plates' and the arms' thickness.
+type Landmarks = (f32, [(f32, f32); 2], [f32; 2], f32, f32, f32, f32, f32);
+
+/// The user's own mascot holds the bar between its chin and its feet, as the
+/// cat and the fox do.
+fn landmarks(design: &MascotDesign) -> Landmarks {
+    let low = design.rows() as f32 - 2.7;
+    let chin = design.mouth_row() as f32 + 3.0;
+    let high = (low - 3.4).max((chin + 1.5).min(low - 0.9));
+    let shoulder = high - 1.8;
+    let left = (design.edge(shoulder as usize) as f32 + 2.0).clamp(4.0, 7.0);
+    (
+        11.5,
+        [(left, shoulder), (23.0 - left, shoulder)],
+        [7.0, 16.0],
+        low,
+        high,
+        29.0,
+        4.5,
+        0.9,
+    )
 }
 
 impl Rig {
@@ -107,6 +132,10 @@ impl Rig {
                 4.0,
                 0.85,
             ),
+            Character::Custom => match custom::with(landmarks) {
+                Some(landmarks) => landmarks,
+                None => return Self::new(Character::Santa, size, room),
+            },
             Character::Santa => (
                 12.0,
                 [(6.0, 23.0), (18.0, 23.0)],
@@ -217,6 +246,10 @@ pub(crate) fn hand_color(character: Character) -> Color {
         Character::Mochi => (246, 245, 252),
         Character::Girl => (255, 228, 210),
         Character::Santa => (255, 182, 122),
+        Character::Custom => match custom::with(MascotDesign::hand) {
+            Some([r, g, b]) => (r, g, b),
+            None => return hand_color(Character::Santa),
+        },
     };
     Color {
         A: 255,

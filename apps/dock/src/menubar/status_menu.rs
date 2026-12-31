@@ -15,6 +15,8 @@ pub enum StatusMenu {
     Power,
     /// A scheduled shutdown: when, and cancelling it.
     Shutdown,
+    /// The user's phrases.
+    Quotes,
 }
 
 impl MenuBar {
@@ -32,6 +34,7 @@ impl MenuBar {
                     Action::Sound => StatusMenu::Sound,
                     Action::Power => StatusMenu::Power,
                     Action::Shutdown => StatusMenu::Shutdown,
+                    Action::Quote => StatusMenu::Quotes,
                     _ => return None,
                 };
                 Some((

@@ -59,9 +59,11 @@ Unlike legacy docks or closed-source paid tools, Muelle is written from scratch 
 
 ### Folder Stacks, Weather, Clock & Mascots
 - Pin any folder to the Dock and open it as a fan/grid/list stack with drag-and-drop support.
-- Optional Dock weather pill (Open-Meteo with MET Norway fallback) and Dock clock widget.
+- Eight optional live Dock cards, with or without the menu bar: clock, weather (Open-Meteo with MET Norway fallback), media player, AI usage, system monitor, system status, file shelf, and your own phrases. Drag to reorder them.
 - Optional event-driven pixel-art desktop mascots (Santa, Crab, Cat, Fox, Capybara, Mochi, Girl) that react to power events and AI quota resets.
-- Settings UI available in 8+ languages.
+- Daily postcard: once a day the mascot brings one from a trip, kept in an album.
+- Focus sessions of 25 or 50 minutes, with a break after them.
+- Settings UI available in 15 languages.
 
 ## 4. Comparison: Muelle vs Other macOS Docks for Windows
 
@@ -82,7 +84,7 @@ Unlike legacy docks or closed-source paid tools, Muelle is written from scratch 
 
 ## 5. How to Install Muelle on Windows 11 or Windows 10
 
-1. Download `Muelle-Setup.exe` (~2.4 MB) from https://github.com/crafter-station/Muelle/releases/latest/download/Muelle-Setup.exe. Muelle is not in the winget catalog yet, so download the installer directly.
+1. Download `Muelle-Setup.exe` (~2.4 MB) from https://github.com/crafter-station/Muelle/releases/latest/download/Muelle-Setup.exe. Or run `winget install CrafterStation.Muelle` in a terminal and skip step 2; the catalog can be a few versions behind, and Muelle then updates itself.
 2. Run `Muelle-Setup.exe`. It installs per-user with no wizard and no administrator privileges required. (If Windows SmartScreen appears for a newly published build, click **More info → Run anyway**; see https://muelle.crafter.run/code-signing-policy for SignPath details.)
 3. Muelle starts immediately, replaces the taskbar with the glass Dock, and registers itself to start with Windows. Right-click the Dock and choose **Settings** to customize size, themes, auto-hide, menu bar, and search.
 

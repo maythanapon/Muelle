@@ -12,6 +12,10 @@
 //! calls shows nowhere; the property goes back to Explorer when the dock
 //! stops, and the watchdog gives it back if the dock dies.
 //!
+//! While a [`crate::tray_feed::Feed`] stands before Explorer's taskbar, apps
+//! find that window instead, so it carries the same property. Without it their
+//! `ITaskbarList` fails: no badges, and WinUI apps crash as they start (#442).
+//!
 //! An app reads the property when it creates its `ITaskbarList`: apps
 //! started after the dock reach it, one already running may keep talking to
 //! Explorer until it is restarted.
@@ -20,7 +24,7 @@ use windows::{
     Win32::{
         Foundation::{HANDLE, HWND, LPARAM},
         UI::WindowsAndMessaging::{
-            EnumChildWindows, FindWindowW, GetClassNameW, GetPropW, IsWindow, SetPropW, WM_USER,
+            EnumChildWindows, GetClassNameW, GetPropW, IsWindow, RemovePropW, SetPropW, WM_USER,
         },
     },
     core::{BOOL, PCWSTR, w},
@@ -100,8 +104,7 @@ impl Progress {
 }
 
 fn tray() -> Option<HWND> {
-    // SAFETY: Read-only lookup with a static class name.
-    unsafe { FindWindowW(w!("Shell_TrayWnd"), None) }.ok()
+    crate::tray_feed::taskbar()
 }
 
 /// Explorer's task band, where the property points when nobody took it.
@@ -137,8 +140,35 @@ pub fn claim(window: HWND) -> bool {
     if explorer_band(tray).is_none() {
         return false;
     }
+    point(tray, window)
+}
+
+/// Points Explorer's taskbar, and whatever stands before it, at `band`.
+fn point(tray: HWND, band: HWND) -> bool {
     // SAFETY: A property on Explorer's window, holding a window handle.
-    unsafe { SetPropW(tray, PROPERTY, Some(HANDLE(window.0))) }.is_ok()
+    let done = unsafe { SetPropW(tray, PROPERTY, Some(HANDLE(band.0))) }.is_ok();
+    crate::tray_feed::feeds().into_iter().for_each(mirror);
+    done
+}
+
+/// Gives `feed` the property of Explorer's taskbar, if it differs.
+pub(crate) fn mirror(feed: HWND) {
+    let Some(tray) = tray() else {
+        return;
+    };
+    // SAFETY: Properties holding window handles; the feed's window is ours.
+    unsafe {
+        let band = GetPropW(tray, PROPERTY);
+        if !band.is_invalid() && GetPropW(feed, PROPERTY) != band {
+            let _ = SetPropW(feed, PROPERTY, Some(band));
+        }
+    }
+}
+
+/// Windows asks for a window's properties to be removed before it goes.
+pub(crate) fn unmirror(feed: HWND) {
+    // SAFETY: Our own window.
+    let _ = unsafe { RemovePropW(feed, PROPERTY) };
 }
 
 /// Gives the property back to Explorer if `window` still holds it.
@@ -177,8 +207,7 @@ pub fn restore_after_exit() {
 
 fn give_back(tray: HWND) {
     if let Some(band) = explorer_band(tray) {
-        // SAFETY: Explorer's own task band, as Windows set it.
-        let _ = unsafe { SetPropW(tray, PROPERTY, Some(HANDLE(band.0))) };
+        point(tray, band);
     }
 }
 

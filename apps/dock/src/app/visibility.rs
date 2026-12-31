@@ -140,6 +140,13 @@ impl App {
             && (self.mascot.is_some()
                 || self.weather_holds_open()
                 || self.clock_holds_open()
+                || self.dock_media_holds_open()
+                || self.dock_usage_holds_open()
+                || self.dock_monitor_holds_open()
+                || self.dock_shelf_holds_open()
+                || self.dock_quote.hovering
+                || self.dock_accessories.hovering
+                || self.dock_status_holds_open()
                 || self.menu_open
                 || self.start_open
                 || self.press.is_some()
@@ -196,6 +203,7 @@ impl App {
         let held = self.held_surface();
         // Its open previews hold it too: they hang from one of its icons.
         let previewing = self.preview_dock();
+        let (popup_open, popup_screen) = (self.card_popup_open(), self.popup_screen);
         let omega = self.config.dock_auto_hide_speed.omega();
         let mut changed = false;
         for mirror in &mut self.dock_mirrors {
@@ -220,7 +228,9 @@ impl App {
                 smart_hide,
                 covered,
                 mirror.hovering
+                    || mirror.card_hover
                     || menus
+                    || (popup_open && popup_screen == Some(mirror.screen))
                     || [held, previewing].contains(&Some(Surface::Mirror(mirror.input))),
             );
             mirror.slide.omega = omega;
@@ -703,6 +713,29 @@ impl App {
         Ok(())
     }
 
+    /// Desktop icons stay clear of an Intelligent menu bar and Dock, which show
+    /// over the desktop without reserving their strips.
+    pub(super) fn sync_desktop_icons(&self) {
+        // Never from tests: it moves the icons of the real desktop.
+        if cfg!(test) {
+            return;
+        }
+        let mut strips = self
+            .menubar
+            .as_ref()
+            .map_or_else(Vec::new, MenuBar::open_strips);
+        if self.config.smart_hide && !self.config.auto_hide {
+            let mirrors = self.dock_mirrors.iter().map(|mirror| &mirror.stage);
+            strips.extend(
+                std::iter::once(&self.stage)
+                    .chain(mirrors)
+                    .flatten()
+                    .map(super::Stage::strip),
+            );
+        }
+        muelle_shell::desktop_icons::keep_clear(strips);
+    }
+
     pub(super) fn update_fullscreen(&mut self) -> Result<()> {
         if self.flush_display_apps() {
             self.refresh()?;
@@ -791,6 +824,7 @@ impl App {
         if bar_returned {
             self.calendar_remind();
         }
+        self.sync_desktop_icons();
         // Windows sometimes omits the shell event when a full-screen app
         // closes or switches desktops. Poll only while our UI is hidden.
         // A game left full screen behind another display's work sends no

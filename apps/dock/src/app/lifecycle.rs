@@ -61,13 +61,14 @@ use super::{
     FOREGROUND_HOOK, GUARD_READY_WAIT, HOVER_OMEGA, LAST_FRONT, LATE_STARTUP_DELAY_MS,
     LATE_STARTUP_TIMER, LAUNCH_BOUNCE_LIMIT, LOCATION_HOOK, MAIN_WINDOW, MAX_SNAPSHOTS,
     MENU_BAR_START, MINIMIZE_HOOK, MOVESIZE_HOOK, Outside, PINS_CHANGED, PreviewOrder, SHELL_HOOK,
-    SHOW_HOOK, STARTUP_CHECKED, SYNC_DELAY_MS, SYNC_TIMER, TASKBAR_CREATED, TASKBAR_DELAY_MS,
-    TASKBAR_MAX_ATTEMPTS, TASKBAR_PREFS_CHANGED, TASKBAR_TAKEN, TASKBAR_TIMER, UPDATE_AFTER_START,
-    UPDATE_EVERY, UPDATE_RETRY, UPDATE_TIMER, VISUAL_WINDOW_CLASS, WINDOW_CLASS,
+    SHOW_HOOK, STRIP_HELD, STRIP_MAX_REPAIRS, SYNC_DELAY_MS, SYNC_TIMER, TASKBAR_CREATED,
+    TASKBAR_DELAY_MS, TASKBAR_MAX_ATTEMPTS, TASKBAR_PREFS_CHANGED, TASKBAR_TAKEN, TASKBAR_TIMER,
+    UPDATE_AFTER_START, UPDATE_EVERY, UPDATE_RETRY, UPDATE_TIMER, VISUAL_WINDOW_CLASS,
+    WINDOW_CLASS,
     events::{on_win_event, wndproc},
     feedback::query_bin_in_background,
     millis,
-    preferences::{check_startup_apps, load_settings},
+    preferences::load_settings,
     with_app, with_app_then,
 };
 
@@ -585,6 +586,7 @@ pub fn run() -> Result<()> {
         };
         lap("config loaded");
         strings::set_language(config.language);
+        crate::mascot::custom::set(config.mascot_design.as_ref());
         crate::appearance::set(config.appearance);
         crate::appearance::set_menu_bar(config.menu_bar_appearance);
         lap("roster_from done");
@@ -631,9 +633,13 @@ pub fn run() -> Result<()> {
             taskbar_retry: false,
             taskbar_attempts: 0,
             taskbar_repaired: None,
+            strip_repairs: 0,
             edge_free: false,
             fullscreen: false,
             behind_lock_screen: false,
+            bar_behind_lock_screen: false,
+            bar_win10_recovered: false,
+            desktop_date: None,
             smart_hidden: false,
             peek_until: None,
             moving_since: None,
@@ -647,13 +653,16 @@ pub fn run() -> Result<()> {
             icons: probe_icons,
             downloads: probe_dl,
             bin_full: false,
-            _bin_watch: probe_bin,
+            bin_watch: probe_bin,
             _saver_watch: probe_saver,
+            app_watches: super::pin_sync::watch_installs(input.0 as isize),
             pin_watch: probe_pin,
             badge_watch: probe_badge,
             attention: Attention::default(),
             attention_enabled: probe_att,
             app_badges: None,
+            tray_apps: None,
+            quiet: None,
             badge_counts: HashMap::new(),
             assets: HashMap::new(),
             assets_for: None,
@@ -695,6 +704,7 @@ pub fn run() -> Result<()> {
             followed_display: None,
             names: HashMap::new(),
             calmed: Vec::new(),
+            ordinary: Vec::new(),
             started: false,
             stage: None,
             backdrop_startup: super::backdrops::StartupRecovery::default(),
@@ -704,6 +714,7 @@ pub fn run() -> Result<()> {
             preview_candidate: None,
             preview: None,
             preview_on: Default::default(),
+            jump_lists: crate::jump_lists::JumpLists::default(),
             group_view: None,
             group_was_open: None,
             folder_stack: None,
@@ -717,6 +728,17 @@ pub fn run() -> Result<()> {
             weather: super::weather::State::default(),
             calendar: super::calendar::State::default(),
             clock: super::clock::State::default(),
+            dock_media: super::dock_media::State::default(),
+            dock_usage: super::dock_usage::State::default(),
+            dock_shelf: super::dock_shelf::State::default(),
+            dock_quote: super::dock_quote::State::default(),
+            dock_accessories: super::dock_accessories::State::default(),
+            focus: None,
+            dock_moments: super::dock_moments::State::default(),
+            postcards: super::postcards::State::default(),
+            popup_screen: None,
+            dock_monitor: super::dock_monitor::State::default(),
+            dock_status: super::dock_status::State::default(),
             // Initial registration notifications establish the baseline after
             // the queue starts, without playing a startup charging/saver act.
             power_seen: None,
@@ -740,19 +762,7 @@ pub fn run() -> Result<()> {
         // Replace any broken `shell:AppsFolder\Microsoft.Windows.Explorer` pin
         // imported before File Explorer was excluded from targetless shortcuts.
         app.migrate_legacy_explorer_pin();
-        // Apps uninstalled, and pins changed on the Windows taskbar, while
-        // Muelle was closed. Checking them reads the disk and the shell, so
-        // the dock first shows as saved and `App::apply_startup_checks`
-        // updates it when the background thread is done.
-        muelle_shell::log::line("inicio: aplicaciones y anclajes");
         lap("App struct built");
-        check_startup_apps(
-            input,
-            STARTUP_CHECKED,
-            app.roster.pinned_apps(),
-            app.roster.recent().to_vec(),
-        );
-        lap("startup checks started");
         muelle_shell::log::line("inicio: composición inicial del Dock");
         app.sync().context("inicio: componer el Dock")?;
         lap("sync done");
@@ -841,8 +851,8 @@ pub fn run() -> Result<()> {
         MOVESIZE_HOOK.store(movesize_hook.0 as isize, Ordering::Relaxed);
         // The hidden-icons flyout as soon as Windows creates or shows it,
         // before it draws at the bottom of the screen (see
-        // `launcher::follow_hidden_icons`). The range includes
-        // EVENT_OBJECT_DESTROY, which `on_win_event` ignores. The range
+        // `launcher::follow_hidden_icons`), and EVENT_OBJECT_DESTROY, for
+        // the apps that quit from the notification area. The range
         // runs to EVENT_OBJECT_NAMECHANGE: Explorer reuses its tooltip
         // window across hovers, changing its text (and place) without a
         // fresh SHOW (issue #258).
@@ -857,7 +867,7 @@ pub fn run() -> Result<()> {
         );
         SHOW_HOOK.store(show_hook.0 as isize, Ordering::Relaxed);
         LAST_FRONT.store(tracker::foreground_window(), Ordering::Relaxed);
-        let target: IDropTarget = DropTarget.into();
+        let target: IDropTarget = DropTarget::new(input).into();
         RegisterDragDrop(input, &target).context("inicio: registrar arrastrar/soltar")?;
         DROP_WINDOW.store(input.0 as isize, Ordering::Relaxed);
 
@@ -900,6 +910,9 @@ pub fn run() -> Result<()> {
         // The day's greeting, or a new version's celebration; and again
         // after an unlock (see `on_session_change`).
         app.arm_welcome();
+        // Pins and unpins made on the Windows taskbar, and apps uninstalled,
+        // while Muelle was closed.
+        app.read_pins();
         let _ = WTSRegisterSessionNotification(input, NOTIFY_FOR_THIS_SESSION);
         APP.set(Some(app));
     }
@@ -936,7 +949,7 @@ pub fn run() -> Result<()> {
         }
     }
     // Out of the other programs before the dock is gone.
-    crate::minimize_hook::set_enabled(false);
+    crate::minimize_hook::stop();
     // Start opened on another display goes back where Windows keeps it.
     muelle_shell::launcher::restore_start_menu();
     // Other apps' windows get their system transitions back.
@@ -1086,6 +1099,7 @@ impl App {
             let _ = MENU_BAR_STARTED.set(Instant::now());
             probe("menubar start: begin");
             MENU_BAR_STAGED.store(true, Ordering::Relaxed);
+            self.bar_behind_lock_screen = tracker::foreground_is_lock_screen();
             self.apply_menu_bar_setting();
             MENU_BAR_STAGED.store(false, Ordering::Relaxed);
             probe("menubar start: primary bar done");
@@ -1101,6 +1115,7 @@ impl App {
             probe(&format!("menubar start: copy {step} done"));
             return self.next_menu_bar_step(if more { step + 1 } else { MENU_BAR_LAST_STEP });
         }
+        self.sync_desktop_date();
         // Otherwise the bar shows no app name until the user switches windows.
         if let Err(error) = self.update_menu_bar_app() {
             eprintln!("muelle: barra superior: {error:#}");
@@ -1183,6 +1198,42 @@ impl App {
         self.request_taskbar(false)
     }
 
+    /// Asks Explorer, away from the UI, whether its invisible taskbar holds a
+    /// strip of the screen; `STRIP_HELD` follows if so.
+    pub(super) fn check_strip(&mut self) -> Result<()> {
+        if self.taskbar_worker.is_some() || self.strip_repairs >= STRIP_MAX_REPAIRS {
+            return Ok(());
+        }
+        let window = self.input.0 as isize;
+        thread::Builder::new()
+            .name("muelle-strip".into())
+            .spawn(move || {
+                if taskbar::holds_empty_strip() {
+                    // SAFETY: A message without data; fails if the dock is gone.
+                    unsafe {
+                        let _ = PostMessageW(
+                            Some(HWND(window as *mut _)),
+                            STRIP_HELD,
+                            WPARAM(0),
+                            LPARAM(0),
+                        );
+                    }
+                }
+            })?;
+        Ok(())
+    }
+
+    /// Sets the taskbar to hide itself again, which gives the strip back.
+    pub(super) fn repair_strip(&mut self) -> Result<()> {
+        if self.taskbar_worker.is_some() || self.strip_repairs >= STRIP_MAX_REPAIRS {
+            return Ok(());
+        }
+        self.strip_repairs += 1;
+        self.taskbar_attempts = 0;
+        muelle_shell::log::line("la barra de Windows dejó de ocultarse sola; se corrige");
+        self.request_taskbar(false)
+    }
+
     pub(super) fn taskbar_taken(&mut self, rebuild: bool, hidden: bool) -> Result<()> {
         // The worker has finished its Explorer call and posted this reply.
         self.taskbar_worker = None;
@@ -1222,6 +1273,22 @@ impl App {
         }
         self.stage = None;
         self.refresh()
+    }
+
+    /// Refresh the Dock reservations on the next layout pass. A menu bar
+    /// can skip layout entirely when its appearance hasn't changed.
+    pub(super) fn invalidate_appbars(&mut self) {
+        if let Some(bar) = &mut self.menubar {
+            bar.repair_work_areas();
+        }
+        if let Some(appbar) = &mut self.appbar {
+            appbar.invalidate();
+        }
+        for mirror in &mut self.dock_mirrors {
+            if let Some(appbar) = &mut mirror.appbar {
+                appbar.invalidate();
+            }
+        }
     }
 
     pub(super) fn is_animating(&self) -> bool {

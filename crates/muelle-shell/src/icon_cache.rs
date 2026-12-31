@@ -23,8 +23,8 @@ use crate::{
 
 /// Changed when icons are read differently, so entries from before are read
 /// again (2: programs' icons come from their own resources; 3: Store apps'
-/// logos without their tile).
-const MAGIC: &[u8; 4] = b"WDI3";
+/// logos without their tile; 4: smooth edges on the shell's icons).
+const MAGIC: &[u8; 4] = b"WDI4";
 const HEADER_LEN: usize = 4 + 8 + 4 + 4 + 4;
 const SECONDS_PER_DAY: u64 = 86_400;
 

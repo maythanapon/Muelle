@@ -20,18 +20,31 @@ mod backdrops;
 pub(crate) mod calendar;
 mod clock;
 mod companion;
+mod desktop_date;
 pub(crate) use companion::companion_poke;
 mod display_apps;
+mod dock_accessories;
+mod dock_media;
+mod dock_moments;
+mod dock_monitor;
+mod dock_quote;
+mod dock_shelf;
+mod dock_status;
+mod dock_usage;
 mod drag;
 mod events;
 mod feedback;
+mod focus;
 mod folders;
 mod groups;
 mod icon_tiles;
 mod input;
 mod lifecycle;
 mod menus;
+mod mirror_cards;
 mod mirrors;
+mod pin_sync;
+mod postcards;
 mod preferences;
 mod previews;
 mod recent_dedup;
@@ -103,11 +116,16 @@ use crate::{
 
 use menus::run_outside;
 
+pub(crate) use clock::minute_now;
+pub(crate) use desktop_date::desktop_date_event;
+
 pub use events::{
-    drag_enter, drag_leave, drag_over, drop_files, folder_stack_menu, folder_stack_moved,
-    folder_stack_press, folder_stack_press_lost, folder_stack_release, folder_stack_scroll,
-    folder_stack_tick, group_view_menu, group_view_moved, group_view_press, group_view_press_lost,
-    group_view_release, group_view_tick, menu_bar_accessories_changed, menu_bar_accessories_reset,
+    dock_media_popup_event, dock_notice_event, dock_shelf_popup_event, dock_status_volume_event,
+    dock_usage_popup_event, drag_enter, drag_leave, drag_over, drop_files, folder_stack_menu,
+    folder_stack_moved, folder_stack_press, folder_stack_press_lost, folder_stack_release,
+    folder_stack_scroll, folder_stack_tick, group_view_menu, group_view_moved, group_view_press,
+    group_view_press_lost, group_view_release, group_view_tick, menu_bar_accessories_changed,
+    menu_bar_accessories_reset, menu_bar_app_sessions_loaded, menu_bar_app_volume_flush,
     menu_bar_audio_changed, menu_bar_bluetooth_changed, menu_bar_check_pointer,
     menu_bar_claude_changed, menu_bar_clicked, menu_bar_dismiss_island, menu_bar_finish_hide,
     menu_bar_finish_panel_close, menu_bar_finish_window_shrink, menu_bar_input_tick,
@@ -115,11 +133,11 @@ pub use events::{
     menu_bar_monitor_tick, menu_bar_music_char, menu_bar_music_focus_lost, menu_bar_music_key,
     menu_bar_music_levels_changed, menu_bar_pointer_moved, menu_bar_progress_tick,
     menu_bar_registry_changed, menu_bar_scrolled, menu_bar_seconds_tick, menu_bar_shelf_changed,
-    menu_bar_shelf_drag, menu_bar_shutdown_tick, menu_bar_slider_press, menu_bar_slider_release,
-    menu_bar_system_tick, menu_bar_tick, menu_bar_tray_changed, menu_bar_tray_context,
-    menu_bar_volume_flush, multi_window_view_dismiss, multi_window_view_middle_click,
-    multi_window_view_press, multi_window_view_release, multi_window_view_scroll,
-    multi_window_view_tick,
+    menu_bar_shutdown_tick, menu_bar_slider_press, menu_bar_slider_release, menu_bar_system_tick,
+    menu_bar_tick, menu_bar_tray_changed, menu_bar_tray_context, menu_bar_volume_flush,
+    multi_window_view_dismiss, multi_window_view_middle_click, multi_window_view_press,
+    multi_window_view_release, multi_window_view_scroll, multi_window_view_tick, postcard_event,
+    shelf_drag,
 };
 pub(crate) use input::primary_button_down;
 pub(crate) use lifecycle::taskbar_given_back;
@@ -153,6 +171,8 @@ const WINDOW_CLASS: PCWSTR = muelle_shell::dock_link::DOCK_WINDOW_CLASS;
 const VISUAL_WINDOW_CLASS: PCWSTR = w!("MuelleVisualWindow");
 const APPBAR_CALLBACK: u32 = WM_APP + 1;
 const TASKBAR_TAKEN: u32 = WM_APP + 2;
+/// An invisible taskbar holds a strip of the screen (see `STRIP_TIMER`).
+const STRIP_HELD: u32 = WM_APP + 73;
 const BIN_CHANGED: u32 = WM_APP + 3;
 /// Result of checking the recycle bin in the background (`wParam` = 1 if non-empty).
 const BIN_STATE: u32 = WM_APP + 4;
@@ -163,7 +183,14 @@ const DRAG_CANCELLED: u32 = WM_APP + 5;
 /// blocked while files are copied or an app starts.
 const DROP_RUN: u32 = WM_APP + 6;
 /// Posted when apps are pinned to or unpinned from the Windows taskbar.
+const APPS_CHANGED: u32 = WM_APP + 71;
+const APPS_TIMER: usize = 73;
+/// A pinned app with no window turned out to be open in the notification area,
+/// or no longer is (see `tray::open_apps`).
+const TRAY_APPS_CHANGED: u32 = WM_APP + 72;
 const PINS_CHANGED: u32 = WM_APP + 7;
+/// They were read, in the background (see `pin_sync`).
+const PINS_READ: u32 = WM_APP + 18;
 const ASSETS_READY: u32 = WM_APP + 8;
 /// The guard also checks graphics health while the scene is otherwise idle.
 pub(crate) const HEALTH_CHECK: u32 = WM_APP + 9;
@@ -173,14 +200,24 @@ const DOCK_MOVED: u32 = WM_APP + 13;
 /// The badges apps keep in Windows' notification platform changed (see
 /// `muelle_shell::app_badges`).
 const APP_BADGES_CHANGED: u32 = WM_APP + 14;
+/// Do not disturb, or notifications as a whole, were switched on or off.
+const QUIET_CHANGED: u32 = WM_APP + 65;
 /// The dock's first frame is on screen: the menu bar can start (see
 /// `App::start_menu_bar`).
 const MENU_BAR_START: u32 = WM_APP + 15;
 /// A tap of the Windows key, taken from Start (see `App::watch_win_key`).
 const START_FROM_KEY: u32 = WM_APP + 16;
-/// The startup checks of saved apps and taskbar pins are done (see
-/// `preferences::check_startup_apps`).
-const STARTUP_CHECKED: u32 = WM_APP + 17;
+/// Posted by the shared `media::Watch` when playback, track, timeline, or
+/// local library changes (serves both Menu Bar and Dock Media Card).
+const MEDIA_CHANGED: u32 = WM_APP + 17;
+/// Posted by the shared `usage::Monitor`: another reading, or other AIs running.
+const USAGE_CHANGED: u32 = WM_APP + 19;
+/// Posted by the Dock Status Card's event-driven OS watchers.
+const STATUS_ACCESSORIES_CHANGED: u32 = WM_APP + 64;
+const STATUS_AUDIO_CHANGED: u32 = WM_APP + 60;
+const STATUS_NETWORK_CHANGED: u32 = WM_APP + 61;
+const STATUS_REGISTRY_CHANGED: u32 = WM_APP + 62;
+const STATUS_BLUETOOTH_CHANGED: u32 = WM_APP + 63;
 /// Shows the dock's window anyway if that word never comes.
 const DOCK_MOVED_LIMIT: std::time::Duration = std::time::Duration::from_millis(400);
 const TASKBAR_PREFS_CHANGED: u32 = WM_APP + 10;
@@ -229,6 +266,13 @@ const MAX_SNAPSHOTS: usize = 4;
 const TASKBAR_TIMER: usize = 3;
 const TASKBAR_DELAY_MS: u32 = 600;
 const TASKBAR_MAX_ATTEMPTS: u8 = 50;
+/// The work area changed: once it settles, whether an invisible taskbar holds
+/// a strip of the screen again (#462).
+const STRIP_TIMER: usize = 38;
+const STRIP_DELAY_MS: u32 = 3000;
+/// Times the strip is taken back before leaving it, until the PC wakes or
+/// Explorer starts again: each may bring Explorer's own notice.
+const STRIP_MAX_REPAIRS: u8 = 3;
 /// How long one attempt to hide the taskbar waits for the guard to start.
 /// Just after sign-in, antivirus can hold its launch for several seconds.
 const GUARD_READY_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
@@ -236,6 +280,11 @@ const TRIM_TIMER: usize = 4;
 const TRIM_DELAY_MS: u32 = 3000;
 const BIN_TIMER: usize = 5;
 const BIN_DELAY_MS: u32 = 300;
+/// Explorer delivers the recycle bin's changes, and forgets who asked for them
+/// when it restarts. The new one is asked once its desktop had time to start,
+/// and again at this pace until it takes the request.
+const BIN_WATCH_TIMER: usize = 37;
+const BIN_WATCH_DELAY_MS: u32 = 1000;
 const HIDE_TIMER: usize = 6;
 const HIDE_DELAY_MS: u32 = 300;
 /// Looks again at a leave reported while the pointer is over the dock (see
@@ -270,14 +319,14 @@ const WEATHER_TIMER: usize = 21;
 /// The Dock's clock, on the next minute.
 const CLOCK_TIMER: usize = 23;
 /// The menu bar calendar's minute check (see `calendar.rs`).
-const CALENDAR_TIMER: usize = 27;
+const CALENDAR_TIMER: usize = 50;
 const BACKDROP_STARTUP_TIMER: usize = 22;
 const TINT_TIMER: usize = 24;
 /// Startup work that does not have to delay the Dock's first frame.
-const LATE_STARTUP_TIMER: usize = 28;
+const LATE_STARTUP_TIMER: usize = 52;
 /// Checks whether the work-area changes of startup have settled (see
 /// `App::reveal_when_settled`).
-const REVEAL_TIMER: usize = 26;
+const REVEAL_TIMER: usize = 51;
 /// While true, the Dock, the menu bar and their copies and cards are shown
 /// cloaked: startup reserves their screen edges, and while Windows makes every
 /// app resize its windows for that (3-5 s with many apps open) no window call
@@ -382,6 +431,26 @@ const BREAK_CHECK_MS: u32 = 60_000;
 /// minimize, and the window going down must keep its waiting thumbnail.
 const STAND_IN_TIMER: usize = 25;
 const STAND_IN_DELAY_MS: u32 = 100;
+/// Inter-track grace deadline for the Dock Media Card.
+const MEDIA_GAP_TIMER: usize = 26;
+/// 1-second progress fill tick while the Dock Media Card is visible & playing.
+const MEDIA_PROGRESS_TIMER: usize = 27;
+/// Looks for running AIs and ages the usage card's times, once a minute.
+const USAGE_TIMER: usize = 29;
+/// Samples CPU, RAM, and network throughput while the Dock monitor card is visible.
+const DOCK_MONITOR_TIMER: usize = 30;
+/// The connection has been gone long enough to be told, with no menu bar.
+const DOCK_NETWORK_TIMER: usize = 31;
+/// Follows Claude Code's notice over the Dock while it shows.
+const DOCK_NOTICE_TIMER: usize = 32;
+/// Closes the shelf a file drag opened once the drag is gone.
+const DOCK_SHELF_TIMER: usize = 33;
+/// Another try after the accessories' reader failed.
+const DOCK_ACCESSORIES_TIMER: usize = 34;
+/// The next of the user's phrases, on the hour or at midnight.
+const DOCK_QUOTE_TIMER: usize = 35;
+/// The minutes left to concentrate; only while there is a session.
+const FOCUS_TIMER: usize = 36;
 const DRAG_POLL_MS: u32 = 16;
 
 /// Screen-edge strip that reveals a hidden dock, in physical pixels.
@@ -417,7 +486,6 @@ const CMD_RUN_AS_ADMIN: u32 = 11;
 const CMD_TASK_MANAGER: u32 = 13;
 const CMD_WINDOWS_SETTINGS: u32 = 20;
 const CMD_UNGROUP: u32 = 15;
-const CMD_REMOVE_FOLDER: u32 = 16;
 const CMD_FORGET_RECENT: u32 = 17;
 const CMD_END_TASK: u32 = 18;
 const CMD_HIDE_FIXED: u32 = 19;
@@ -470,10 +538,11 @@ static SHOW_HOOK: AtomicIsize = AtomicIsize::new(0);
 /// The window in front before the Alt+Tab switcher opened.
 static LAST_FRONT: AtomicIsize = AtomicIsize::new(0);
 
-/// One drive scan at a time; changes during a scan request one more pass.
-struct BinQueryGate(AtomicU8);
+/// One background reading at a time, such as the recycle bin's drive scan;
+/// changes during it request one more pass.
+struct QueryGate(AtomicU8);
 
-impl BinQueryGate {
+impl QueryGate {
     const RUNNING: u8 = 1;
     const DIRTY: u8 = 2;
 
@@ -504,9 +573,14 @@ impl BinQueryGate {
             .compare_exchange(Self::RUNNING, 0, Ordering::AcqRel, Ordering::Acquire)
             .is_err()
     }
+
+    /// The thread that was to read could not start.
+    fn reset(&self) {
+        self.0.store(0, Ordering::Release);
+    }
 }
 
-static BIN_QUERY: BinQueryGate = BinQueryGate::new();
+static BIN_QUERY: QueryGate = QueryGate::new();
 
 #[derive(Clone, PartialEq)]
 struct Entry {
@@ -531,8 +605,6 @@ enum Role {
     Folder,
     /// A real Windows folder pinned to the dock; opens as a stack (issue #176).
     PinnedFolder,
-    /// The shortcuts folder: a click opens its contents as a menu.
-    Shortcuts,
     Trash,
     /// A separator the user placed among the pinned apps (issue #152): it
     /// is dragged and removed like a pinned app, and a click does nothing.
@@ -591,6 +663,7 @@ pub(crate) enum Outside {
         gfx: Gfx,
         anchor: POINT,
         look: crate::appearance::Look,
+        placement: menu::Placement,
     },
     /// Hide the part of the island right-clicked, or open its Settings page.
     IslandMenu {
@@ -599,12 +672,13 @@ pub(crate) enum Outside {
         look: crate::appearance::Look,
         section: crate::menubar::IslandSection,
     },
-    /// The speaker's or the battery's menu on the menu bar.
+    /// The speaker's or the battery's menu on the menu bar or Dock status card.
     StatusMenu {
         gfx: Gfx,
         anchor: POINT,
         look: crate::appearance::Look,
         kind: crate::menubar::StatusMenu,
+        placement: menu::Placement,
     },
     QuitDock,
     OpenSettings {
@@ -675,6 +749,17 @@ impl PreviewOrder {
 enum MenuTarget {
     Weather,
     Clock,
+    Media,
+    Usage,
+    Monitor,
+    Shelf,
+    Status,
+    Quote,
+    Accessories,
+    Mascot {
+        spot: crate::mascot::companion::Spot,
+        scale: f32,
+    },
     Entry {
         id: String,
         role: Role,
@@ -684,6 +769,8 @@ enum MenuTarget {
         jump: Vec<jumplist::Target>,
     },
     Dock,
+    /// The date on the desktop.
+    DesktopDate,
     /// The colors of a Dock item's tile (#195).
     IconColor {
         id: String,
@@ -782,6 +869,8 @@ struct StageKey {
     /// backdrop brush made while Windows had transparency off stays black
     /// after it comes back, so its `glass` rebuilds the dock both ways.
     look: crate::appearance::Look,
+    /// The Santa hat and the snow (`Config::holiday_theme`).
+    holiday_theme: bool,
     bin_full: bool,
     auto_hide: bool,
     smart_hide: bool,
@@ -791,8 +880,8 @@ struct StageKey {
     indicators: bool,
     /// The cards at the Dock's end, in order (`Config::dock_widgets`).
     widgets: Vec<muelle_config::DockWidget>,
-    /// The weather card without its place and conditions (#198).
-    weather_compact: bool,
+    /// How long the cards are drawn, before looking at the room there is.
+    card_sizes: crate::weather::Sizes,
     /// Every icon on a tile, with the colors chosen by hand (#195).
     tiles: Option<IconTiles>,
     explorer_icon: ExplorerIcon,
@@ -814,8 +903,10 @@ struct Stage {
     scene: Scene,
     reorder: Option<ReorderMotion>,
     layout: Layout,
-    weather_place: Option<crate::weather::Placement>,
-    clock_place: Option<crate::weather::Placement>,
+    /// Where its cards sit this frame.
+    places: clock::CardPlaces,
+    /// `StageKey::card_sizes`, tightened to the room there is.
+    sizes: crate::weather::Sizes,
     magnifier: Magnifier,
     icon: f32,
     gap: f32,
@@ -831,9 +922,30 @@ struct Stage {
     edge_zone: RECT,
     /// How far the dock slides toward its screen edge to hide completely.
     slide_distance: f32,
+    /// How deep the strip at its edge is that it takes up, gaps included.
+    depth: i32,
 }
 
 impl Stage {
+    /// The strip along its whole screen edge that the dock takes up.
+    fn strip(&self) -> RECT {
+        let screen = self.key.screen;
+        match self.key.edge {
+            DockEdge::Bottom => RECT {
+                top: screen.bottom - self.depth,
+                ..screen
+            },
+            DockEdge::Left => RECT {
+                right: screen.left + self.depth,
+                ..screen
+            },
+            DockEdge::Right => RECT {
+                left: screen.right - self.depth,
+                ..screen
+            },
+        }
+    }
+
     /// Dock coordinates (along, across) of a screen point. Across is
     /// negative away from the screen edge.
     fn to_dock(&self, point: POINT) -> (f32, f32) {
@@ -938,6 +1050,8 @@ pub(crate) struct App {
     taskbar_attempts: u8,
     /// When a taskbar showing on screen last made the dock hide it again.
     taskbar_repaired: Option<Instant>,
+    /// Times the strip was taken back (see `STRIP_MAX_REPAIRS`).
+    strip_repairs: u8,
     /// Whether the dock may reserve its strip: once the Windows taskbar has
     /// left the edge, or the dock stopped waiting for it. Reserved beside a
     /// taskbar still showing, the two strips stacked and the work area lost
@@ -949,6 +1063,13 @@ pub(crate) struct App {
     /// at sign-in it can cover the desktop for the whole startup, while the
     /// menu bar's glass was sampled, which then stayed a flat dark colour.
     behind_lock_screen: bool,
+    desktop_date: Option<crate::desktop_date::Widget>,
+    /// The menu bar's window was made behind the lock screen, as at sign-in:
+    /// its glass stays black until it is made again on the desktop.
+    bar_behind_lock_screen: bool,
+    /// On Windows 10, the menu bar has already been recreated once after
+    /// startup so `StartupRecovery` does not churn its AppBar work area.
+    bar_win10_recovered: bool,
     smart_hidden: bool,
     /// Until when a hidden dock stays out to show an app asking for
     /// attention (see `App::peek_for_attention`).
@@ -968,15 +1089,22 @@ pub(crate) struct App {
     icons: Visuals,
     downloads: Option<String>,
     bin_full: bool,
-    _bin_watch: Option<BinWatch>,
+    bin_watch: Option<BinWatch>,
     /// Energy saver on or off: glass follows (see `system::transparency_enabled`).
     _saver_watch: power::SaverWatch,
     /// Hears pins and unpins on the Windows taskbar.
+    app_watches: Vec<muelle_shell::watch::RegistryWatch>,
     pin_watch: Option<muelle_shell::watch::RegistryWatch>,
     badge_watch: Option<muelle_shell::watch::RegistryWatch>,
     /// Reads the badges apps keep in Windows' notification platform (issue
     /// #74), while Windows shows taskbar badges.
     app_badges: Option<muelle_shell::app_badges::Watch>,
+    /// Pinned apps open with only their notification icon, while the dock
+    /// shows which apps are open.
+    tray_apps: Option<crate::tray::open_apps::Watch>,
+    /// Whether Windows holds notifications back, while a bell is shown or
+    /// Claude Code's notices sound.
+    quiet: Option<muelle_shell::quiet::Watch>,
     /// Each app's badge from there, by its AppUserModelID.
     badge_counts: HashMap<String, muelle_shell::app_badges::Badge>,
     attention: Attention,
@@ -1055,6 +1183,9 @@ pub(crate) struct App {
     names: HashMap<String, String>,
     /// Windows whose system transitions are turned off (see `calm_windows`).
     calmed: Vec<isize>,
+    /// Windows that were not "always on top" when they minimized (see
+    /// `App::settle_restored`).
+    ordinary: Vec<isize>,
     /// Windows already minimized when the dock starts get no animation.
     started: bool,
     stage: Option<Stage>,
@@ -1068,6 +1199,7 @@ pub(crate) struct App {
     preview: Option<MultiWindowView>,
     /// The Dock `preview` opened from.
     preview_on: Surface,
+    jump_lists: crate::jump_lists::JumpLists,
     /// A group's apps, unfolded above it after a click.
     group_view: Option<GroupView>,
     /// The group whose view a press on the dock closed: releasing on that
@@ -1092,6 +1224,20 @@ pub(crate) struct App {
     weather: weather::State,
     calendar: calendar::State,
     clock: clock::State,
+    dock_media: dock_media::State,
+    dock_usage: dock_usage::State,
+    dock_shelf: dock_shelf::State,
+    dock_quote: dock_quote::State,
+    dock_accessories: dock_accessories::State,
+    /// The stretch of concentration under way, or its break.
+    focus: Option<crate::focus::Session>,
+    dock_moments: dock_moments::State,
+    postcards: postcards::State,
+    /// The display whose Dock the cards' open popup or menu belongs to; none
+    /// is the main Dock.
+    popup_screen: Option<RECT>,
+    dock_monitor: dock_monitor::State,
+    dock_status: dock_status::State,
     /// Charging and energy saver at the last power change.
     power_seen: Option<(Option<bool>, bool)>,
     /// When the charger act last played.
@@ -1120,6 +1266,7 @@ mod stage_key_tests {
             top_inset: 0,
             scale: 1.0,
             look: crate::appearance::resolve(muelle_config::Appearance::Dark, false, false),
+            holiday_theme: false,
             bin_full: false,
             auto_hide: false,
             smart_hide: false,
@@ -1128,7 +1275,7 @@ mod stage_key_tests {
             max_scale: 1.0,
             indicators: true,
             widgets: Vec::new(),
-            weather_compact: false,
+            card_sizes: crate::weather::Sizes::default(),
             tiles: None,
             explorer_icon,
             start_icon,
@@ -1235,6 +1382,15 @@ pub(crate) fn already_placed(hwnd: HWND, zone: RECT, visible: bool) -> bool {
     }
 }
 
+/// Counts the actions run on the app, for [`busy_with`].
+static ACTIONS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The action in progress, as a number that is never 0 and changes with the
+/// next one: the guard tells a dock stuck in one from a dock at work.
+pub(super) fn busy_with() -> u32 {
+    ACTIONS.load(Ordering::Relaxed) | 1 << 31
+}
+
 /// Whether the app is in the middle of handling another message: a message
 /// arriving now was sent by Windows during one of the app's own calls.
 pub(crate) fn app_busy() -> bool {
@@ -1243,13 +1399,17 @@ pub(crate) fn app_busy() -> bool {
 
 /// Runs `action` on the app and logs failures; a transient failure must not
 /// terminate the dock.
-pub(crate) fn with_app(what: &str, action: impl FnOnce(&mut App) -> Result<()>) {
+pub(crate) fn with_app(what: &'static str, action: impl FnOnce(&mut App) -> Result<()>) {
     with_app_then(what, |app| action(app).map(|()| None));
 }
 
 /// Like `with_app`, but `action` can request work to perform after releasing
 /// the app state (see [`Outside`]).
-pub(crate) fn with_app_then(what: &str, action: impl FnOnce(&mut App) -> Result<Option<Outside>>) {
+pub(crate) fn with_app_then(
+    what: &'static str,
+    action: impl FnOnce(&mut App) -> Result<Option<Outside>>,
+) {
+    let before = crate::hang::doing(what);
     let outside = APP.with(|cell| {
         // Modal calls run outside the borrow, so this should not happen. If it
         // does, discard the message rather than terminating the dock.
@@ -1262,6 +1422,7 @@ pub(crate) fn with_app_then(what: &str, action: impl FnOnce(&mut App) -> Result<
             ));
             return None;
         };
+        ACTIONS.fetch_add(1, Ordering::Relaxed);
         match app.as_mut().map(action) {
             Some(Ok(outside)) => outside,
             Some(Err(error)) => {
@@ -1275,4 +1436,5 @@ pub(crate) fn with_app_then(what: &str, action: impl FnOnce(&mut App) -> Result<
     if let Some(outside) = outside {
         run_outside(outside);
     }
+    crate::hang::doing(before);
 }

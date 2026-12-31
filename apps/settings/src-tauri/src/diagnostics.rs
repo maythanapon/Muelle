@@ -1,6 +1,6 @@
 //! "Copy diagnostics": what a bug report needs to reproduce a problem, the
-//! Muelle version, Windows build, displays and settings, without the user's
-//! location or name. Nothing leaves the computer: the text goes to the
+//! Muelle version, Windows build, displays, settings and the last times the
+//! dock froze, without the user's location or name. Nothing leaves the computer: the text goes to the
 //! clipboard, and the user decides where to paste it.
 
 use serde_json::Value;
@@ -139,15 +139,61 @@ fn config_json(redactor: &Redactor) -> String {
     }
 }
 
+/// How the lines of the log about a dock that froze or ended badly begin, and
+/// the one that says which version started. They name actions of the dock and
+/// programs, never windows, files or songs, as other lines may.
+const HANG_LINES: [&str; 7] = [
+    "inicio, versión",
+    "la interfaz",
+    "bloqueo:",
+    "memoria:",
+    "el dock terminó",
+    "dispositivo gráfico perdido",
+    "fallo gráfico repetido",
+];
+const KEPT_LINES: usize = 30;
+
+/// The last lines of `log` about a freeze. None if it has only starts.
+fn hangs(log: &str) -> Option<String> {
+    // "2026-12-29 20:27:38.983 " comes before the text.
+    let about = |line: &str| {
+        let text = line.splitn(3, ' ').nth(2)?;
+        HANG_LINES.iter().position(|start| text.starts_with(start))
+    };
+    let lines: Vec<&str> = log.lines().filter(|line| about(line).is_some()).collect();
+    if !lines.iter().any(|line| about(line) != Some(0)) {
+        return None;
+    }
+    Some(lines[lines.len().saturating_sub(KEPT_LINES)..].join("\n"))
+}
+
+/// The log is kept across restarts, in two files; the older one goes first.
+fn read_log() -> String {
+    let Some(folder) = std::env::var_os("LOCALAPPDATA") else {
+        return String::new();
+    };
+    let folder = std::path::Path::new(&folder).join("Muelle");
+    ["muelle.old.log", "muelle.log"]
+        .iter()
+        .filter_map(|name| std::fs::read(folder.join(name)).ok())
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        .collect()
+}
+
 pub(crate) fn report(version: &str) -> String {
     let redactor = Redactor::from_environment();
     format!(
         "**Muelle:** {version}\n**Windows:** {windows}\n**Displays:**\n{displays}\n\
          <details><summary>config.json (location and user name removed)</summary>\n\n\
-         ```json\n{config}\n```\n\n</details>\n",
+         ```json\n{config}\n```\n\n</details>\n{hangs}",
         windows = muelle_shell::system::windows_version(),
         displays = displays(),
         config = config_json(&redactor),
+        hangs = hangs(&read_log()).map_or(String::new(), |lines| format!(
+            "\n<details><summary>muelle.log: freezes</summary>\n\n\
+             ```text\n{}\n```\n\n</details>\n",
+            redactor.text(&lines)
+        )),
     )
 }
 
@@ -245,6 +291,20 @@ mod tests {
             Some(r"C:\Users\Brandon".to_owned()),
             Some("Brandon".to_owned()),
         )
+    }
+
+    #[test]
+    fn a_report_brings_the_freezes_of_the_log_and_nothing_else() {
+        let started = "2026-12-29 08:00:00.000 inicio, versión 0.1.56\n";
+        let other = "2026-12-29 08:01:00.000 carátula: C:/Music/song.mp3\n";
+        assert_eq!(hangs(&format!("{started}{other}")), None);
+        let frozen = "2026-12-29 09:00:00.000 bloqueo: la interfaz estaba en «x»";
+        assert_eq!(
+            hangs(&format!("{started}{other}{frozen}\ncut")),
+            Some(format!("{started}{frozen}"))
+        );
+        let many = format!("{started}{}", format!("{frozen}\n").repeat(100));
+        assert_eq!(hangs(&many).map(|kept| kept.lines().count()), Some(30));
     }
 
     #[test]

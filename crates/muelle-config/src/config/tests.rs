@@ -184,6 +184,7 @@ fn supported_languages_round_trip_without_changing_other_settings() -> Result<()
         ("fr", Language::Fr),
         ("de", Language::De),
         ("zh", Language::Zh),
+        ("zh-TW", Language::ZhTw),
         ("hi", Language::Hi),
         ("ar", Language::Ar),
         ("bn", Language::Bn),
@@ -192,6 +193,7 @@ fn supported_languages_round_trip_without_changing_other_settings() -> Result<()
         ("ko", Language::Ko),
         ("fa", Language::Fa),
         ("tr", Language::Tr),
+        ("it", Language::It),
     ] {
         let value = serde_json::json!({"language": code, "iconSize": 56});
         let config: Config = serde_json::from_value(value)?;
@@ -208,7 +210,51 @@ fn sanitized_should_forget_a_blank_shortcuts_folder() {
         shortcuts_folder: Some("  ".into()),
         ..Config::default()
     };
-    assert_eq!(config.sanitized().shortcuts_folder, None);
+    let config = config.sanitized();
+    assert_eq!(config.shortcuts_folder, None);
+    assert!(config.pinned_folders.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn folders_of_unix_keep_their_root_and_their_case() -> Result<(), serde_json::Error> {
+    let paths = |json: &str| -> Result<Vec<String>, serde_json::Error> {
+        let config = serde_json::from_str::<Config>(json)?.sanitized();
+        // What is saved is read back the same.
+        assert_eq!(config.clone().sanitized(), config);
+        Ok(config.pinned_folders.into_iter().map(|f| f.path).collect())
+    };
+    assert_eq!(paths(r#"{"shortcutsFolder":"/"}"#)?, ["/"]);
+    assert_eq!(
+        paths(
+            r#"{"shortcutsFolder":"/home/u/work/","pinnedFolders":[
+                {"path":"/home/u/Work"},{"path":"/home/u/work"},{"path":"/"},{"path":"//"},
+                {"path":"/home/u/odd\\"},{"path":"/home/u/odd"},{"path":"/home/u/end "}]}"#
+        )?,
+        [
+            "/home/u/Work",
+            "/home/u/work",
+            "/",
+            r"/home/u/odd\",
+            "/home/u/odd",
+            "/home/u/end "
+        ]
+    );
+    Ok(())
+}
+
+/// These hold on every system: a settings file may come from Windows.
+#[test]
+fn folders_of_windows_are_one_in_any_case() -> Result<(), serde_json::Error> {
+    let config: Config = serde_json::from_str(
+        r#"{"shortcutsFolder":"d:/work/","pinnedFolders":[
+            {"path":" D:\\Work\\ "},{"path":"D:"},{"path":"d:\\"},{"path":"\\"},{"path":" "}]}"#,
+    )?;
+    let paths: Vec<_> = (config.sanitized().pinned_folders.into_iter())
+        .map(|folder| folder.path)
+        .collect();
+    assert_eq!(paths, ["d:/work", r"D:\Work", r"D:\"]);
+    Ok(())
 }
 
 #[test]
@@ -220,6 +266,22 @@ fn the_menu_bar_stays_visible_unless_another_mode_is_chosen() -> Result<(), serd
     let chosen: Config = serde_json::from_str(r#"{"menuBarSmartHide":true}"#)?;
     assert!(chosen.menu_bar_smart_hide);
     Ok(())
+}
+
+#[test]
+fn the_weather_is_read_for_the_dock_or_a_menu_bar_that_shows_it() {
+    let shows = |weather, menu_bar, menu_bar_weather| {
+        Config {
+            weather,
+            menu_bar,
+            menu_bar_weather,
+            ..Config::default()
+        }
+        .shows_weather()
+    };
+    assert!(!Config::default().menu_bar_weather);
+    assert!(shows(true, false, false) && shows(false, true, true));
+    assert!(!shows(false, false, true) && !shows(false, true, false));
 }
 
 #[test]
@@ -262,6 +324,15 @@ fn other_displays_bars_dim_only_when_chosen() -> Result<(), serde_json::Error> {
     assert!(!older.menu_bar_dim_inactive);
     let chosen: Config = serde_json::from_str(r#"{"menuBarDimInactive":true}"#)?;
     assert!(chosen.menu_bar_dim_inactive);
+    Ok(())
+}
+
+#[test]
+fn the_holiday_theme_is_off_until_turned_on() -> Result<(), serde_json::Error> {
+    let older: Config = serde_json::from_str("{}")?;
+    assert!(!older.holiday_theme);
+    let on: Config = serde_json::from_str(r#"{"holidayTheme":true}"#)?;
+    assert!(on.holiday_theme);
     Ok(())
 }
 
@@ -343,15 +414,15 @@ fn the_local_music_player_is_always_shown_by_default_and_preserves_saved_choice(
 }
 
 #[test]
-fn the_clock_opens_notifications_and_the_bell_is_off_unless_chosen() -> Result<(), serde_json::Error>
-{
+fn the_clock_opens_notifications_and_the_bell_is_on_by_default() -> Result<(), serde_json::Error> {
+    assert!(Config::default().menu_bar_notifications);
     let older: Config = serde_json::from_str(r#"{"iconSize":56}"#)?;
-    assert!(!older.menu_bar_notifications);
+    assert!(older.menu_bar_notifications);
     assert_eq!(older.menu_bar_clock_target, None);
     let chosen: Config = serde_json::from_str(
-        r#"{"menuBarNotifications":true,"menuBarClockTarget":"C:\\Apps\\Calendar.lnk"}"#,
+        r#"{"menuBarNotifications":false,"menuBarClockTarget":"C:\\Apps\\Calendar.lnk"}"#,
     )?;
-    assert!(chosen.menu_bar_notifications);
+    assert!(!chosen.menu_bar_notifications);
     assert_eq!(
         chosen.menu_bar_clock_target.as_deref(),
         Some(r"C:\Apps\Calendar.lnk")
@@ -644,6 +715,120 @@ fn dock_clock_is_off_and_cards_keep_their_dragged_order() {
 }
 
 #[test]
+fn the_tray_order_keeps_64_bit_ids_and_drops_what_is_not_one() {
+    let read = |json: &str| serde_json::from_str::<Config>(json).unwrap_or_default();
+    assert!(read("{}").tray_order().is_empty());
+    let odd = read(r#"{"menuBarTrayOrder":["18446744073709551615","x","7","7"]}"#).sanitized();
+    assert_eq!(odd.tray_order(), [u64::MAX, 7]);
+    assert_eq!(odd.menu_bar_tray_order, ["18446744073709551615", "7"]);
+}
+
+#[test]
+fn dock_music_is_opt_in_auto_hides_when_idle_and_keeps_dragged_order() {
+    use DockWidget::{Clock, Media, Weather};
+    let read = |json: &str| serde_json::from_str::<Config>(json).unwrap_or_default();
+    assert!(!Config::default().dock_music);
+    assert!(!read("{}").dock_music);
+
+    let enabled = read(r#"{"dockMusic":true,"dockClock":true}"#);
+    assert!(enabled.dock_music);
+    assert_eq!(enabled.dock_widgets(), [Clock, Weather, Media]);
+    assert_eq!(
+        enabled.dock_widgets_showing(|widget| widget != Media),
+        [Clock, Weather]
+    );
+
+    let reordered = read(
+        r#"{"dockMusic":true,"dockClock":true,"dockWidgetOrder":["media","weather","clock"]}"#,
+    );
+    assert_eq!(reordered.dock_widgets(), [Media, Weather, Clock]);
+    assert_eq!(
+        reordered.dock_widgets_showing(|widget| widget != Media),
+        [Weather, Clock]
+    );
+}
+
+#[test]
+fn dock_usage_is_opt_in_apart_from_the_bar_and_can_go_anywhere() {
+    use DockWidget::{Clock, Media, Usage, Weather};
+    let read = |json: &str| serde_json::from_str::<Config>(json).unwrap_or_default();
+    // The menu bar's own reader is on by default; the Dock's card and background mode are not.
+    assert!(read("{}").ai_usage && !read("{}").dock_usage && !read("{}").ai_usage_background);
+    assert!(read(r#"{"aiUsageBackground":true}"#).ai_usage_background);
+    let all = read(r#"{"dockUsage":true,"dockMusic":true,"dockClock":true}"#);
+    assert_eq!(all.dock_widgets(), [Clock, Weather, Media, Usage]);
+    let dragged = read(r#"{"dockUsage":true,"dockWidgetOrder":["usage","weather"]}"#);
+    assert_eq!(dragged.dock_widgets(), [Usage, Weather]);
+    assert_eq!(
+        dragged.dock_widgets_showing(|widget| widget != Usage),
+        [Weather]
+    );
+}
+
+#[test]
+fn the_notice_sound_is_opt_in_and_needs_the_notices() {
+    let read = |json: &str| serde_json::from_str::<Config>(json).unwrap_or_default();
+    assert!(!read("{}").claude_notice_sound());
+    assert!(read(r#"{"menuBarIslandAiNoticesSound":true}"#).claude_notice_sound());
+    let off = read(r#"{"menuBarIslandAiNoticesSound":true,"menuBarIslandAiNotices":false}"#);
+    assert!(!off.claude_notice_sound() && off.menu_bar_island_ai_notices_sound);
+}
+
+#[test]
+fn dock_accessories_is_opt_in_and_apart_from_the_bar() {
+    use DockWidget::{Accessories, Clock, Status, Weather};
+    let read = |json: &str| serde_json::from_str::<Config>(json).unwrap_or_default();
+    // Chosen for the menu bar, it is not for the Dock.
+    assert!(!read(r#"{"accessoryBattery":true}"#).dock_accessories);
+    let on = read(r#"{"dockAccessories":true,"dockClock":true,"dockStatus":true}"#);
+    assert!(!on.accessory_battery);
+    assert_eq!(on.dock_widgets(), [Clock, Weather, Accessories, Status]);
+    let dragged = read(r#"{"dockAccessories":true,"dockWidgetOrder":["accessories","weather"]}"#);
+    assert_eq!(dragged.dock_widgets(), [Accessories, Weather]);
+    assert_eq!(
+        dragged.dock_widgets_showing(|widget| widget != Accessories),
+        [Weather]
+    );
+}
+
+#[test]
+fn dock_status_is_opt_in_and_keeps_dragged_order() {
+    use DockWidget::{Clock, Media, Status, Weather};
+    let read = |json: &str| serde_json::from_str::<Config>(json).unwrap_or_default();
+    assert!(!Config::default().dock_status);
+    assert!(!read("{}").dock_status);
+
+    let enabled = read(r#"{"dockStatus":true,"dockClock":true,"dockMusic":true}"#);
+    assert!(enabled.dock_status);
+    assert_eq!(enabled.dock_widgets(), [Clock, Weather, Media, Status]);
+
+    let reordered = read(
+        r#"{"dockStatus":true,"dockClock":true,"dockWidgetOrder":["status","clock","weather"]}"#,
+    );
+    assert_eq!(reordered.dock_widgets(), [Status, Clock, Weather]);
+}
+
+#[test]
+fn dock_system_monitor_is_opt_in_and_keeps_dragged_order() {
+    use DockWidget::{Clock, Monitor, Status, Weather};
+    let read = |json: &str| serde_json::from_str::<Config>(json).unwrap_or_default();
+    assert!(!Config::default().dock_system_monitor);
+    assert!(!read("{}").dock_system_monitor);
+
+    let enabled = read(
+        r#"{"dockSystemMonitor":true,"dockMonitor":"display-1","dockClock":true,"dockStatus":true}"#,
+    );
+    assert!(enabled.dock_system_monitor);
+    assert_eq!(enabled.dock_monitor.as_deref(), Some("display-1"));
+    assert_eq!(enabled.dock_widgets(), [Clock, Weather, Monitor, Status]);
+
+    let reordered = read(
+        r#"{"dockSystemMonitor":true,"dockClock":true,"dockWidgetOrder":["monitor","clock","weather"]}"#,
+    );
+    assert_eq!(reordered.dock_widgets(), [Monitor, Clock, Weather]);
+}
+
+#[test]
 fn window_previews_default_to_multiple_windows_and_keep_saved_choices() {
     let read = |json: &str| serde_json::from_str::<Config>(json).unwrap_or_default();
     assert_eq!(read("{}").window_previews, WindowPreviews::Multiple);
@@ -714,4 +899,49 @@ fn display_scope_preserves_older_defaults_and_round_trips_without_changing_other
         DockApps::All
     );
     Ok(())
+}
+
+#[test]
+fn quotes_are_off_by_default_and_kept_short_and_clean() -> Result<(), serde_json::Error> {
+    let older: Config = serde_json::from_str("{}")?;
+    assert!(!older.menu_bar_quote && older.quotes.is_empty());
+    let mut quotes = vec![
+        "  You got this!\n".to_owned(),
+        " \t".into(),
+        "é".repeat(200),
+    ];
+    quotes.extend((0..9).map(|n| format!("Quote {n}")));
+    let kept = Config {
+        quotes,
+        ..Config::default()
+    }
+    .sanitized()
+    .quotes;
+    assert_eq!(kept.len(), crate::MAX_QUOTES);
+    assert_eq!(kept[0], "You got this!");
+    assert_eq!(kept[1].chars().count(), crate::MAX_QUOTE_CHARS);
+    Ok(())
+}
+
+#[test]
+fn the_dock_quote_is_opt_in_and_takes_no_room_without_phrases() {
+    use DockWidget::{Clock, Quote, Weather};
+    let read = |json: &str| serde_json::from_str::<Config>(json).unwrap_or_default();
+    assert!(!read("{}").dock_quote);
+    assert_eq!(read(r#"{"dockQuote":true}"#).dock_widgets(), [Weather]);
+    let shown = read(
+        r#"{"dockQuote":true,"quotes":["Hi"],"dockClock":true,"dockWidgetOrder":["quote","clock"]}"#,
+    );
+    // The bar's own switch stays apart.
+    assert!(!shown.menu_bar_quote);
+    assert_eq!(shown.dock_widgets()[0], Quote);
+    assert!(shown.dock_widgets().contains(&Clock));
+}
+
+#[test]
+fn merged_island_is_enabled_by_default_and_can_be_disabled() {
+    let read = |json: &str| serde_json::from_str::<Config>(json).unwrap_or_default();
+    assert!(Config::default().menu_bar_island_merged);
+    assert!(read("{}").menu_bar_island_merged);
+    assert!(!read(r#"{"menuBarIslandMerged":false}"#).menu_bar_island_merged);
 }

@@ -43,6 +43,84 @@ struct Hid {
     reply: Duration,
 }
 impl Hid {
+    fn open_input_only(
+        path: &str,
+        profile: Profile,
+        expected_page: u16,
+        expected_usage: u16,
+    ) -> Result<Self> {
+        let path_w = HSTRING::from(path);
+        // SAFETY: Metadata-only handle validates USB identity and input-only
+        // collection capabilities before opening for overlapped ReadFile.
+        unsafe {
+            let metadata = Owned::new(CreateFileW(
+                &path_w,
+                0,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                None,
+                OPEN_EXISTING,
+                FILE_FLAG_OVERLAPPED,
+                None,
+            )?);
+            let mut attributes = HIDD_ATTRIBUTES {
+                Size: size_of::<HIDD_ATTRIBUTES>() as u32,
+                ..Default::default()
+            };
+            ensure!(
+                HidD_GetAttributes(*metadata, &mut attributes),
+                "HID identity unavailable"
+            );
+            ensure!(
+                attributes.VendorID == profile.vendor && attributes.ProductID == profile.product,
+                "HID identity changed"
+            );
+            let mut data = PHIDP_PREPARSED_DATA::default();
+            ensure!(
+                HidD_GetPreparsedData(*metadata, &mut data),
+                "HID descriptor unavailable"
+            );
+            let data = Preparsed(data);
+            let mut caps = HIDP_CAPS::default();
+            HidP_GetCaps(data.0, &mut caps).ok()?;
+            let (input, output, feature) = (
+                usize::from(caps.InputReportByteLength),
+                usize::from(caps.OutputReportByteLength),
+                usize::from(caps.FeatureReportByteLength),
+            );
+            ensure!(
+                caps.UsagePage == expected_page
+                    && caps.Usage == expected_usage
+                    && input > 0
+                    && output == 0
+                    && feature == 0
+                    && profile.accepts_collection(
+                        caps.UsagePage,
+                        caps.Usage,
+                        input,
+                        output,
+                        feature
+                    ),
+                "unsupported input-only HID collection"
+            );
+            let handle = Owned::new(CreateFileW(
+                &path_w,
+                GENERIC_READ.0,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                None,
+                OPEN_EXISTING,
+                FILE_FLAG_OVERLAPPED,
+                None,
+            )?);
+            Ok(Self {
+                handle,
+                input,
+                output: 0,
+                until: Instant::now() + HIDPP_BUDGET,
+                reply: HIDPP_REPLY,
+            })
+        }
+    }
+
     fn open(path: &str, profile: Profile) -> Result<Self> {
         // Metadata-only handle first; do not send anything before actual USB
         // identity, vendor collection and report bounds have been verified.
@@ -352,6 +430,7 @@ struct FeatureHid {
     handle: Owned<HANDLE>,
     page: u16,
     usage: u16,
+    feature: usize,
     until: Instant,
 }
 
@@ -399,13 +478,14 @@ impl FeatureHid {
             let mut caps = HIDP_CAPS::default();
             HidP_GetCaps(data.0, &mut caps).ok()?;
             ensure!(
-                profile.accepts_collection(
-                    caps.UsagePage,
-                    caps.Usage,
-                    usize::from(caps.InputReportByteLength),
-                    usize::from(caps.OutputReportByteLength),
-                    usize::from(caps.FeatureReportByteLength),
-                ),
+                caps.FeatureReportByteLength > 0
+                    && profile.accepts_collection(
+                        caps.UsagePage,
+                        caps.Usage,
+                        usize::from(caps.InputReportByteLength),
+                        usize::from(caps.OutputReportByteLength),
+                        usize::from(caps.FeatureReportByteLength),
+                    ),
                 "unsupported HID feature collection"
             );
             let handle = if is_windows_exclusive_hid(caps.UsagePage, caps.Usage) {
@@ -429,6 +509,7 @@ impl FeatureHid {
                 handle,
                 page: caps.UsagePage,
                 usage: caps.Usage,
+                feature: usize::from(caps.FeatureReportByteLength),
                 until,
             })
         }
@@ -478,6 +559,43 @@ impl FeatureWire for FeatureHid {
         ensure!(!remaining.is_zero(), "HID feature budget exhausted");
         std::thread::sleep(duration.min(remaining));
         Ok(())
+    }
+}
+
+const COMPX_SPLIT_REPLY: Duration = Duration::from_millis(700);
+
+struct CompxSplitWire {
+    send: FeatureHid,
+    receive: Hid,
+    until: Instant,
+}
+
+impl Wire for CompxSplitWire {
+    fn exchange(&mut self, request: &[u8], matches: impl Fn(&[u8]) -> bool) -> Result<Vec<u8>> {
+        ensure!(
+            Instant::now() < self.until && request.len() == self.send.feature,
+            "HID query budget exhausted"
+        );
+        let end = self.until.min(Instant::now() + COMPX_SPLIT_REPLY);
+        // Arm the overlapped input read on FF01 before sending the feature
+        // command on FF02 so a fast receiver reply is never missed.
+        let mut input = PendingRead::new(&self.receive)?;
+        input.start()?;
+        self.send.set_feature(request)?;
+        for _ in 0..16 {
+            let remaining = end.saturating_duration_since(Instant::now()).as_millis() as u32;
+            ensure!(
+                remaining > 0
+                    && unsafe { WaitForSingleObject(*input.event, remaining) } == WAIT_OBJECT_0,
+                "HID response expired"
+            );
+            let count = input.complete()?;
+            if matches(&input.buffer[..count]) {
+                return Ok(input.buffer[..count].to_vec());
+            }
+            input.start()?;
+        }
+        bail!("unrelated HID responses exceeded budget")
     }
 }
 
@@ -539,6 +657,43 @@ pub fn query(paths: &[String]) -> Result<Vec<Reading>> {
             .into_iter()
             .collect());
     }
+    if profile.model == Model::CompxSplit {
+        ensure!(
+            paths.len() == 2,
+            "expected Compx split command and reply collections"
+        );
+        let until = Instant::now() + HIDPP_BUDGET;
+        let mut send = None;
+        let mut receive = None;
+        for path in paths {
+            if let Ok(hid) = FeatureHid::open(path, profile, until)
+                && hid.page == profile.page
+                && hid.usage == profile.usage
+                && hid.feature == protocol::COMPX_LEN
+            {
+                ensure!(send.is_none(), "duplicate Compx split command collection");
+                send = Some(hid);
+                continue;
+            }
+            if let Ok(hid) = Hid::open_input_only(
+                path,
+                profile,
+                protocol::COMPX_SPLIT_REPLY_PAGE,
+                protocol::COMPX_SPLIT_REPLY_USAGE,
+            ) {
+                ensure!(receive.is_none(), "duplicate Compx split reply collection");
+                receive = Some(hid);
+            }
+        }
+        let mut wire = CompxSplitWire {
+            send: send.context("missing Compx split command collection (FF02:0002)")?,
+            receive: receive.context("missing Compx split reply collection (FF01:0000)")?,
+            until,
+        };
+        return Ok(protocol::compx_split(&mut wire, profile.product)?
+            .into_iter()
+            .collect());
+    }
     let collections = paths
         .iter()
         .map(|path| Hid::open(path, profile))
@@ -583,6 +738,10 @@ pub fn query(paths: &[String]) -> Result<Vec<Reading>> {
                 .into_iter()
                 .next()
                 .ok_or_else(|| anyhow::anyhow!("missing HID collection"))?;
+            if model == Model::BlackSharkV3 {
+                // Its dongle asks the headset over the radio.
+                hid.reply = HIDPP_REPLY;
+            }
             Ok(super::headsets::read(model, &mut hid)?
                 .into_iter()
                 .collect())

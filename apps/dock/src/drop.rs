@@ -3,24 +3,95 @@
 
 use windows::{
     Win32::{
-        Foundation::POINTL,
+        Foundation::{HWND, POINT, POINTL},
         System::{
-            Com::{DVASPECT_CONTENT, FORMATETC, IDataObject, TYMED_HGLOBAL},
+            Com::{
+                CLSCTX_INPROC_SERVER, CoCreateInstance, DVASPECT_CONTENT, FORMATETC, IDataObject,
+                TYMED_HGLOBAL,
+            },
             Ole::{
                 CF_HDROP, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE,
                 DROPEFFECT_NONE, IDropTarget, IDropTarget_Impl, ReleaseStgMedium,
             },
             SystemServices::MODIFIERKEYS_FLAGS,
         },
-        UI::Shell::{DragQueryFileW, HDROP},
+        UI::Shell::{CLSID_DragDropHelper, DragQueryFileW, HDROP, IDropTargetHelper},
     },
     core::{Ref, Result, implement},
 };
 
 use crate::app;
 
+/// The picture of the dragged files that follows the pointer. Windows hides it
+/// over a window whose drop target does not pass the drag on to its helper.
+pub(crate) struct DragImage {
+    hwnd: HWND,
+    helper: Option<IDropTargetHelper>,
+}
+
+impl DragImage {
+    pub fn new(hwnd: HWND) -> Self {
+        // SAFETY: Plain COM creation on the UI thread, where OLE is initialized.
+        let helper =
+            unsafe { CoCreateInstance(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER) }.ok();
+        Self { hwnd, helper }
+    }
+
+    pub fn enter(&self, data: &Ref<IDataObject>, point: &POINTL, effect: *const DROPEFFECT) {
+        if let (Some(helper), Ok(data)) = (&self.helper, data.ok()) {
+            // SAFETY: The data object and the point live through the call.
+            let _ = unsafe { helper.DragEnter(self.hwnd, data, &screen(point), read(effect)) };
+        }
+    }
+
+    pub fn over(&self, point: &POINTL, effect: *const DROPEFFECT) {
+        if let Some(helper) = &self.helper {
+            // SAFETY: The point lives through the call.
+            let _ = unsafe { helper.DragOver(&screen(point), read(effect)) };
+        }
+    }
+
+    pub fn leave(&self) {
+        if let Some(helper) = &self.helper {
+            // SAFETY: Takes no arguments.
+            let _ = unsafe { helper.DragLeave() };
+        }
+    }
+
+    pub fn dropped(&self, data: &Ref<IDataObject>, point: &POINTL, effect: *const DROPEFFECT) {
+        if let (Some(helper), Ok(data)) = (&self.helper, data.ok()) {
+            // SAFETY: The data object and the point live through the call.
+            let _ = unsafe { helper.Drop(data, &screen(point), read(effect)) };
+        }
+    }
+}
+
+fn screen(point: &POINTL) -> POINT {
+    POINT {
+        x: point.x,
+        y: point.y,
+    }
+}
+
+fn read(effect: *const DROPEFFECT) -> DROPEFFECT {
+    // SAFETY: OLE passes null or a valid pointer.
+    unsafe { effect.as_ref() }
+        .copied()
+        .unwrap_or(DROPEFFECT_NONE)
+}
+
 #[implement(IDropTarget)]
-pub struct DropTarget;
+pub struct DropTarget {
+    image: DragImage,
+}
+
+impl DropTarget {
+    pub fn new(hwnd: HWND) -> Self {
+        Self {
+            image: DragImage::new(hwnd),
+        }
+    }
+}
 
 /// Picks a drop effect allowed by the drag source. Some third-party file
 /// managers omit `DROPEFFECT_LINK`, so pin drops fall back to copy or move.
@@ -57,6 +128,7 @@ impl IDropTarget_Impl for DropTarget_Impl {
     ) -> Result<()> {
         let files = data.ok().map(dropped_files).unwrap_or_default();
         answer(effect, app::drag_enter(files, point.x, point.y));
+        self.image.enter(&data, point, effect);
         Ok(())
     }
 
@@ -67,22 +139,25 @@ impl IDropTarget_Impl for DropTarget_Impl {
         effect: *mut DROPEFFECT,
     ) -> Result<()> {
         answer(effect, app::drag_over(point.x, point.y));
+        self.image.over(point, effect);
         Ok(())
     }
 
     fn DragLeave(&self) -> Result<()> {
+        self.image.leave();
         app::drag_leave();
         Ok(())
     }
 
     fn Drop(
         &self,
-        _data: Ref<IDataObject>,
+        data: Ref<IDataObject>,
         _keys: MODIFIERKEYS_FLAGS,
         point: &POINTL,
         effect: *mut DROPEFFECT,
     ) -> Result<()> {
         answer(effect, app::drop_files(point.x, point.y));
+        self.image.dropped(&data, point, effect);
         Ok(())
     }
 }

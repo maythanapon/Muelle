@@ -52,6 +52,9 @@ const MISSES_BEFORE_RESTORE: u8 = 4;
 /// AppBar reservation and its low-level mouse hook, which lags the mouse
 /// system-wide until Windows drops it.
 const MISSES_BEFORE_REPLACE: u8 = 12;
+/// The dock keeps about 100 MB. Past this something in it never stops asking
+/// for more, and would take the whole computer down (issue #453).
+const MEMORY_LIMIT: usize = 2 << 30;
 /// A hung UI cannot process WM_CLOSE; don't wait long before terminating it.
 const HUNG_CLOSE_TIMEOUT_MS: u32 = 1_000;
 /// `recovery::can_restart` window for a hang. Longer than device loss's minute,
@@ -128,6 +131,8 @@ enum Verdict {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Probe {
     Answered,
+    /// Answered from inside this action (see `app::busy_with`).
+    Busy(u32),
     /// No dock window of this process: still starting, or already closing.
     NoWindow,
     /// The window exists and didn't answer in time.
@@ -140,14 +145,28 @@ struct Health {
     /// Consecutive `Probe::Hung`. Only these replace the dock: a missing
     /// window (a slow start at sign-in) only ever gives the taskbar back.
     hung: u8,
+    /// The action it was in at the last check.
+    busy: Option<u32>,
     restored: bool,
     replaced: bool,
 }
 
 impl Health {
     fn observe(&mut self, probe: Probe) -> Verdict {
-        if probe == Probe::Answered {
-            *self = Self::default();
+        // Still in the same action as at the last check: it answers from
+        // inside the call it is stuck in, but takes no click.
+        let probe = match probe {
+            Probe::Busy(action) if self.busy == Some(action) => Probe::Hung,
+            other => other,
+        };
+        if let Probe::Answered | Probe::Busy(_) = probe {
+            *self = Self {
+                busy: match probe {
+                    Probe::Busy(action) => Some(action),
+                    _ => None,
+                },
+                ..Self::default()
+            };
             return Verdict::Fine;
         }
         self.missed = self.missed.saturating_add(1);
@@ -365,6 +384,25 @@ fn watch(pid: u32, process: HANDLE, recovery: HANDLE, recovered: bool) -> Result
         if wait != WAIT_TIMEOUT {
             anyhow::bail!("el guardián no pudo esperar al dock: {wait:?}");
         }
+        if let Some(bytes) = power::private_bytes(process)
+            && bytes > MEMORY_LIMIT
+            && !debugger_attached(process)
+        {
+            let relaunch =
+                crate::recovery::can_restart(recovered, started.elapsed(), REPLACE_AGAIN_AFTER);
+            muelle_shell::log::line(&format!(
+                "memoria: el dock usa {} MB; {}",
+                bytes >> 20,
+                if relaunch {
+                    "se reemplaza"
+                } else {
+                    "se cierra sin relanzar"
+                }
+            ));
+            explain(pid);
+            let stopped = stop_dock(pid, process, HUNG_CLOSE_TIMEOUT_MS)?;
+            return Ok(stopped && relaunch);
+        }
         match health.observe(probe(pid)) {
             Verdict::Fine => {}
             Verdict::RestoreTaskbar => {
@@ -376,6 +414,7 @@ fn watch(pid: u32, process: HANDLE, recovery: HANDLE, recovered: bool) -> Result
                 taskbar::give_back_on_exit();
                 // Apps must not wait on a hung window for their overlay calls.
                 muelle_shell::taskband::restore_after_exit();
+                explain(pid);
             }
             Verdict::Replace if debugger_attached(process) => {
                 // Stopped at a breakpoint, not hung: never kill a debugged dock.
@@ -395,6 +434,20 @@ fn watch(pid: u32, process: HANDLE, recovery: HANDLE, recovered: bool) -> Result
                 return Ok(stopped && relaunch);
             }
         }
+    }
+}
+
+/// Logs what the dock's interface is doing, and what it waits for.
+fn explain(pid: u32) {
+    // SAFETY: Read-only lookups.
+    let (owner, thread) = unsafe {
+        let mut owner = 0;
+        let window = FindWindowW(DOCK_WINDOW_CLASS, None).unwrap_or_default();
+        let thread = GetWindowThreadProcessId(window, Some(&mut owner));
+        (owner, thread)
+    };
+    if owner == pid {
+        crate::hang::explain(pid, thread);
     }
 }
 
@@ -449,6 +502,7 @@ fn probe(pid: u32) -> Probe {
         if owner != pid {
             return Probe::NoWindow;
         }
+        let mut action = 0usize;
         let answered = SendMessageTimeoutW(
             window,
             crate::app::HEALTH_CHECK,
@@ -456,13 +510,13 @@ fn probe(pid: u32) -> Probe {
             LPARAM(0),
             SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT,
             PING_TIMEOUT_MS,
-            None,
+            Some(&raw mut action),
         )
         .0 != 0;
-        if answered {
-            Probe::Answered
-        } else {
-            Probe::Hung
+        match (answered, action) {
+            (false, _) => Probe::Hung,
+            (true, 0) => Probe::Answered,
+            (true, action) => Probe::Busy(action as u32),
         }
     }
 }
@@ -470,6 +524,9 @@ fn probe(pid: u32) -> Probe {
 fn restore_desktop() {
     // If the dock exited cleanly, repeating its restoration is harmless.
     taskbar::give_back_on_exit();
+    muelle_shell::desktop_icons::release();
+    // After a crash, icons that moved with the taskbar's return go back too.
+    muelle_shell::desktop_icons::finish();
     // And the taskbar's overlay calls, if the dock still held them.
     muelle_shell::taskband::restore_after_exit();
     // The dock turns off window transitions while it runs (genie effect); if
@@ -518,6 +575,12 @@ mod tests {
             // Model Windows' reported exit code without corrupting memory or
             // generating a WER dump on the developer's machine.
             std::process::exit(0xC0000005u32 as i32);
+        }
+        if mode == "greedy" {
+            // Asked for and never touched: it takes no real memory.
+            let kept: Vec<u8> = Vec::with_capacity(MEMORY_LIMIT + (64 << 20));
+            std::hint::black_box(&kept);
+            std::thread::sleep(Duration::from_secs(30));
         }
         if mode == "blocked" {
             std::thread::sleep(Duration::from_secs(30));
@@ -699,6 +762,58 @@ mod tests {
         for _ in 1..MISSES_BEFORE_RESTORE {
             assert_eq!(health.observe(Probe::Hung), Verdict::Fine);
         }
+    }
+
+    #[test]
+    fn a_dock_stuck_in_one_action_is_replaced_although_it_answers() {
+        let mut health = Health::default();
+        // At work: another action at each check.
+        for action in 1..=u32::from(MISSES_BEFORE_REPLACE) * 2 {
+            assert_eq!(health.observe(Probe::Busy(action)), Verdict::Fine);
+        }
+        // Stuck: the first check in it only notes which one it is.
+        let mut verdicts: Vec<Verdict> = (0..=MISSES_BEFORE_REPLACE)
+            .map(|_| health.observe(Probe::Busy(99)))
+            .collect();
+        assert_eq!(verdicts.pop(), Some(Verdict::Replace));
+        assert!(verdicts.contains(&Verdict::RestoreTaskbar));
+        assert!(!verdicts.contains(&Verdict::Replace));
+        // It got out: nothing is pending.
+        let mut health = Health::default();
+        for _ in 0..MISSES_BEFORE_REPLACE {
+            health.observe(Probe::Busy(7));
+        }
+        assert_eq!(health.observe(Probe::Answered), Verdict::Fine);
+        assert_eq!(health.observe(Probe::Busy(7)), Verdict::Fine);
+        assert_eq!(health.observe(Probe::Hung), Verdict::Fine);
+    }
+
+    #[test]
+    fn a_dock_that_never_stops_taking_memory_is_replaced() -> Result<()> {
+        let child = TestChild::spawn("greedy")?;
+        let request = unsafe { Owned::new(CreateEventW(None, true, false, None)?) };
+        assert!(watch(child.0.id(), child.handle(), *request, false)?);
+        assert_eq!(
+            unsafe { WaitForSingleObject(child.handle(), 0) },
+            WAIT_OBJECT_0
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_guard_can_read_how_much_memory_the_dock_uses() -> Result<()> {
+        let child = TestChild::spawn("blocked")?;
+        // With the rights `run` opens the dock with, and no more.
+        let process = unsafe {
+            Owned::new(OpenProcess(
+                PROCESS_SYNCHRONIZE | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION,
+                false,
+                child.0.id(),
+            )?)
+        };
+        let bytes = power::private_bytes(*process).context("no memory figure")?;
+        assert!(bytes > 0 && bytes < MEMORY_LIMIT, "{bytes}");
+        Ok(())
     }
 
     #[test]

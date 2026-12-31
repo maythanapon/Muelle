@@ -26,7 +26,7 @@ pub(super) struct ActiveClients {
 /// Only show a provider while its local client is running. A stored login by
 /// itself does not imply the client is in use. Walks every process: call it
 /// off the UI thread (see `Monitor::active`).
-pub(super) fn active_clients() -> ActiveClients {
+pub(super) fn active_clients(include_background: bool) -> ActiveClients {
     // SAFETY: The snapshot handle is closed before this function returns.
     let Ok(snapshot) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
         return ActiveClients::default();
@@ -51,8 +51,11 @@ pub(super) fn active_clients() -> ActiveClients {
             match name.to_ascii_lowercase().as_str() {
                 "claude.exe" => {
                     if !claude_desktop
-                        && let Some(desktop) =
-                            claude_process_in_use(entry.th32ProcessID, &mut claude_windows)
+                        && let Some(desktop) = claude_process_in_use(
+                            entry.th32ProcessID,
+                            include_background,
+                            &mut claude_windows,
+                        )
                     {
                         active.0[Provider::Claude as usize] = true;
                         claude_desktop = desktop;
@@ -88,16 +91,37 @@ pub(super) fn active_clients() -> ActiveClients {
     }
 }
 
-/// Some(false) is Code, Some(true) is a Desktop application window.
-pub(super) fn claude_process_in_use(pid: u32, windows: &mut Option<Vec<u32>>) -> Option<bool> {
+/// Classifies a `claude.exe` process from its PE subsystem (`console`) and
+/// whether background GUI apps without a visible window count (`include_background`).
+/// Returns `Some(false)` for Claude Code (console), `Some(true)` for Claude Desktop
+/// (GUI), or `None` when a Desktop process is not considered active.
+pub(super) fn classify_claude_process(
+    console: Option<bool>,
+    include_background: bool,
+    has_window: impl FnOnce() -> bool,
+) -> Option<bool> {
+    match console {
+        Some(true) => Some(false),
+        Some(false) if include_background => Some(true),
+        _ => has_window().then_some(true),
+    }
+}
+
+/// Some(false) is Code, Some(true) is Desktop (with a visible window, or in
+/// the background when `include_background` is enabled, issue #473).
+pub(super) fn claude_process_in_use(
+    pid: u32,
+    include_background: bool,
+    windows: &mut Option<Vec<u32>>,
+) -> Option<bool> {
     use windows::Win32::{
         System::Threading::{
             OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
             QueryFullProcessImageNameW,
         },
         UI::WindowsAndMessaging::{
-            EnumWindows, GWL_EXSTYLE, GetWindowLongPtrW, GetWindowTextLengthW,
-            GetWindowThreadProcessId, IsWindowVisible, WS_EX_TOOLWINDOW,
+            EnumWindows, GWL_EXSTYLE, GetWindowLongPtrW, GetWindowThreadProcessId, IsWindowVisible,
+            WS_EX_TOOLWINDOW,
         },
     };
     use windows::core::{BOOL, PWSTR};
@@ -121,19 +145,17 @@ pub(super) fn claude_process_in_use(pid: u32, windows: &mut Option<Vec<u32>>) ->
                     .map(|()| PathBuf::from(String::from_utf16_lossy(&buffer[..length as usize])))
             })
     };
-    if let Some(path) = path {
+    let console = path.and_then(|path| {
         let cache = IMAGES.get_or_init(Default::default);
         let cached = cache
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(&path)
             .copied();
-        let console = cached.unwrap_or_else(|| {
+        cached.or_else(|| {
             // The CLI and Desktop share a filename. Their PE subsystem reliably
             // distinguishes a console client from Electron, independent of install path.
-            let Some(console) = console_image(&path) else {
-                return false;
-            };
+            let console = console_image(&path)?;
             let mut cache = cache
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -141,39 +163,39 @@ pub(super) fn claude_process_in_use(pid: u32, windows: &mut Option<Vec<u32>>) ->
                 cache.clear();
             }
             cache.insert(path, console);
-            console
-        });
-        if console {
-            return Some(false);
-        }
-    }
-    // Desktop is in use only while it owns an application window (minimized
-    // windows count). Background updaters/renderers do not qualify.
-    unsafe extern "system" fn find(hwnd: HWND, data: LPARAM) -> BOOL {
-        let owners = unsafe { &mut *(data.0 as *mut Vec<u32>) };
-        if unsafe { IsWindowVisible(hwnd) }.as_bool()
-            && unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } & WS_EX_TOOLWINDOW.0 as isize == 0
-            && unsafe { GetWindowTextLengthW(hwnd) } > 0
-        {
-            let mut owner = 0;
-            unsafe {
-                GetWindowThreadProcessId(hwnd, Some(&mut owner));
-            }
-            owners.push(owner);
-        }
-        BOOL(1)
-    }
-    // Share one lazy window enumeration for all Desktop renderers in this
-    // process snapshot. Code-only scans never enumerate windows.
-    let owners = windows.get_or_insert_with(|| {
-        let mut owners = Vec::<u32>::new();
-        // SAFETY: The callback runs synchronously while this vector lives.
-        unsafe {
-            let _ = EnumWindows(Some(find), LPARAM((&raw mut owners) as isize));
-        }
-        owners
+            Some(console)
+        })
     });
-    owners.contains(&pid).then_some(true)
+    classify_claude_process(console, include_background, || {
+        // Desktop is in use while it owns an application window (minimized
+        // windows count). Background renderers only qualify when opted in.
+        unsafe extern "system" fn find(hwnd: HWND, data: LPARAM) -> BOOL {
+            let owners = unsafe { &mut *(data.0 as *mut Vec<u32>) };
+            if unsafe { IsWindowVisible(hwnd) }.as_bool()
+                && unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } & WS_EX_TOOLWINDOW.0 as isize
+                    == 0
+                && muelle_shell::tracker::has_title(hwnd)
+            {
+                let mut owner = 0;
+                unsafe {
+                    GetWindowThreadProcessId(hwnd, Some(&mut owner));
+                }
+                owners.push(owner);
+            }
+            BOOL(1)
+        }
+        // Share one lazy window enumeration for all Desktop renderers in this
+        // process snapshot. Code-only scans never enumerate windows.
+        let owners = windows.get_or_insert_with(|| {
+            let mut owners = Vec::<u32>::new();
+            // SAFETY: The callback runs synchronously while this vector lives.
+            unsafe {
+                let _ = EnumWindows(Some(find), LPARAM((&raw mut owners) as isize));
+            }
+            owners
+        });
+        owners.contains(&pid)
+    })
 }
 
 pub(super) fn console_image(path: &Path) -> Option<bool> {

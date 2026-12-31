@@ -50,6 +50,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, Error, Result, w};
 
+use crate::categories::{self, Categories};
 use crate::contents;
 use crate::dictionary::{self, Definition, Dictionary};
 use crate::history::History;
@@ -113,6 +114,8 @@ const RAISE_TIMES: u32 = 12;
 
 enum IndexUpdate {
     Apps(Vec<Entry>),
+    /// Which category Start has each app in, where Windows says so.
+    Categories(Option<Categories>),
     /// Always the last message of a rebuild, with the request's number.
     Files(u64, Vec<Entry>),
 }
@@ -141,7 +144,8 @@ fn spawn_indexer(window: HWND) -> (Sender<(u64, index::Options)>, Receiver<Index
             }
             // On failure, keep whatever list of apps we already have.
             if let Ok(apps) = index::apps() {
-                publish(IndexUpdate::Apps(apps));
+                publish(IndexUpdate::Apps(apps.clone()));
+                publish(IndexUpdate::Categories(categories::read(&apps)));
             }
             let files = index::files(&request.1);
             if !publish(IndexUpdate::Files(request.0, files)) {
@@ -213,6 +217,8 @@ struct App {
     pins: Pins,
     /// What Start showed when last read, and the way to read it again.
     start: launch::StartView,
+    /// `None` where Windows does not sort its apps.
+    categories: Option<Categories>,
     start_requests: Sender<()>,
     start_views: Receiver<launch::StartView>,
     /// The dock's pinned apps, suggested to the launcher.
@@ -388,7 +394,7 @@ fn install(window: HWND, config: Config, config_path: PathBuf, dock: u32) -> Res
     let strings = strings::for_language(config.language);
     let appearance = config.appearance;
     let tiles = chosen_tiles(&config);
-    let dock_pins = config.pinned;
+    let dock_pins = dock_pins(&config);
     let config = config.search;
     let look = look(&config, appearance, tiles);
     let history_path = config_path.with_file_name("search-history.tsv");
@@ -419,6 +425,7 @@ fn install(window: HWND, config: Config, config_path: PathBuf, dock: u32) -> Res
         turned: None,
         pins: Pins::load(history_path.with_file_name("launchpad-pins.txt")),
         start: launch::StartView::default(),
+        categories: None,
         start_requests,
         start_views,
         dock_pins,
@@ -540,6 +547,12 @@ fn look(config: &SearchConfig, appearance: Appearance, tiles: Option<tiles::Styl
 
 /// What the dock's icons are on, which the launcher's follow. `None` keeps
 /// each app's own icon.
+/// The apps pinned to the dock, those in its groups too.
+fn dock_pins(config: &Config) -> Vec<String> {
+    let grouped = config.groups.iter().flat_map(|group| &group.apps);
+    config.pinned.iter().chain(grouped).cloned().collect()
+}
+
 fn chosen_tiles(config: &Config) -> Option<tiles::Style> {
     config.icon_tiles.then(|| tiles::Style::of(config))
 }
@@ -657,7 +670,7 @@ impl App {
         self.strings = strings;
         self.appearance = config.appearance;
         self.tiles = chosen_tiles(&config);
-        self.dock_pins = config.pinned;
+        self.dock_pins = dock_pins(&config);
         self.config = config.search;
         self.sync_hotkey();
         if language_changed {
@@ -702,6 +715,7 @@ impl App {
                     apps.extend(index::settings(self.strings));
                     self.apps = apps;
                 }
+                IndexUpdate::Categories(categories) => self.categories = categories,
                 IndexUpdate::Files(id, files) if id == self.index_id => {
                     self.files = files;
                     self.narrowing.clear();
@@ -1227,6 +1241,9 @@ impl App {
             VK_ESCAPE if self.field.is_empty() => Action::Hide,
             VK_ESCAPE => {
                 self.field.clear();
+                if let Some(launch) = &mut self.launch {
+                    launch.searching = false;
+                }
                 self.edited()
             }
             VK_RETURN => self.activate(control, key_down(VK_SHIFT)),
@@ -1588,6 +1605,8 @@ fn reload(window: HWND) {
     // The dock also writes this file, for its pinned and recent apps.
     let changed = with_app(|app| {
         app.config_stamp = stamp;
+        // On their own, they change nothing on screen: only what a menu offers.
+        app.dock_pins = dock_pins(&config);
         let same = config.search == app.config
             && config.appearance == app.appearance
             && chosen_tiles(&config) == app.tiles

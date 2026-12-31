@@ -13,11 +13,13 @@ mod es;
 mod fa;
 mod fr;
 mod hi;
+mod it;
 mod ko;
 mod pt;
 mod ru;
 mod tr;
 mod zh;
+mod zh_tw;
 
 #[cfg(test)]
 pub use en::STRINGS as ENGLISH;
@@ -95,18 +97,31 @@ pub struct Strings {
     /// When a file was changed.
     pub today: &'static str,
     pub yesterday: &'static str,
+    /// `{n}` is a number.
+    pub minutes_ago: &'static str,
+    pub hours_ago: &'static str,
 
     /// The full-screen launcher.
     pub search_apps: &'static str,
     pub pinned: &'static str,
     pub recommended: &'static str,
     pub all_apps: &'static str,
+    /// Under a new app, among the recommendations.
+    pub recently_added: &'static str,
+    /// In the order of `categories::Category`.
+    pub categories: [&'static str; 10],
     pub lock: &'static str,
     pub sleep: &'static str,
+    pub hibernate: &'static str,
     pub sign_out: &'static str,
     pub restart: &'static str,
     pub shut_down: &'static str,
     pub confirm: &'static str,
+    pub move_first: &'static str,
+    pub move_left: &'static str,
+    pub move_right: &'static str,
+    pub pin_to_dock: &'static str,
+    pub unpin_from_dock: &'static str,
     pub pin: &'static str,
     pub unpin: &'static str,
     pub open: &'static str,
@@ -142,7 +157,8 @@ pub fn for_language(language: Language) -> &'static Strings {
         Language::En => UiLanguage::English,
         Language::Fr => UiLanguage::French,
         Language::De => UiLanguage::German,
-        Language::Zh => UiLanguage::Chinese,
+        Language::Zh => UiLanguage::ChineseSimplified,
+        Language::ZhTw => UiLanguage::ChineseTraditional,
         Language::Hi => UiLanguage::Hindi,
         Language::Ar => UiLanguage::Arabic,
         Language::Bn => UiLanguage::Bengali,
@@ -151,6 +167,8 @@ pub fn for_language(language: Language) -> &'static Strings {
         Language::Ko => UiLanguage::Korean,
         Language::Fa => UiLanguage::Persian,
         Language::Tr => UiLanguage::Turkish,
+        Language::Vi => UiLanguage::Vietnamese,
+        Language::It => UiLanguage::Italian,
     };
     catalog(chosen)
 }
@@ -161,7 +179,8 @@ fn catalog(language: UiLanguage) -> &'static Strings {
         UiLanguage::English => &en::STRINGS,
         UiLanguage::French => &fr::STRINGS,
         UiLanguage::German => &de::STRINGS,
-        UiLanguage::Chinese => &zh::STRINGS,
+        UiLanguage::ChineseSimplified => &zh::STRINGS,
+        UiLanguage::ChineseTraditional => &zh_tw::STRINGS,
         UiLanguage::Hindi => &hi::STRINGS,
         UiLanguage::Arabic => &ar::STRINGS,
         UiLanguage::Bengali => &bn::STRINGS,
@@ -170,6 +189,8 @@ fn catalog(language: UiLanguage) -> &'static Strings {
         UiLanguage::Korean => &ko::STRINGS,
         UiLanguage::Persian => &fa::STRINGS,
         UiLanguage::Turkish => &tr::STRINGS,
+        UiLanguage::Vietnamese => &en::STRINGS,
+        UiLanguage::Italian => &it::STRINGS,
     }
 }
 
@@ -179,8 +200,8 @@ mod tests {
 
     #[test]
     fn every_language_is_complete_and_keeps_its_placeholders() {
-        use Language::{Ar, Bn, De, En, Es, Fa, Fr, Hi, Ko, Pt, Ru, Tr, Zh};
-        for language in [En, Es, Fr, De, Zh, Hi, Ar, Bn, Pt, Ru, Ko, Fa, Tr] {
+        use Language::{Ar, Bn, De, En, Es, Fa, Fr, Hi, It, Ko, Pt, Ru, Tr, Zh, ZhTw};
+        for language in [En, Es, Fr, De, Zh, ZhTw, Hi, Ar, Bn, Pt, Ru, Ko, Fa, Tr, It] {
             let s = for_language(language);
             for (text, placeholders) in [
                 (s.search_for, &["{text}"][..]),

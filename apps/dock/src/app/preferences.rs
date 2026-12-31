@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use muelle_config::{Config, DockGroup, MenuBarIcon};
 use muelle_core::roster::{Group, Roster};
 use muelle_shell::{
-    pins::{app_exists, taskbar_pins, taskbar_pins_if_readable},
+    pins::taskbar_pins,
     system::{monitor_at, monitor_rects, primary_monitor},
     tracker::{self, normalize_id},
 };
@@ -148,91 +148,6 @@ pub(super) fn load_settings() -> (Config, Roster) {
     (config, roster)
 }
 
-/// Saved apps that no longer exist: uninstalled, or on a fixed drive that lost
-/// them.
-#[derive(Debug, Default)]
-pub(super) struct MissingApps {
-    pinned: Vec<String>,
-    recent: Vec<String>,
-}
-
-impl MissingApps {
-    /// Checks every app. Each check can touch the disk or the shell, so this is
-    /// slow at sign-in.
-    fn find(pinned: Vec<String>, recent: &[String]) -> Self {
-        Self {
-            pinned: pinned.into_iter().filter(|id| !app_exists(id)).collect(),
-            recent: recent
-                .iter()
-                .filter(|id| !app_exists(id))
-                .cloned()
-                .collect(),
-        }
-    }
-}
-
-/// What startup checks off the UI thread, for [`App::apply_startup_checks`].
-struct StartupChecks {
-    missing: MissingApps,
-    taskbar_pins: Option<Vec<String>>,
-}
-
-static STARTUP_CHECKS: std::sync::Mutex<Option<StartupChecks>> = std::sync::Mutex::new(None);
-/// Set once a pin change was synced: what startup read before it is stale.
-static PINS_SYNCED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Checks, on a background thread, which saved apps were uninstalled and what
-/// is pinned on the Windows taskbar, then posts `message` to `window`. Both
-/// read the disk and resolve shortcuts through the shell: 0.2-0.6 s at sign-in
-/// that used to come before the dock's first frame. If the thread cannot
-/// start, checks here instead.
-pub(super) fn check_startup_apps(
-    window: windows::Win32::Foundation::HWND,
-    message: u32,
-    pinned: Vec<String>,
-    recent: Vec<String>,
-) {
-    use windows::Win32::{
-        Foundation::{HWND, LPARAM, WPARAM},
-        System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
-        UI::WindowsAndMessaging::PostMessageW,
-    };
-
-    fn check(pinned: Vec<String>, recent: &[String]) -> StartupChecks {
-        StartupChecks {
-            missing: MissingApps::find(pinned, recent),
-            taskbar_pins: taskbar_pins_if_readable(),
-        }
-    }
-    fn deliver(window: HWND, message: u32, checks: StartupChecks) {
-        if let Ok(mut slot) = STARTUP_CHECKS.lock() {
-            *slot = Some(checks);
-        }
-        // SAFETY: Posting fails harmlessly if the window is already gone.
-        let _ = unsafe { PostMessageW(Some(window), message, WPARAM(0), LPARAM(0)) };
-    }
-
-    // The thread only posts to the handle; it does not touch the window.
-    let raw = window.0 as isize;
-    let (thread_pinned, thread_recent) = (pinned.clone(), recent.clone());
-    let spawned = std::thread::Builder::new()
-        .name("muelle-startup-checks".into())
-        .spawn(move || {
-            // SAFETY: This thread owns its apartment; it is balanced below,
-            // after every shell object the checks made is released.
-            let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-            let checks = check(thread_pinned, &thread_recent);
-            if com.is_ok() {
-                // SAFETY: Balances the successful CoInitializeEx above.
-                unsafe { CoUninitialize() };
-            }
-            deliver(HWND(raw as *mut _), message, checks);
-        });
-    if spawned.is_err() {
-        deliver(window, message, check(pinned, &recent));
-    }
-}
-
 pub(super) fn save_settings(roster: &Roster, config: &Config) {
     if let Err(error) = save_dock_config(&muelle_config::default_path(), roster, config, false) {
         eprintln!("muelle: {error}");
@@ -267,17 +182,6 @@ pub(super) fn save_dock_config(
     Ok(saved)
 }
 
-/// Takes the shortcuts folder out of the dock. Only that preference changes
-/// on disk: Settings owns the others and may have changed them since.
-pub(super) fn forget_shortcuts_folder(config: &Config) -> Result<()> {
-    muelle_config::update(&muelle_config::default_path(), |saved| {
-        let mut saved = saved.unwrap_or_else(|| config.clone());
-        saved.shortcuts_folder = None;
-        Ok(saved)
-    })?;
-    Ok(())
-}
-
 /// Persists only the dock-owned `pinned_folders` list without overwriting
 /// preferences owned by Settings.
 pub(super) fn save_pinned_folders(config: &Config) {
@@ -287,6 +191,18 @@ pub(super) fn save_pinned_folders(config: &Config) {
         Ok(saved)
     }) {
         eprintln!("muelle: {error}");
+    }
+}
+
+/// Persists only the order of the menu bar's tray icons.
+pub(super) fn save_tray_order(config: &Config) {
+    let order = config.menu_bar_tray_order.iter().cloned();
+    let patch = serde_json::Map::from_iter([(
+        "menuBarTrayOrder".to_owned(),
+        serde_json::Value::from_iter(order),
+    )]);
+    if let Err(error) = muelle_config::update_preferences(&muelle_config::default_path(), patch) {
+        muelle_shell::log::line(&format!("orden de la bandeja: {error:#}"));
     }
 }
 
@@ -345,6 +261,11 @@ impl App {
                 return Ok(());
             }
         }
+        if super::desktop_date::only_date_changed(&self.config, &config) {
+            self.config = config;
+            self.desktop_date_changed();
+            return Ok(());
+        }
         if config.start_icon != self.config.start_icon {
             self.redraw_start();
         }
@@ -364,6 +285,13 @@ impl App {
             // Labels are drawn text: redraw them in the new language.
             self.assets_for = None;
         }
+        if config.mascot_design != self.config.mascot_design {
+            // What is out wears the old design; `refresh` brings the new one.
+            crate::mascot::custom::set(config.mascot_design.as_ref());
+            if config.mascot_character == muelle_config::MascotCharacter::Custom {
+                self.suspend_companion();
+            }
+        }
         // The dock and the menu bar key their looks on it: `refresh` redraws both.
         crate::appearance::set(config.appearance);
         crate::appearance::set_menu_bar(config.menu_bar_appearance);
@@ -380,6 +308,8 @@ impl App {
             || config.appearance != self.config.appearance
             || config.language != self.config.language;
         let follow_changed = config.menu_bar_dim_inactive != self.config.menu_bar_dim_inactive;
+        let date_changed = config.desktop_date != self.config.desktop_date
+            || config.desktop_date_place != self.config.desktop_date_place;
         let moved = config.dock_position != self.config.dock_position
             || config.dock_position_by_display != self.config.dock_position_by_display
             || config.dock_monitor != self.config.dock_monitor
@@ -410,6 +340,9 @@ impl App {
             self.sync()?;
         }
         self.apply_menu_bar_setting();
+        if date_changed {
+            self.desktop_date_changed();
+        }
         self.watch_win_key();
         self.update_menu_bar_app()?;
         self.calm_windows();
@@ -433,75 +366,6 @@ impl App {
         self.render()
     }
 
-    /// Adds the apps pinned to the Windows taskbar that the dock does not
-    /// have yet, in the taskbar's order, after the dock's own pins. Nothing is
-    /// removed or reordered: the dock imports them by itself only the first
-    /// time it runs, and pins the user removed since then stay removed until
-    /// they ask for this.
-    /// Brings pins and unpins made on the Windows taskbar to the dock, as if
-    /// it were the taskbar: what was pinned there is pinned here, what was
-    /// unpinned there is unpinned here. Apps pinned only in the dock stay.
-    /// Windows offers no way to do the reverse (pin to the taskbar).
-    pub(super) fn sync_taskbar_pins(&mut self) -> Result<()> {
-        PINS_SYNCED.store(true, std::sync::atomic::Ordering::Relaxed);
-        let pruned = self.prune_missing_apps();
-        self.apply_taskbar_pins(pruned)
-    }
-
-    /// `sync_taskbar_pins` for a caller that has just run
-    /// `prune_missing_apps` itself (startup), so each pinned app's existence
-    /// is checked once. `pruned` says whether that prune changed anything
-    /// still unsaved.
-    pub(super) fn apply_taskbar_pins(&mut self, pruned: bool) -> Result<()> {
-        self.apply_read_taskbar_pins(pruned, taskbar_pins_if_readable())
-    }
-
-    /// `apply_taskbar_pins` with Windows' pinned list already read, as the
-    /// startup checks do off the UI thread.
-    fn apply_read_taskbar_pins(
-        &mut self,
-        pruned: bool,
-        current: Option<Vec<String>>,
-    ) -> Result<()> {
-        let Some(current) = current else {
-            if pruned {
-                save_settings(&self.roster, &self.config);
-                return self.refresh();
-            }
-            return Ok(());
-        };
-        let Some(previous) = self.config.taskbar_pins.replace(current.clone()) else {
-            // First look since this feature: keep the dock as the user left it,
-            // but add the Store apps pinned in Windows. Versions before 0.1.7
-            // could not import them, so their absence was never a choice; on
-            // Windows 10 most default pins (Store, Mail) are Store apps.
-            for id in current
-                .iter()
-                .filter(|id| id.starts_with("shell:AppsFolder\\"))
-            {
-                self.roster.pin(id);
-            }
-            save_settings(&self.roster, &self.config);
-            return self.refresh();
-        };
-        if previous == current {
-            if pruned {
-                save_settings(&self.roster, &self.config);
-                return self.refresh();
-            }
-            return Ok(());
-        }
-        for id in current.iter().filter(|id| !previous.contains(id)) {
-            self.roster.pin(id);
-        }
-        for id in previous.iter().filter(|id| !current.contains(id)) {
-            self.roster.unpin(id);
-        }
-        apply_explorer_pin(&mut self.roster, self.config.pin_explorer);
-        save_settings(&self.roster, &self.config);
-        self.refresh()
-    }
-
     /// Migrates any legacy `shell:AppsFolder\Microsoft.Windows.Explorer` pin
     /// left by older versions to the built-in Explorer pin and persists it.
     pub(super) fn migrate_legacy_explorer_pin(&mut self) {
@@ -521,43 +385,6 @@ impl App {
         {
             eprintln!("muelle: {error}");
         }
-    }
-
-    /// Removes apps that were uninstalled, so no broken icon stays behind, as
-    /// the Windows taskbar drops them: pinned apps (in groups too) and recent
-    /// apps (issue #25). Returns whether anything changed.
-    pub(super) fn prune_missing_apps(&mut self) -> bool {
-        let missing = MissingApps::find(self.roster.pinned_apps(), self.roster.recent());
-        self.forget_missing(&missing)
-    }
-
-    /// Removes the apps `missing` lists. Returns whether anything changed.
-    fn forget_missing(&mut self, missing: &MissingApps) -> bool {
-        for id in &missing.pinned {
-            self.roster.unpin(id);
-        }
-        for id in &missing.recent {
-            self.roster.forget_recent(id);
-        }
-        !missing.pinned.is_empty() || !missing.recent.is_empty()
-    }
-
-    /// Applies what [`check_startup_apps`] found: the uninstalled apps leave
-    /// the dock and the pins changed on the Windows taskbar while Muelle was
-    /// closed come in, as `sync_taskbar_pins` would.
-    pub(super) fn apply_startup_checks(&mut self) -> Result<()> {
-        let Some(checks) = STARTUP_CHECKS.lock().ok().and_then(|mut slot| slot.take()) else {
-            return Ok(());
-        };
-        super::lifecycle::probe("startup checks arrived");
-        let pruned = self.forget_missing(&checks.missing);
-        // A change synced meanwhile is newer: the older list would undo it.
-        let pins = checks
-            .taskbar_pins
-            .filter(|_| !PINS_SYNCED.load(std::sync::atomic::Ordering::Relaxed));
-        let applied = self.apply_read_taskbar_pins(pruned, pins);
-        super::lifecycle::probe("startup checks applied");
-        applied
     }
 
     pub(super) fn toggle_hiding(&mut self) -> Result<()> {
@@ -581,9 +408,7 @@ impl App {
     pub(super) fn apply_menu_bar_setting(&mut self) {
         // Never from tests: it writes the real settings of Claude Code.
         if !cfg!(test) {
-            crate::claude::sync_settings(
-                self.config.menu_bar && self.config.menu_bar_island_ai_notices,
-            );
+            crate::claude::sync_settings(self.config.claude_notices());
         }
         super::lifecycle::probe("menubar apply: claude sync_settings done");
         let widgets = MenuBarWidgets {
@@ -629,17 +454,27 @@ impl App {
             usage_weekly: self.config.menu_bar_usage_weekly,
             usage_percent: self.config.menu_bar_usage_percent,
         };
-        // Turned off, or with no bar to drop files on, the shelf's copies go.
-        if !self.config.menu_bar || !self.config.menu_bar_shelf {
+        // With nowhere left to drop files on, the shelf's copies go.
+        if !self.config.shelf() {
             crate::shelf::clear();
         }
+        // Ensure the single shared media watcher is up to date before creating
+        // or updating the menu bar.
+        self.sync_media_watch();
+        self.sync_dock_status_watchers();
+        self.sync_usage_monitor();
+        self.sync_shelf_listener();
         if !self.config.menu_bar {
             self.menubar = None;
         } else if self.menubar.is_none() {
-            self.menubar = MenuBar::create(
+            let bar_media = self
+                .config
+                .menu_bar_music
+                .then(|| self.dock_media.watch.clone())
+                .flatten();
+            self.menubar = MenuBar::create_with_media(
                 &self.gfx,
-                self.config.ai_usage,
-                self.config.menu_bar_music,
+                bar_media,
                 self.config.menu_bar_auto_hide,
                 widgets,
             )
@@ -648,6 +483,16 @@ impl App {
             super::lifecycle::probe("menubar apply: MenuBar::create done");
         }
         if let Some(bar) = &mut self.menubar {
+            let bar_media = self
+                .config
+                .menu_bar_music
+                .then(|| self.dock_media.watch.clone())
+                .flatten();
+            let bar_usage = self
+                .config
+                .ai_usage
+                .then(|| self.dock_usage.monitor.clone())
+                .flatten();
             bar.set_clock_target(self.config.menu_bar_clock_target.as_deref());
             // A shutdown scheduled before Muelle restarted, on this boot.
             if bar.shutdown_at().is_none()
@@ -657,16 +502,21 @@ impl App {
                 muelle_shell::log::line(&format!("cuenta del apagado: {error:#}"));
             }
             let pr = |l: &str| super::lifecycle::probe(&format!("menubar apply: {l}"));
+            let quotes = crate::quote::Quotes::in_menu_bar(&self.config);
+            let focus = self
+                .focus
+                .map(|session| session.label(std::time::Instant::now()));
             let applied = bar
-                .set_auto_hide(self.config.menu_bar_auto_hide)
+                .set_tray_order(&self.gfx, &self.config.tray_order())
+                .and_then(|()| bar.set_auto_hide(self.config.menu_bar_auto_hide))
                 .and_then(|()| bar.set_smart_hide(self.config.menu_bar_smart_hide))
                 .inspect(|()| pr("hide set"))
-                .and_then(|()| bar.set_usage_enabled(&self.gfx, self.config.ai_usage))
+                .and_then(|()| bar.set_usage_monitor(&self.gfx, bar_usage))
                 .inspect(|()| pr("usage set"))
-                .and_then(|()| bar.set_media_enabled(&self.gfx, self.config.menu_bar_music))
+                .and_then(|()| bar.set_media_watch(&self.gfx, bar_media))
                 .inspect(|()| pr("media set"))
                 .and_then(|()| {
-                    bar.set_local_music(
+                    bar.set_local_music_state(
                         &self.gfx,
                         self.config.menu_bar_local_music,
                         self.config.menu_bar_music_folder.as_deref(),
@@ -675,6 +525,8 @@ impl App {
                 .inspect(|()| pr("local music set"))
                 .and_then(|()| bar.set_widgets(&self.gfx, widgets))
                 .inspect(|()| pr("widgets set"))
+                .and_then(|()| bar.set_quotes(&self.gfx, quotes))
+                .and_then(|()| bar.set_focus_label(&self.gfx, focus))
                 .and_then(|()| {
                     let picture = self
                         .config
@@ -698,7 +550,11 @@ impl App {
                         .app_badges
                         .as_ref()
                         .map_or_else(Default::default, muelle_shell::app_badges::Watch::toasts);
-                    bar.set_notifications(&self.gfx, toasts)
+                    let silenced = self
+                        .quiet
+                        .as_ref()
+                        .is_some_and(muelle_shell::quiet::Watch::is_silenced);
+                    bar.set_notifications(&self.gfx, toasts, silenced)
                 });
             if let Err(error) = applied {
                 eprintln!("muelle: barra superior: {error:#}");
@@ -706,10 +562,15 @@ impl App {
         }
         super::lifecycle::probe("menubar apply: setters done");
         self.sync_calendar();
+        // Whether the bar reads them for the Dock too is known only now.
+        self.sync_dock_accessories();
+        self.sync_dock_moments();
         self.sync_menu_bar_displays();
         super::lifecycle::probe("menubar apply: sync_menu_bar_displays done");
         self.apply_edge_settings();
         super::lifecycle::probe("menubar apply: apply_edge_settings done");
+        self.sync_desktop_icons();
+        self.sync_weather();
     }
 
     /// Copies of the menu bar on the other displays, when chosen; run again
@@ -810,6 +671,7 @@ fn dock_geometry_only(previous: &Config, next: &Config) -> bool {
             icon_tint: next.icon_tint.clone(),
             explorer_icon: next.explorer_icon,
             start_icon: next.start_icon,
+            holiday_theme: next.holiday_theme,
             ..previous.clone()
         }
 }
@@ -837,6 +699,7 @@ mod dock_preferences_tests {
             magnification: false,
             icon_tiles: true,
             icon_tile_scale: 115,
+            holiday_theme: false,
             icon_tile_colors: [("a.exe".to_owned(), "#ff0000".to_owned())].into(),
             ..previous.clone()
         };
@@ -957,7 +820,10 @@ mod dock_preferences_tests {
         )));
         let initial = Config {
             pinned: vec!["editor".into()],
-            shortcuts_folder: Some("C:\\Projects".into()),
+            pinned_folders: vec![muelle_config::PinnedFolder {
+                path: "C:\\Projects".into(),
+                ..Default::default()
+            }],
             mascot: false,
             ..Config::default()
         };
@@ -969,7 +835,7 @@ mod dock_preferences_tests {
         let saved = hide_fixed_item(&file.0, Role::Start)?;
         assert!(!saved.show_downloads && !saved.show_trash && !saved.show_start);
         assert_eq!(saved.pinned, initial.pinned);
-        assert_eq!(saved.shortcuts_folder, initial.shortcuts_folder);
+        assert_eq!(saved.pinned_folders, initial.pinned_folders);
         assert!(!saved.mascot);
         let before = std::fs::read(&file.0)?;
         assert!(hide_fixed_item(&file.0, Role::App).is_err());

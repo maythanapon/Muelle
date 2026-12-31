@@ -32,8 +32,8 @@ use windows::{
             HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
             Shell::{FOLDERID_Downloads, KF_FLAG_DEFAULT, SHGetKnownFolderPath},
             WindowsAndMessaging::{
-                FindWindowW, GetShellWindow, GetSystemMetrics, SM_SHUTTINGDOWN,
-                SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
+                GetShellWindow, GetSystemMetrics, SM_SHUTTINGDOWN, SPI_GETCLIENTAREAANIMATION,
+                SystemParametersInfoW,
             },
         },
     },
@@ -78,7 +78,7 @@ enum ReadyEventState {
 #[must_use]
 pub fn shell_windows_ready() -> bool {
     // SAFETY: Read-only window handle queries with a static class name.
-    unsafe { !GetShellWindow().is_invalid() && FindWindowW(w!("Shell_TrayWnd"), None).is_ok() }
+    unsafe { !GetShellWindow().is_invalid() && crate::tray_feed::taskbar().is_some() }
 }
 
 fn session_shutting_down() -> bool {
@@ -590,29 +590,35 @@ pub fn window_screen(window: isize) -> Option<RECT> {
     }
 }
 
+/// This thread sees every display in its own physical pixels while it lives.
+pub(crate) struct PerMonitorDpi(windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT);
+
+impl PerMonitorDpi {
+    pub(crate) fn enter() -> Self {
+        use windows::Win32::UI::HiDpi::{
+            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
+        };
+        // SAFETY: Changes only this thread's DPI context, restored on drop.
+        Self(unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) })
+    }
+}
+
+impl Drop for PerMonitorDpi {
+    fn drop(&mut self) {
+        if !self.0.0.is_null() {
+            // SAFETY: Restores this thread's previous DPI context.
+            unsafe {
+                windows::Win32::UI::HiDpi::SetThreadDpiAwarenessContext(self.0);
+            }
+        }
+    }
+}
+
 /// Each connected display with its scale, the primary first, in physical
 /// pixels even when the calling process is not DPI aware.
 #[must_use]
 pub fn monitors() -> Vec<Monitor> {
-    use windows::Win32::UI::HiDpi::{
-        DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
-        SetThreadDpiAwarenessContext,
-    };
-    struct Restore(DPI_AWARENESS_CONTEXT);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            if !self.0.0.is_null() {
-                // SAFETY: Restores this thread's previous DPI context.
-                unsafe {
-                    SetThreadDpiAwarenessContext(self.0);
-                }
-            }
-        }
-    }
-    // SAFETY: Changes only this thread's DPI context, restored on return.
-    let _restore = Restore(unsafe {
-        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
-    });
+    let _dpi = PerMonitorDpi::enter();
     let primary = primary_monitor();
     let mut all: Vec<Monitor> = monitor_rects()
         .into_iter()
@@ -752,7 +758,8 @@ pub enum UiLanguage {
     English,
     French,
     German,
-    Chinese,
+    ChineseSimplified,
+    ChineseTraditional,
     Hindi,
     Arabic,
     Bengali,
@@ -761,6 +768,8 @@ pub enum UiLanguage {
     Korean,
     Persian,
     Turkish,
+    Vietnamese,
+    Italian,
 }
 
 /// The Windows display language, or English when Muelle has no text in it.
@@ -772,12 +781,17 @@ pub fn ui_language() -> UiLanguage {
 }
 
 fn ui_language_from_id(language: u16) -> UiLanguage {
+    match language {
+        0x0404 | 0x0C04 | 0x1404 | 0x7C04 => return UiLanguage::ChineseTraditional,
+        0x0804 | 0x1004 => return UiLanguage::ChineseSimplified,
+        _ => {}
+    }
     // PRIMARYLANGID: regional variants share the low ten bits.
     match language & 0x3FF {
         0x0A => UiLanguage::Spanish,
         0x0C => UiLanguage::French,
         0x07 => UiLanguage::German,
-        0x04 => UiLanguage::Chinese,
+        0x04 => UiLanguage::ChineseSimplified,
         0x39 => UiLanguage::Hindi,
         0x01 => UiLanguage::Arabic,
         0x45 => UiLanguage::Bengali,
@@ -786,6 +800,8 @@ fn ui_language_from_id(language: u16) -> UiLanguage {
         0x12 => UiLanguage::Korean,
         0x29 => UiLanguage::Persian,
         0x1F => UiLanguage::Turkish,
+        0x2A => UiLanguage::Vietnamese,
+        0x10 => UiLanguage::Italian,
         _ => UiLanguage::English,
     }
 }
@@ -849,11 +865,29 @@ pub fn battery() -> Option<Battery> {
         })
 }
 
-/// Current date and time in the regional format of the user, e.g. "vie 13 nov  19:42".
+/// Current date and time in the regional format of the user, e.g. "vie 13 mar 19:42".
 #[must_use]
 pub fn clock_text() -> String {
     let (date, time) = now_text(w!("ddd d MMM"));
     format!("{date}  {time}")
+}
+
+/// Current date and time in Vietnamese format, e.g. "Chủ nhật, 27/12/2026  00:01 AM".
+#[must_use]
+pub fn clock_text_vi() -> String {
+    let (weekday_en, _) = now_text_locale(w!("en-US"), w!("ddd"));
+    let weekday_vi = match weekday_en.trim() {
+        "Sun" => "Chủ nhật",
+        "Mon" => "Thứ 2",
+        "Tue" => "Thứ 3",
+        "Wed" => "Thứ 4",
+        "Thu" => "Thứ 5",
+        "Fri" => "Thứ 6",
+        "Sat" => "Thứ 7",
+        other => other,
+    };
+    let (date, time) = now_text_locale(w!("vi-VN"), w!("dd/MM/yyyy"));
+    format!("{weekday_vi}, {date}  {time}")
 }
 
 /// What the Dock's clock shows, in the user's regional format.
@@ -899,6 +933,49 @@ pub fn clock_lines(picture: windows::core::PCWSTR) -> ClockLines {
         time: if time.is_empty() { full } else { time },
         marker,
         date,
+    }
+}
+
+/// The time and the date in Vietnamese format for the Dock's clock.
+#[must_use]
+pub fn clock_lines_vi() -> ClockLines {
+    use windows::Win32::Globalization::{GetTimeFormatEx, TIME_NOSECONDS, TIME_NOTIMEMARKER};
+    let (weekday_en, _) = now_text_locale(w!("en-US"), w!("ddd"));
+    let weekday_vi = match weekday_en.trim() {
+        "Sun" => "CN",
+        "Mon" => "Thứ 2",
+        "Tue" => "Thứ 3",
+        "Wed" => "Thứ 4",
+        "Thu" => "Thứ 5",
+        "Fri" => "Thứ 6",
+        "Sat" => "Thứ 7",
+        other => other,
+    };
+    let (date, full) = now_text_locale(w!("vi-VN"), w!("dd/MM"));
+    let mut bare = [0u16; 32];
+    // SAFETY: The buffer lives for the call, which returns the length written
+    // including the terminator (0 on failure).
+    let len = unsafe {
+        GetTimeFormatEx(
+            None,
+            TIME_NOSECONDS | TIME_NOTIMEMARKER,
+            None,
+            None,
+            Some(&mut bare),
+        )
+    };
+    let time = String::from_utf16_lossy(&bare[..(len - 1).max(0) as usize])
+        .trim()
+        .to_owned();
+    let marker = if time.is_empty() {
+        String::new()
+    } else {
+        full.replacen(&time, "", 1).trim().to_owned()
+    };
+    ClockLines {
+        time: if time.is_empty() { full } else { time },
+        marker,
+        date: format!("{weekday_vi}, {date}"),
     }
 }
 
@@ -1033,6 +1110,34 @@ fn now_text(picture: windows::core::PCWSTR) -> (String, String) {
     (text(&date, date_len), text(&time, time_len))
 }
 
+/// The date in a specific locale and picture, and the time without seconds, now.
+fn now_text_locale(
+    locale: windows::core::PCWSTR,
+    picture: windows::core::PCWSTR,
+) -> (String, String) {
+    use windows::Win32::Globalization::{GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS};
+    let mut date = [0u16; 64];
+    let mut time = [0u16; 32];
+    // SAFETY: The buffers live for the calls, which return the length written
+    // including the terminator (0 on failure).
+    let (date_len, time_len) = unsafe {
+        (
+            GetDateFormatEx(
+                locale,
+                Default::default(),
+                None,
+                picture,
+                Some(&mut date),
+                None,
+            ),
+            GetTimeFormatEx(None, TIME_NOSECONDS, None, None, Some(&mut time)),
+        )
+    };
+    let text =
+        |buffer: &[u16], len: i32| String::from_utf16_lossy(&buffer[..(len - 1).max(0) as usize]);
+    (text(&date, date_len), text(&time, time_len))
+}
+
 #[cfg(test)]
 mod language_tests {
     use super::{UiLanguage, ui_language_from_id};
@@ -1043,8 +1148,10 @@ mod language_tests {
             (0x0409, UiLanguage::English),
             (0x080A, UiLanguage::Spanish),
             (0x0C0C, UiLanguage::French),
-            (0x0804, UiLanguage::Chinese),
-            (0x1004, UiLanguage::Chinese),
+            (0x0804, UiLanguage::ChineseSimplified),
+            (0x1004, UiLanguage::ChineseSimplified),
+            (0x0404, UiLanguage::ChineseTraditional),
+            (0x0C04, UiLanguage::ChineseTraditional),
             (0x0439, UiLanguage::Hindi),
             (0x0401, UiLanguage::Arabic),
             (0x0C01, UiLanguage::Arabic),
@@ -1057,6 +1164,9 @@ mod language_tests {
             (0x0412, UiLanguage::Korean),
             (0x0429, UiLanguage::Persian),
             (0x041F, UiLanguage::Turkish),
+            (0x042A, UiLanguage::Vietnamese),
+            (0x0410, UiLanguage::Italian),
+            (0x0810, UiLanguage::Italian),
             (0x0407, UiLanguage::German),
             (0x0807, UiLanguage::German),
             (0x0C07, UiLanguage::German),

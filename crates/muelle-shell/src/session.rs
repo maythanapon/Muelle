@@ -1,4 +1,4 @@
-//! Locking, sleeping, restarting, shutting down and signing out, as the Start
+//! Locking, sleeping, hibernating, restarting, shutting down and signing out, as the Start
 //! menu does. Apps are asked to close, never forced, so each can still offer
 //! to save.
 
@@ -13,7 +13,8 @@ use windows::{
             TOKEN_QUERY,
         },
         System::{
-            Power::SetSuspendState,
+            Power::{IsPwrHibernateAllowed, SetSuspendState},
+            Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RegGetValueW},
             Shutdown::{
                 EWX_HYBRID_SHUTDOWN, EWX_LOGOFF, EWX_POWEROFF, EWX_REBOOT, EWX_SHUTDOWN,
                 EXIT_WINDOWS_FLAGS, ExitWindowsEx, LockWorkStation, SHTDN_REASON_FLAG_PLANNED,
@@ -22,7 +23,7 @@ use windows::{
             Threading::{GetCurrentProcess, OpenProcessToken},
         },
     },
-    core::{Error, Result},
+    core::{Error, PCWSTR, Result, w},
 };
 
 /// Shows the lock screen.
@@ -33,10 +34,56 @@ pub fn lock() -> Result<()> {
 
 /// Puts the PC to sleep. Returns once it wakes.
 pub fn sleep() -> Result<()> {
+    suspend(false)
+}
+
+/// Saves the session to disk and powers off. Returns once the PC is back.
+pub fn hibernate() -> Result<()> {
+    suspend(true)
+}
+
+/// Whether Start's power menu offers to hibernate: the PC can, and it is
+/// ticked in Windows' power options, or an administrator's policy says so.
+#[must_use]
+pub fn offers_hibernate() -> bool {
+    const NAME: PCWSTR = w!("ShowHibernateOption");
+    let policy = machine_dword(w!(r"SOFTWARE\Policies\Microsoft\Windows\Explorer"), NAME);
+    let ticked = || {
+        machine_dword(
+            w!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\FlyoutMenuSettings"),
+            NAME,
+        )
+    };
+    // Windows leaves it out until it is ticked.
+    policy.or_else(ticked).is_some_and(|shown| shown != 0)
+        // SAFETY: Takes no arguments.
+        && unsafe { IsPwrHibernateAllowed() }
+}
+
+fn machine_dword(key: PCWSTR, name: PCWSTR) -> Option<u32> {
+    let mut value = 0_u32;
+    let mut size = size_of::<u32>() as u32;
+    // SAFETY: `size` is the size of `value`, which is all that is written.
+    unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            key,
+            name,
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&raw mut value).cast()),
+            Some(&raw mut size),
+        )
+    }
+    .is_ok()
+    .then_some(value)
+}
+
+fn suspend(hibernate: bool) -> Result<()> {
     allow_shutdown()?;
-    // SAFETY: Scalar arguments only: sleep rather than hibernate, letting
-    // programs that need to finish do so, with wake timers kept.
-    if unsafe { SetSuspendState(false, false, false) } {
+    // SAFETY: Scalar arguments only, letting programs that need to finish do
+    // so, with wake timers kept.
+    if unsafe { SetSuspendState(hibernate, false, false) } {
         Ok(())
     } else {
         Err(Error::from_thread())

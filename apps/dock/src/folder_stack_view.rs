@@ -127,7 +127,10 @@ struct GridMetrics {
 
 struct FanMetrics {
     bounds: RECT,
+    /// One per item and, when they do not all fit, a last one that opens the
+    /// folder, as on macOS.
     icons: Vec<RECT>,
+    items: usize,
     targets: Vec<RECT>,
 }
 
@@ -143,9 +146,15 @@ impl StackLayout {
             Self::Fan(fan) => fan.bounds,
         }
     }
+}
 
-    fn is_fan(&self) -> bool {
-        matches!(self, Self::Fan(_))
+impl FanMetrics {
+    fn target_at(&self, index: usize) -> HitTarget {
+        if index < self.items {
+            HitTarget::Item(index)
+        } else {
+            HitTarget::OpenExplorer
+        }
     }
 }
 
@@ -196,7 +205,7 @@ pub struct FolderStackView {
     scrollbar: Option<SpriteVisual>,
     back_highlight: Option<SpriteVisual>,
     footer_highlight: Option<SpriteVisual>,
-    /// Virtualized cells for Grid mode, or all items for Fan mode (<= 10).
+    /// Virtualized cells for Grid mode, or all shown ones for Fan mode (<= 10).
     loaded_cells: HashMap<usize, CellVisual>,
     scroll_y: f32,
     opened: Instant,
@@ -329,8 +338,21 @@ impl FolderStackView {
                 let glow_brush = hover_brush(c, self.theme)?;
                 let glow = (GLOW * s).round();
                 let icons = fan.icons.clone();
-                let mut targets = Vec::with_capacity(self.entries.len());
-                for (index, (entry, icon_rect)) in self.entries.iter().zip(&icons).enumerate() {
+                let more = format!(
+                    "+{} \u{00B7} {}",
+                    self.entries.len() - fan.items,
+                    text().open_in_explorer
+                );
+                let folder = self.current_folder().to_owned();
+                let shown: Vec<(&str, &str)> = self
+                    .entries
+                    .iter()
+                    .take(fan.items)
+                    .map(|entry| (entry.path.as_str(), entry.name.as_str()))
+                    .chain([(folder.as_str(), more.as_str())])
+                    .collect();
+                let mut targets = Vec::with_capacity(icons.len());
+                for (index, (&(path, label), icon_rect)) in shown.iter().zip(&icons).enumerate() {
                     let side = (icon_rect.right - icon_rect.left) as f32;
                     let cell = c.CreateContainerVisual()?;
                     let children = cell.Children()?;
@@ -349,15 +371,12 @@ impl FolderStackView {
 
                     let picture = c.CreateSpriteVisual()?;
                     picture.SetSize(v2(side, side))?;
-                    if let Some(brush) =
-                        load_cell_brush(gfx, &entry.path, icon_px, self.theme.light)
-                    {
+                    if let Some(brush) = load_cell_brush(gfx, path, icon_px, self.theme.light) {
                         picture.SetBrush(&brush)?;
                     }
                     children.InsertAtTop(&picture)?;
 
-                    let label =
-                        gfx.pill_brush(&entry.name, s, self.theme.light, FAN_LABEL_MAX * s)?;
+                    let label = gfx.pill_brush(label, s, self.theme.light, FAN_LABEL_MAX * s)?;
                     let name = c.CreateSpriteVisual()?;
                     name.SetSize(v2(label.width, label.height))?;
                     name.SetBrush(&label.brush)?;
@@ -765,8 +784,8 @@ impl FolderStackView {
         let elapsed = self.opened.elapsed().as_secs_f32();
         let hovered = self.hit(self.local_cursor()?);
         let lit = self.pressed.map(|press| press.target).or(hovered);
-        let moving = if self.layout.is_fan() {
-            let last_start = self.entries.len().saturating_sub(1) as f32 * STAGGER_SECONDS;
+        let moving = if let StackLayout::Fan(fan) = &self.layout {
+            let last_start = fan.icons.len().saturating_sub(1) as f32 * STAGGER_SECONDS;
             self.animated && elapsed < last_start + OPEN_SECONDS
         } else {
             self.animated && elapsed < OPEN_SECONDS
@@ -817,7 +836,7 @@ impl FolderStackView {
                     ))?;
                     cell.root.SetOpacity(eased)?;
                     cell.highlight
-                        .SetOpacity(if lit == Some(HitTarget::Item(index)) {
+                        .SetOpacity(if lit == Some(fan.target_at(index)) {
                             1.0
                         } else {
                             0.0
@@ -1021,7 +1040,7 @@ impl FolderStackView {
                 .targets
                 .iter()
                 .position(|rect| contains(*rect, point))
-                .map(HitTarget::Item),
+                .map(|index| fan.target_at(index)),
             StackLayout::Grid(grid) => hit_grid(grid, self.entries.len(), self.scroll_y, point),
         }
     }
@@ -1088,25 +1107,22 @@ fn compute_layout(
     count: usize,
     has_header: bool,
 ) -> StackLayout {
-    if view_mode == FolderView::Fan
-        && !has_header
-        && !place.edge.is_vertical()
-        && count > 0
-        && count <= FAN_MAX
-    {
+    if view_mode == FolderView::Fan && !has_header && !place.edge.is_vertical() && count > 0 {
         let center = (place.anchor.left + place.anchor.right) as f32 / 2.0;
         let bottom = place.anchor.top as f32 - LIFT * place.scale;
         let pitch = place.icon + FAN_SPACING * place.scale;
         let room = bottom - place.screen.top as f32 - MARGIN * place.scale - place.icon;
-        let fits = ((room / pitch).floor().max(-1.0) + 1.0) as usize;
-        if count <= fits {
+        let fits = (((room / pitch).floor().max(-1.0) + 1.0) as usize).min(FAN_MAX);
+        // At least one item beside the one that opens the folder.
+        if count <= fits || fits >= 2 {
             return StackLayout::Fan(compute_fan_layout(
                 place.screen,
                 center,
                 bottom,
                 place.scale,
                 place.icon,
-                count,
+                count.min(fits),
+                if count > fits { fits - 1 } else { count },
             ));
         }
     }
@@ -1127,6 +1143,7 @@ fn compute_fan_layout(
     scale: f32,
     icon: f32,
     count: usize,
+    items: usize,
 ) -> FanMetrics {
     let pitch = icon + FAN_SPACING * scale;
     let curve = FAN_CURVE * icon;
@@ -1165,6 +1182,7 @@ fn compute_fan_layout(
     FanMetrics {
         bounds,
         icons,
+        items,
         targets: Vec::new(),
     }
 }
@@ -1536,6 +1554,47 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_fan_shows_what_fits_and_ends_in_the_rest_of_the_folder() {
+        let place = |edge, top| StackPlacement {
+            anchor: RECT {
+                left: 900,
+                top,
+                right: 948,
+                bottom: top + 48,
+            },
+            screen: RECT {
+                left: 0,
+                top: 0,
+                right: 1920,
+                bottom: 1080,
+            },
+            edge,
+            scale: 1.0,
+            icon: 48.0,
+            theme: Theme::new(crate::appearance::current()),
+            dock: HWND::default(),
+        };
+        let fan = |edge, top, count, header| match compute_layout(
+            &place(edge, top),
+            FolderView::Fan,
+            count,
+            header,
+        ) {
+            StackLayout::Fan(fan) => Some((fan.icons.len(), fan.items, fan.bounds.top)),
+            StackLayout::Grid(_) => None,
+        };
+        let bottom = DockEdge::Bottom;
+        assert!(matches!(fan(bottom, 1000, 10, false), Some((10, 10, _))));
+        // A folder with more: nine of them and the way to the others (#346).
+        assert!(matches!(fan(bottom, 1000, 40, false), Some((10, 9, _))));
+        // A short screen shows fewer and stays inside it.
+        assert!(matches!(fan(bottom, 400, 8, false), Some((6, 5, 0..))));
+        assert!(fan(bottom, 100, 8, false).is_none());
+        assert!(fan(DockEdge::Left, 500, 5, false).is_none());
+        assert!(fan(bottom, 1000, 5, true).is_none());
+    }
+
     /// Both stacks open for real, offscreen. The grid once failed to open on
     /// Windows 10 because its scroll clip needs Windows 11 (#202).
     #[test]
@@ -1558,8 +1617,9 @@ mod tests {
         let gfx = Gfx::new()?;
         let folder = std::env::temp_dir().join(format!("muelle-stack-{}", std::process::id()));
         std::fs::create_dir_all(&folder)?;
-        for name in ["a.txt", "b.txt", "c.txt"] {
-            std::fs::write(folder.join(name), b"stack")?;
+        // More than a fan holds (#346).
+        for number in 0..14 {
+            std::fs::write(folder.join(format!("{number}.txt")), b"stack")?;
         }
         let placement = StackPlacement {
             anchor: RECT {
@@ -1590,7 +1650,15 @@ mod tests {
                     FolderSort::Name,
                     &placement,
                 )?;
-                assert_eq!(stack.entries.len(), 3);
+                assert_eq!(stack.entries.len(), 14);
+                match &stack.layout {
+                    StackLayout::Fan(fan) => {
+                        assert_eq!(view, FolderView::Fan);
+                        assert_eq!((fan.items, fan.targets.len()), (9, 10));
+                        assert_eq!(stack.loaded_cells.len(), 10);
+                    }
+                    StackLayout::Grid(_) => assert_eq!(view, FolderView::Grid),
+                }
                 assert!(unsafe { IsWindowVisible(stack.hwnd) }.as_bool(), "{view:?}");
                 Ok(())
             });

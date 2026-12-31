@@ -20,6 +20,26 @@ impl StartupRecovery {
     }
 }
 
+/// Decides whether `self.menubar` needs a fresh composition HWND during host
+/// backdrop recovery. Windows 11 can toggle `DWMWA_USE_HOSTBACKDROPBRUSH` in
+/// place unless the bar started behind the lock screen or failed to arm; on
+/// Windows 10, `SetWindowCompositionAttribute` cannot be re-applied to a live
+/// composition HWND without risking `dwmcore.dll` faults, so explicit recovery
+/// events recreate the bar HWND when no panel is open (#438).
+fn should_recreate_menubar_for_backdrop(
+    bar_behind_lock_screen: bool,
+    on_lock_screen: bool,
+    is_windows_11: bool,
+    backdrop_ready: bool,
+    has_open_panel: bool,
+    force_win10_recreate: bool,
+) -> bool {
+    if on_lock_screen || has_open_panel {
+        return false;
+    }
+    bar_behind_lock_screen || !backdrop_ready || (!is_windows_11 && force_win10_recreate)
+}
+
 impl App {
     /// A wallpaper change does not change scene keys. Refresh the host samples
     /// in place, preserving magnification, drag state and open previews/panels.
@@ -45,6 +65,16 @@ impl App {
             card.refresh_backdrops(&self.gfx)?;
         }
         self.refresh_clock_backdrops()?;
+        self.refresh_dock_media_backdrops()?;
+        self.refresh_dock_usage_backdrops()?;
+        self.refresh_dock_monitor_backdrops()?;
+        self.refresh_dock_shelf_backdrops()?;
+        self.refresh_dock_quote_backdrops()?;
+        self.refresh_dock_accessories_backdrops()?;
+        if let Some(notice) = &self.dock_moments.notice {
+            notice.refresh_backdrops(&self.gfx)?;
+        }
+        self.refresh_dock_status_backdrops()?;
         if let Some(popup) = &self.weather.popup {
             popup.refresh_backdrops(&self.gfx)?;
         }
@@ -76,6 +106,13 @@ impl App {
             card.refresh_backdrops(&self.gfx)?;
         }
         self.refresh_clock_backdrops()?;
+        self.refresh_dock_media_backdrops()?;
+        self.refresh_dock_usage_backdrops()?;
+        self.refresh_dock_monitor_backdrops()?;
+        self.refresh_dock_shelf_backdrops()?;
+        self.refresh_dock_quote_backdrops()?;
+        self.refresh_dock_accessories_backdrops()?;
+        self.refresh_dock_status_backdrops()?;
         if let Some(popup) = &self.weather.popup {
             popup.refresh_backdrops(&self.gfx)?;
         }
@@ -95,9 +132,41 @@ impl App {
     /// destroying the old surface after `DwmFlush` recovers cleanly with zero
     /// flicker on both Windows 10 (1903+) and Windows 11.
     pub(super) fn recover_dock_backdrops(&mut self) -> Result<()> {
+        self.recover_dock_backdrops_inner(true)
+    }
+
+    fn recover_dock_backdrops_inner(&mut self, explicit_rebuild: bool) -> Result<()> {
         if !muelle_shell::system::wants_host_backdrop() {
             self.refresh()?;
             return self.refresh_backdrops();
+        }
+        // The bar and its popups share one window, which a new brush cannot
+        // repair on Windows 10 (where WCA cannot be re-applied in place) or
+        // after starting behind the lock screen (#438).
+        if let Some(bar) = &self.menubar {
+            let on_lock_screen = muelle_shell::tracker::foreground_is_lock_screen();
+            let is_win11 = muelle_shell::system::is_windows_11();
+            let force_win10 = explicit_rebuild || !self.bar_win10_recovered;
+            if should_recreate_menubar_for_backdrop(
+                self.bar_behind_lock_screen,
+                on_lock_screen,
+                is_win11,
+                bar.backdrop_ready(),
+                bar.has_open_panel(),
+                force_win10,
+            ) {
+                self.bar_behind_lock_screen = false;
+                if !is_win11 {
+                    self.bar_win10_recovered = true;
+                }
+                muelle_shell::log::line(
+                    "barra superior: recreando ventana para recuperar el cristal",
+                );
+                self.menubar = None;
+                self.apply_menu_bar_setting();
+                self.sync_menu_bar_displays();
+                let _ = self.update_menu_bar_app();
+            }
         }
         if !self.owns_visual
             || self.drag.is_some()
@@ -164,7 +233,7 @@ impl App {
             let _ = KillTimer(Some(self.input), STARTUP_TIMER);
         }
         self.schedule_backdrop_recovery();
-        self.recover_dock_backdrops()
+        self.recover_dock_backdrops_inner(false)
     }
 }
 
@@ -178,6 +247,7 @@ mod tests {
             REFRESH_TIMER,
             SYNC_TIMER,
             TASKBAR_TIMER,
+            STRIP_TIMER,
             TRIM_TIMER,
             BIN_TIMER,
             HIDE_TIMER,
@@ -285,6 +355,71 @@ mod tests {
         for _ in 0..10 {
             assert_eq!(recovery.next_delay(), None);
         }
+    }
+
+    #[test]
+    fn menubar_backdrop_recovery_recreates_on_win10_or_unarmed_hwnd_only_when_safe() {
+        // Never recreate while on the lock screen or while a popup panel is open.
+        assert!(!should_recreate_menubar_for_backdrop(
+            true, true, false, false, false, true
+        ));
+        assert!(!should_recreate_menubar_for_backdrop(
+            false, false, false, false, true, true
+        ));
+        // Windows 11 keeps in-place reset when armed and not started behind lock screen.
+        assert!(!should_recreate_menubar_for_backdrop(
+            false, false, true, true, false, true
+        ));
+        // Windows 11 still recreates after lock-screen startup or if arming failed.
+        assert!(should_recreate_menubar_for_backdrop(
+            true, false, true, true, false, false
+        ));
+        assert!(should_recreate_menubar_for_backdrop(
+            false, false, true, false, false, false
+        ));
+        // Windows 10 recreates when unarmed or when forced (initial startup / rebuild event),
+        // but skips repeated startup ticks once already recovered and armed.
+        assert!(should_recreate_menubar_for_backdrop(
+            false, false, false, false, false, false
+        ));
+        assert!(should_recreate_menubar_for_backdrop(
+            false, false, false, true, false, true
+        ));
+        assert!(!should_recreate_menubar_for_backdrop(
+            false, false, false, true, false, false
+        ));
+    }
+
+    #[test]
+    fn unarmed_menubar_hwnd_never_attaches_host_backdrop_brush() {
+        use crate::appearance::{Glass, Material};
+        use crate::menubar::effective_bar_glass;
+
+        assert_eq!(
+            effective_bar_glass(Material::Clear, Glass::Blurred, true),
+            Glass::Blurred
+        );
+        // Unarmed Clear / Frosted / LiquidGlass fall back to Translucent instead of black backdrop.
+        for material in [Material::Clear, Material::Frosted, Material::LiquidGlass] {
+            assert_eq!(
+                effective_bar_glass(material, Glass::Blurred, false),
+                Glass::Translucent
+            );
+        }
+        // Unarmed Standard (Auto) falls back to Solid.
+        assert_eq!(
+            effective_bar_glass(Material::Standard, Glass::Blurred, false),
+            Glass::Solid
+        );
+        // Already non-blurred modes stay unchanged.
+        assert_eq!(
+            effective_bar_glass(Material::Clear, Glass::Translucent, false),
+            Glass::Translucent
+        );
+        assert_eq!(
+            effective_bar_glass(Material::Standard, Glass::Solid, false),
+            Glass::Solid
+        );
     }
 
     #[test]

@@ -6,8 +6,15 @@ import { readFileSync, writeFileSync } from "node:fs";
 
 const CHROME = "C:/Program Files/Google/Chrome/Application/chrome.exe";
 const PORT = 9333;
-const [, , url = "http://localhost:4321/", out = ".shots/shot.png", w = "1440", h = "1000", target = "0"] =
-  process.argv;
+const [
+  ,
+  ,
+  url = "http://localhost:4321/",
+  out = ".shots/shot.png",
+  w = "1440",
+  h = "1000",
+  target = "0",
+] = process.argv;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -108,7 +115,13 @@ try {
   if (hover) {
     const [hx, hy] = hover.split(",").map(Number);
     await send("Page.bringToFront");
-    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: hx, y: hy, button: "none", buttons: 0 });
+    await send("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x: hx,
+      y: hy,
+      button: "none",
+      buttons: 0,
+    });
     await sleep(700);
     const probe = await send("Runtime.evaluate", {
       expression: `(() => {
@@ -184,9 +197,29 @@ try {
 
   if (process.env.INTERACT === "1") {
     const clickAt = async ({ x, y }) => {
-      await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none", buttons: 0 });
-      await send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });
-      await send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount: 1 });
+      await send("Input.dispatchMouseEvent", {
+        type: "mouseMoved",
+        x,
+        y,
+        button: "none",
+        buttons: 0,
+      });
+      await send("Input.dispatchMouseEvent", {
+        type: "mousePressed",
+        x,
+        y,
+        button: "left",
+        buttons: 1,
+        clickCount: 1,
+      });
+      await send("Input.dispatchMouseEvent", {
+        type: "mouseReleased",
+        x,
+        y,
+        button: "left",
+        buttons: 0,
+        clickCount: 1,
+      });
       await sleep(300);
     };
 
@@ -215,7 +248,13 @@ try {
         windowsVirtualKeyCode: vk,
         nativeVirtualKeyCode: vk,
       });
-      await send("Input.dispatchKeyEvent", { type: "keyUp", key: name, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
+      await send("Input.dispatchKeyEvent", {
+        type: "keyUp",
+        key: name,
+        code,
+        windowsVirtualKeyCode: vk,
+        nativeVirtualKeyCode: vk,
+      });
       await sleep(200);
     };
 
@@ -228,7 +267,9 @@ try {
 
     if (tabCentre) await clickAt(tabCentre);
 
-    const copyCentre = await centreOf(`document.querySelector("[data-panel]:not([hidden]) [data-copy]")`);
+    const copyCentre = await centreOf(
+      `document.querySelector("[data-panel]:not([hidden]) [data-copy]")`,
+    );
     if (copyCentre) await clickAt(copyCentre);
     await sleep(400);
 
@@ -253,9 +294,29 @@ try {
 
   if (process.env.ACTION === "restore") {
     const tap = async ({ x, y }) => {
-      await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none", buttons: 0 });
-      await send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });
-      await send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount: 1 });
+      await send("Input.dispatchMouseEvent", {
+        type: "mouseMoved",
+        x,
+        y,
+        button: "none",
+        buttons: 0,
+      });
+      await send("Input.dispatchMouseEvent", {
+        type: "mousePressed",
+        x,
+        y,
+        button: "left",
+        buttons: 1,
+        clickCount: 1,
+      });
+      await send("Input.dispatchMouseEvent", {
+        type: "mouseReleased",
+        x,
+        y,
+        button: "left",
+        buttons: 0,
+        clickCount: 1,
+      });
       await sleep(300);
     };
     const centre = async (selector) => {
@@ -283,10 +344,21 @@ try {
   }
 
   const clip = process.env.CLIP?.split(",").map(Number);
-  const options = clip ? { clip: { x: clip[0], y: clip[1], width: clip[2], height: clip[3], scale: 2 } } : {};
+  const options = clip
+    ? { clip: { x: clip[0], y: clip[1], width: clip[2], height: clip[3], scale: 2 } }
+    : {};
   const shot = out.endsWith(".jpg")
-    ? await send("Page.captureScreenshot", { format: "jpeg", quality: 80, captureBeyondViewport: false, ...options })
-    : await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false, ...options });
+    ? await send("Page.captureScreenshot", {
+        format: "jpeg",
+        quality: 80,
+        captureBeyondViewport: false,
+        ...options,
+      })
+    : await send("Page.captureScreenshot", {
+        format: "png",
+        captureBeyondViewport: false,
+        ...options,
+      });
   writeFileSync(out, Buffer.from(shot.data, "base64"));
   console.log(`saved ${out} at y=${scroll}`);
   await send("Browser.close");

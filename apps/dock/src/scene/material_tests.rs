@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    theme::{UNBLURRED_PANEL_ALPHA, lens_bevel_stops, lens_coating_stops},
+    *,
+};
 
 #[test]
 fn popup_panels_keep_one_translucent_tint_in_each_palette() {

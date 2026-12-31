@@ -68,7 +68,7 @@ try {
     }
     & $tool submit --no-open --prtitle "${kind}: $id version $version" $ManifestDirectory
     if ($LASTEXITCODE) {
-        throw "WinGetCreate submission failed (exit $LASTEXITCODE). Check the client output above. For token permission errors, use a classic PAT with public_repo, check expiry/SSO authorization, replace the WINGET_TOKEN Actions secret and rerun this same published version. The validated artifact remains available."
+        throw "WinGetCreate submission failed (exit $LASTEXITCODE). Check the client output above. If the fork could not be synced, open the winget-pkgs fork of the token owner on GitHub, choose Sync fork, and rerun with Submit enabled; see CODE-SIGNING.md. For token permission errors, use a classic PAT with public_repo, check expiry/SSO authorization, replace the WINGET_TOKEN Actions secret and rerun this same published version. The validated artifact remains available."
     }
     Write-Result "Submitted $id $version to microsoft/winget-pkgs. Microsoft review and catalog indexing are still required."
 } finally {

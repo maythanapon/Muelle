@@ -1,0 +1,70 @@
+---
+/**
+ * The mascot's daily postcard, with the app's artwork, sizes and opening
+ * (`apps/dock/src/postcards/window.rs`). `--c` is a cell, a pixel of the art.
+ */
+import Section from "@/components/layout/Section.astro";
+import PostcardPost from "@/components/showcase/PostcardPost.astro";
+import SectionIntro from "@/components/showcase/SectionIntro.astro";
+import { placeCount, postcards, postcardsIntro } from "@/data/postcards";
+import { MASCOT_FRAME_COUNT, MASCOT_PREVIEWS } from "../../../../apps/settings/src/mascots";
+import "@/styles/showcase.css";
+
+const REST = 2;
+const sprite = (name: keyof typeof MASCOT_PREVIEWS) => {
+  const { src, width, height } = MASCOT_PREVIEWS[name];
+  return [
+    `--w: ${width}`,
+    `--h: ${height}`,
+    `background-image: url(${src.src})`,
+    `background-size: ${MASCOT_FRAME_COUNT * 100}% 100%`,
+    `background-position: ${(REST / (MASCOT_FRAME_COUNT - 1)) * 100}% 0`,
+  ].join("; ");
+};
+const cards = postcards.map((card) => ({ ...card, sprite: sprite(card.mascot) }));
+const [first] = cards;
+---
+
+<Section id="postcards">
+  <SectionIntro {...postcardsIntro} />
+
+  <div class="mail" data-mail data-r>
+    <i class="mail-sky" style={`background-image: url(${first.picture})`} data-mail-sky aria-hidden="true"></i>
+
+    <PostcardPost {...first} />
+
+    <ul class="mail-album" role="list" aria-label="Some of the places">
+      {
+        cards.map((card, index) => (
+          <li>
+            <button
+              type="button"
+              aria-pressed={index === 0 ? "true" : "false"}
+              aria-label={card.title}
+              data-mail-pick
+              data-title={card.title}
+              data-message={card.message}
+              data-note={card.note}
+              data-picture={card.picture}
+              data-sprite={card.sprite}
+            >
+              <img src={card.picture} alt="" width="112" height="84" loading="lazy" />
+            </button>
+          </li>
+        ))
+      }
+      <li class="mail-more" aria-hidden="true">+{placeCount - cards.length}</li>
+    </ul>
+  </div>
+</Section>
+
+<script>
+  import { initPostcards } from "@/scripts/postcards";
+  import { initReveal } from "@/scripts/reveal";
+
+  const section = document.querySelector<HTMLElement>("#postcards");
+  if (section) {
+    initReveal(section);
+    initPostcards(section);
+  }
+</script>

@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use muelle_core::{
     bounce,
     frame::{DockEdge, Frame as DockFrame},
-    layout::{ItemKind, Metrics, Rect, layout},
+    layout::{ItemKind, Layout, Metrics, Rect, layout},
     magnify::{Magnified, Magnifier, magnify},
     roster::is_separator_id,
     shimmer,
@@ -26,6 +26,7 @@ use windows::Win32::{
 
 use crate::scene::{Drag, Frame, Scene, SceneInput, SlotContent, Theme};
 use crate::thumbnails::Corners;
+use crate::weather::{Sizes, reserve_cards};
 
 use super::{
     App, BADGE_CORNER, BOUNCE_HEIGHT, ENTER_HALO, Entry, FLOAT_MARGIN, LABEL_ROOM, LEAVE_HALO,
@@ -185,6 +186,59 @@ fn pointed_at(entries: &[Entry], state: &Magnified, stage: &Stage, cursor: f32) 
         .or_else(|| separator_at(entries, &state.rects, cursor, stage.gap))
 }
 
+/// The Dock's layout with its cards, in `available` pixels along the screen:
+/// the metrics it ends up with and how long its cards are.
+pub(super) fn fitted_layout(
+    key: &StageKey,
+    mut metrics: Metrics,
+    available: f32,
+) -> (Metrics, Sizes, Layout, f32) {
+    let kinds: Vec<ItemKind> = key.entries.iter().map(|entry| entry.kind).collect();
+    let vertical = key.edge.is_vertical();
+    let make_layout = |metrics: &Metrics, sizes| {
+        let mut dock = layout(&kinds, metrics);
+        reserve_cards(&mut dock, metrics, key.edge, &key.widgets, sizes);
+        dock
+    };
+    let mut sizes = key.card_sizes;
+    let mut dock = make_layout(&metrics, sizes);
+    // How deep the Dock is before it shrinks: see `AppBar::reserve_fitted`.
+    let full_height = dock.height.round();
+    // A side dock often fills the height. Magnified, it spreads by up to
+    // half its growth past each end, which would put the first icon
+    // under the menu bar and the last off screen: room is kept for it.
+    // It scales with the icons, so one ratio fits both exactly.
+    let spread = if vertical {
+        Magnifier {
+            range: RANGE_IN_ICONS * (metrics.icon + metrics.gap),
+            max_scale: key.max_scale,
+        }
+        .max_growth()
+    } else {
+        0.0
+    };
+    // The cards give way first: shorter, they say almost the same, while
+    // smaller icons are harder to hit. A side Dock has no shorter cards.
+    while !vertical
+        && !key.widgets.is_empty()
+        && dock.width + spread > available
+        && sizes.tight < Sizes::TIGHTEST
+    {
+        sizes.tight += 1;
+        dock = make_layout(&metrics, sizes);
+    }
+    if dock.width + spread > available {
+        // Keep the roster reachable on a smaller display without changing the
+        // user's saved icon size. Indicators stay crisp at display DPI, so
+        // their gutter is preserved.
+        let edge_padding = metrics.edge_padding;
+        metrics = metrics.scaled(available / (dock.width + spread));
+        metrics.edge_padding = edge_padding;
+        dock = make_layout(&metrics, sizes);
+    }
+    (metrics, sizes, dock, full_height)
+}
+
 impl App {
     /// Whether the dock is on screen: not hidden by a fullscreen app and not fully slid away.
     /// The shimmer follows this from the frame and from the window-only transition paths.
@@ -265,9 +319,6 @@ impl App {
                     .map(|&hwnd| icon(&window_id(hwnd), Role::Window, false)),
             );
         }
-        if let Some(folder) = &self.config.shortcuts_folder {
-            entries.push(icon(folder, Role::Shortcuts, false));
-        }
         for folder in &self.config.pinned_folders {
             entries.push(icon(&folder.path, Role::PinnedFolder, false));
         }
@@ -327,6 +378,8 @@ impl App {
     /// 25-50 ms of that move.
     pub(super) fn refresh_dock(&mut self) -> Result<()> {
         super::lifecycle::probe("refresh_dock: begin");
+        self.icons
+            .sync_system_theme(muelle_shell::system::uses_light_theme());
         self.sync_display_apps();
         super::lifecycle::probe("refresh_dock: sync_display_apps done");
         let monitor = self
@@ -351,6 +404,7 @@ impl App {
             top_inset: self.menu_bar_inset(monitor.screen, edge),
             scale: monitor.scale,
             look: crate::appearance::current(),
+            holiday_theme: self.config.holiday_theme,
             bin_full: self.bin_full,
             auto_hide: self.config.auto_hide,
             smart_hide: self.config.smart_hide,
@@ -358,8 +412,8 @@ impl App {
             density: self.config.dock_density,
             max_scale: self.config.max_scale(),
             indicators: self.config.show_indicators,
-            widgets: self.config.dock_widgets(),
-            weather_compact: self.config.weather_compact,
+            widgets: self.shown_widgets(),
+            card_sizes: self.card_sizes(edge),
             tiles: self.icon_tiles(),
             explorer_icon: self.config.explorer_icon,
             start_icon: self.config.start_icon,
@@ -419,42 +473,8 @@ impl App {
         } else {
             screen_width
         };
-        let kinds: Vec<ItemKind> = key.entries.iter().map(|entry| entry.kind).collect();
-        let make_layout = |metrics: &Metrics| {
-            let mut dock = layout(&kinds, metrics);
-            crate::weather::reserve_cards(
-                &mut dock,
-                metrics,
-                edge,
-                &key.widgets,
-                key.weather_compact,
-            );
-            dock
-        };
-        let mut dock = make_layout(&metrics);
-        let full_height = dock.height.round();
         let available = (length_room - 2.0 * px(FLOAT_MARGIN)).max(1.0);
-        // A side dock often fills the height. Magnified, it spreads by up to
-        // half its growth past each end, which would put the first icon
-        // under the menu bar and the last off screen: room is kept for it.
-        // It scales with the icons, so one ratio fits both exactly.
-        let spread = if edge.is_vertical() {
-            Magnifier {
-                range: RANGE_IN_ICONS * (metrics.icon + metrics.gap),
-                max_scale,
-            }
-            .max_growth()
-        } else {
-            0.0
-        };
-        if dock.width + spread > available {
-            // Keep the roster reachable on a smaller display without
-            // changing the user's saved icon size.
-            metrics = metrics.scaled(available / (dock.width + spread));
-            // Indicators stay crisp at display DPI, so preserve their gutter.
-            metrics.edge_padding = edge_padding;
-            dock = make_layout(&metrics);
-        }
+        let (metrics, sizes, mut dock, full_height) = fitted_layout(&key, metrics, available);
         dock.width = dock.width.round();
         if key.widgets.is_empty() {
             dock.elastic_width = dock.width;
@@ -494,14 +514,13 @@ impl App {
         );
         let frame = DockFrame::new(edge, (dock_x, dock_y), dock.height);
         // A hidden dock leaves the whole screen to maximized windows.
-        let strip = |height: f32| {
-            if self.config.hides_automatically() {
-                0
-            } else {
-                (height + margin + px(key.window_gap as f32)) as i32
-            }
+        let outside = margin + px(key.window_gap as f32);
+        let depth = (dock.height + outside) as i32;
+        let (strip, full_strip) = if self.config.hides_automatically() {
+            (0, 0)
+        } else {
+            (depth, (full_height + outside) as i32)
         };
-        let (strip, full_strip) = (strip(dock.height), strip(full_height));
         // The resting dock's box on screen: across the edge it is as deep as
         // the layout is tall.
         let (box_width, box_height) = if edge.is_vertical() {
@@ -589,6 +608,7 @@ impl App {
                 scale,
                 frame: window_frame,
                 shimmer_enabled: self.config.dock_shimmer,
+                holiday_theme: self.config.holiday_theme,
                 remove_label: self.remove_label.as_ref(),
             },
         )?;
@@ -694,8 +714,9 @@ impl App {
                 },
             },
             slide_distance: dock.height + margin + room,
-            weather_place: None,
-            clock_place: None,
+            depth,
+            places: Default::default(),
+            sizes,
             layout: dock,
         };
         self.stage = Some(stage);
@@ -729,6 +750,7 @@ impl App {
         super::lifecycle::probe("refresh_dock: appbar.reserve done");
         self.sync_dock_mirrors(screen)?;
         super::lifecycle::probe("refresh_dock: sync_dock_mirrors done");
+        self.sync_desktop_icons();
         self.sync_desktop_corner();
         Ok(())
     }
@@ -893,8 +915,8 @@ impl App {
             && stage.reorder.is_none()
             && drag.is_none();
         let slide = self.slide.value * stage.slide_distance;
-        (stage.weather_place, stage.clock_place) =
-            super::clock::card_places(stage, self.clock.drag.as_ref(), state.right, slide);
+        let places = super::clock::card_places(stage, self.clock.drag.as_ref(), state.right, slide);
+        stage.places = places;
         stage.scene.apply(&Frame {
             state: &state,
             hovered: self.hovered.filter(|&index| {

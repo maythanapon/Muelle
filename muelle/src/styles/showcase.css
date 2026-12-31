@@ -1,4 +1,4 @@
-/* The four product scenes after the hero: anatomy, settings, reversible, download.
+/* The product scenes after the hero: anatomy, settings, demo reel, download.
    macOS idioms throughout: window chrome, switches, sliders, disclosure. */
 
 :root {
@@ -39,6 +39,7 @@
   margin: 22px auto 0;
   font-size: clamp(1.0625rem, 1.6vw, 1.25rem);
   line-height: 1.5;
+  text-wrap: balance;
   color: var(--color-mute);
 }
 
@@ -712,208 +713,272 @@
   fill: #fff;
 }
 
-/* ------------------------------------------------------------- Reversible */
+/* -------------------------------------------------------------- Demo Reel */
 
-.flip {
-  width: 100%;
-  max-width: 980px;
-  margin: 56px auto 0;
+.demo-section {
+  position: relative;
+  overflow-x: clip;
 }
 
-.flip-control {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 14px;
-  margin-bottom: 22px;
-  font-size: 1.0625rem;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.flip-desk {
+.demo-stage {
   position: relative;
   width: 100%;
-  aspect-ratio: 16 / 8;
-  min-height: 260px;
+  max-width: 1040px;
+  margin: 56px auto 0;
+  isolation: isolate;
+}
+
+.demo-aura {
+  position: absolute;
+  inset: -44px -48px;
+  z-index: 0;
+  pointer-events: none;
+  border-radius: 44px;
+  overflow: visible;
+}
+
+.demo-aura-fallback,
+.demo-aura-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+}
+
+.demo-aura-fallback {
+  background:
+    radial-gradient(62% 58% at 72% 36%, rgb(249 160 63 / 0.42), transparent 68%),
+    radial-gradient(54% 52% at 24% 66%, rgb(243 87 222 / 0.24), transparent 72%),
+    radial-gradient(48% 48% at 50% 90%, rgb(86 196 246 / 0.22), transparent 72%);
+  filter: blur(56px) saturate(145%);
+  opacity: 0.9;
+  transform: translate3d(0, 0, 0);
+  animation: demo-aura-breathe 9s ease-in-out infinite alternate;
+}
+
+.demo-aura-canvas {
+  filter: blur(68px) saturate(185%) brightness(1.14);
+  opacity: 0;
+  transform: scale(1.03) translate3d(0, 0, 0);
+  transition: opacity 700ms ease;
+}
+
+.demo-aura-canvas[data-active="true"] {
+  opacity: 0.72;
+}
+
+@keyframes demo-aura-breathe {
+  0% {
+    opacity: 0.78;
+    transform: scale(0.98) translate3d(0, 0, 0);
+  }
+  100% {
+    opacity: 0.98;
+    transform: scale(1.03) translate3d(0, 0, 0);
+  }
+}
+
+.demo-frame {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  aspect-ratio: 16 / 9;
   overflow: hidden;
   corner-shape: squircle;
   border-radius: 26px;
-  box-shadow: 0 40px 90px rgb(0 0 0 / 0.25);
+  background: #07080a;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.22),
+    0 0 0 1px rgb(0 0 0 / 0.55),
+    0 34px 88px -22px rgb(0 0 0 / 0.78),
+    0 12px 32px -12px rgb(0 0 0 / 0.55);
 }
 
-.flip-wall {
+.demo-frame::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  corner-shape: inherit;
+  border-radius: inherit;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.18),
+    inset 0 0 0 1px rgb(255 255 255 / 0.05);
+}
+
+.demo-banner,
+.demo-banner img,
+.demo-video {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
+  display: block;
 }
 
-.flip-menubar,
-.flip-dock,
-.flip-taskbar {
-  position: absolute;
-  transition:
-    translate 0.55s cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 0.4s ease;
+.demo-banner {
+  z-index: 1;
 }
 
-.flip-menubar {
-  inset: 0 0 auto;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  height: 28px;
-  padding: 0 16px;
-  font-size: 12px;
-  color: #fff;
-  background: rgb(0 0 0 / 0.28);
-  backdrop-filter: blur(14px) saturate(160%);
-}
-
-.flip-menubar-status {
-  gap: clamp(7px, 1vw, 12px);
-}
-
-.flip-dock {
-  bottom: 14px;
-  left: 50%;
-  translate: -50% 0;
-  display: flex;
-  gap: clamp(4px, 1vw, 8px);
-  padding: clamp(5px, 1vw, 8px) clamp(6px, 1.2vw, 10px);
-  border-radius: 20px;
-  background: var(
-    --site-dock-glass-tint,
-    rgb(30 31 33 / 0.46)
-  );
-  backdrop-filter: blur(20px) saturate(170%);
-  box-shadow:
-    var(
-      --site-dock-glass-rim,
-      inset 0 1px 0 rgb(255 255 255 / 0.22),
-      inset 0 0 0 1px rgb(255 255 255 / 0.1)
-    ),
-    0 14px 34px rgb(0 0 0 / 0.28);
-}
-
-.flip-dock img {
-  width: clamp(22px, 5.4vw, 50px);
-  height: auto;
-}
-
-.flip-taskbar {
-  inset: auto 0 0;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  height: 48px;
-  background: rgb(32 32 36 / 0.82);
-  backdrop-filter: blur(20px);
-  border-top: 1px solid rgb(255 255 255 / 0.08);
-}
-
-.flip-taskbar-apps {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-
-.flip-taskbar-apps img {
-  width: 26px;
-  height: 26px;
-}
-
-.flip-start {
-  width: 22px;
-  fill: #4cc2ff;
-}
-
-.flip-taskbar-clock {
-  position: absolute;
-  right: 16px;
-  font-size: 12px;
-  color: #fff;
-}
-
-/* Off: the Windows taskbar. On: menu bar and dock. */
-.flip-desk[data-state="off"] .flip-menubar {
-  translate: 0 -100%;
+.demo-video {
+  z-index: 1;
   opacity: 0;
+  transition: opacity 420ms cubic-bezier(0.22, 1, 0.36, 1);
+  background: transparent;
 }
 
-.flip-desk[data-state="off"] .flip-dock {
-  translate: -50% calc(100% + 30px);
-  opacity: 0;
+.demo-frame[data-ready="true"] .demo-video {
+  opacity: 1;
 }
 
-.flip-desk[data-state="on"] .flip-dock {
-  translate: -50% 0;
-}
+@media (max-width: 639px) {
+  .demo-stage {
+    max-width: min(100%, 400px);
+    margin-top: 40px;
+  }
 
-.flip-desk[data-state="on"] .flip-taskbar {
-  translate: 0 100%;
-  opacity: 0;
-}
+  .demo-aura {
+    inset: -28px -22px;
+  }
 
-.facts {
-  display: grid;
-  gap: 28px;
-  margin: 56px auto 0;
-  padding: 0;
-  list-style: none;
-}
-
-@media (min-width: 768px) {
-  .facts {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 40px;
+  .demo-frame {
+    aspect-ratio: 9 / 16;
+    border-radius: 28px;
   }
 }
 
-.facts li {
-  display: grid;
-  gap: 6px;
-}
+@media (prefers-reduced-motion: reduce) {
+  .demo-aura-fallback {
+    animation: none;
+  }
 
-.facts-mark {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  margin-bottom: 6px;
-  border-radius: 50%;
-  background: var(--gradient-primary);
-  color: var(--color-ink);
-  font-size: 13px;
-  font-weight: 800;
-}
-
-.facts b {
-  font-size: 1.125rem;
-  letter-spacing: -0.02em;
-}
-
-.facts p {
-  margin: 0;
-  line-height: 1.5;
-  color: var(--color-mute);
+  .demo-aura-canvas {
+    display: none;
+  }
 }
 
 /* --------------------------------------------------------------- Download */
 
+.download-section {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding-bottom: 5rem;
+}
+
+.download-bg {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.download-bg-media,
+.download-bg-poster,
+.download-bg-poster img,
+.download-bg-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 22%;
+  display: block;
+}
+
+.download-bg-media {
+  opacity: 1;
+}
+
+.download-bg-video {
+  opacity: 0;
+  transition: opacity 600ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.download-bg[data-ready="true"] .download-bg-video {
+  opacity: 1;
+}
+
+.download-bg::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background:
+    linear-gradient(rgb(12 14 15 / 0.12), rgb(12 14 15 / 0.12)),
+    linear-gradient(
+      to top,
+      rgb(12 14 15 / 0.78) 0%,
+      rgb(12 14 15 / 0.28) 32%,
+      transparent 68%
+    ),
+    radial-gradient(
+      46% 32% at 50% 37%,
+      rgb(12 14 15 / 0.42) 0%,
+      transparent 100%
+    ),
+    linear-gradient(
+      180deg,
+      var(--color-bg) 0%,
+      rgb(12 14 15 / 0.34) 16%,
+      rgb(12 14 15 / 0.42) 62%,
+      rgb(12 14 15 / 0.72) 88%,
+      var(--color-bg) 100%
+    );
+}
+
+.download-content {
+  position: relative;
+  z-index: 1;
+}
+
+@media (max-width: 639px) {
+  .download-bg-poster img,
+  .download-bg-video {
+    object-position: center 18%;
+  }
+}
+
 .get {
+  position: relative;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
 }
 
+.get::before {
+  content: "";
+  position: absolute;
+  top: -36px;
+  left: 50%;
+  z-index: -1;
+  width: min(560px, 90vw);
+  height: 260px;
+  translate: -50% 0;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse at center,
+    rgb(249 178 122 / 0.16) 0%,
+    rgb(243 87 222 / 0.08) 45%,
+    transparent 74%
+  );
+  filter: blur(28px);
+}
+
 .get-icon {
   width: 132px;
   height: 132px;
-  filter: drop-shadow(0 22px 34px rgb(118 76 214 / 0.35));
+  filter:
+    drop-shadow(0 20px 36px rgb(249 124 3 / 0.28))
+    drop-shadow(0 8px 18px rgb(0 0 0 / 0.55));
 }
 
 .get-name {
@@ -924,7 +989,8 @@
 .get-tagline {
   margin-top: 12px;
   font-size: 1.25rem;
-  color: var(--color-mute);
+  font-weight: 500;
+  color: rgb(242 241 236 / 0.9);
 }
 
 .get-meta {
@@ -938,11 +1004,25 @@
 }
 
 .get-meta li {
-  padding: 6px 12px;
-  border: 1px solid var(--color-line);
-  border-radius: 999px;
+  padding: 6px 13px;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  border-radius: 9999px;
+  corner-shape: squircle;
+  background:
+    linear-gradient(
+      180deg,
+      rgb(255 255 255 / 0.1) 0%,
+      rgb(255 255 255 / 0.02) 55%,
+      rgb(0 0 0 / 0.16) 100%
+    ),
+    rgb(22 26 31 / 0.85);
   font-size: 0.8125rem;
-  color: var(--color-mute);
+  font-weight: 600;
+  color: rgb(242 241 236 / 0.78);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.2),
+    0 2px 0 rgb(8 10 13 / 0.92),
+    0 6px 14px -4px rgb(0 0 0 / 0.45);
 }
 
 .get-actions {
@@ -950,21 +1030,13 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 22px;
+  gap: 14px;
   margin-top: 30px;
 }
 
-.get-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-weight: 600;
-  color: var(--color-fg);
-  text-underline-offset: 4px;
-}
-
-.get-link:hover {
-  text-decoration: underline;
+.get .m-term.get-winget {
+  width: min(100%, 440px);
+  margin: 32px auto 0;
 }
 
 .get-steps {
@@ -987,17 +1059,38 @@
 .get-steps li {
   display: grid;
   align-content: start;
-  gap: 4px;
-  padding-top: 16px;
-  border-top: 1px solid var(--color-line);
+  gap: 8px;
+  padding-top: 18px;
+  border-top: 1px solid rgb(255 255 255 / 0.1);
   counter-increment: step;
 }
 
 .get-steps li::before {
   content: counter(step);
-  font-size: 0.8125rem;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-bottom: 2px;
+  border: 1px solid rgb(255 255 255 / 0.2);
+  border-radius: 9999px;
+  corner-shape: squircle;
+  background:
+    linear-gradient(
+      180deg,
+      rgb(255 255 255 / 0.16) 0%,
+      rgb(255 255 255 / 0.04) 55%,
+      rgb(0 0 0 / 0.18) 100%
+    ),
+    rgb(26 30 36 / 0.9);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
   font-weight: 800;
-  color: var(--color-mute);
+  color: var(--color-fg);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.32),
+    0 2.5px 0 rgb(8 10 13 / 0.96),
+    0 6px 12px -4px rgb(0 0 0 / 0.5);
 }
 
 .get-steps b {
@@ -1006,7 +1099,7 @@
 
 .get-steps span {
   line-height: 1.45;
-  color: var(--color-mute);
+  color: rgb(242 241 236 / 0.78);
 }
 
 .get-signing {
@@ -1014,7 +1107,7 @@
   margin: 32px auto 0;
   text-align: center;
   font-size: 13px;
-  color: var(--color-mute);
+  color: rgb(242 241 236 / 0.74);
 }
 
 .get-signing a {
@@ -1062,18 +1155,6 @@
 .get-source p {
   margin: 12px 0;
   color: var(--color-mute);
-}
-
-.get-source pre {
-  margin: 0;
-  overflow-x: auto;
-  padding: 16px 18px;
-  border-radius: 12px;
-  background: #16181a;
-  color: #e9e7e1;
-  font-family: var(--font-mono);
-  font-size: 0.8125rem;
-  line-height: 1.7;
 }
 
 @media (max-width: 640px) {
@@ -1146,5 +1227,10 @@
 }
 
 /* Keep sliders and window controls physical when the Settings demo is in Arabic. */
-.settings .mac-range-wrap, .settings .mac-lights { direction: ltr; }
-.settings[dir="rtl"] .settings-hint { line-height: 1.6; }
+.settings .mac-range-wrap,
+.settings .mac-lights {
+  direction: ltr;
+}
+.settings[dir="rtl"] .settings-hint {
+  line-height: 1.6;
+}

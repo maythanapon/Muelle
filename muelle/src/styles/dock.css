@@ -51,15 +51,34 @@
 }
 
 .window {
+  position: relative;
   margin-top: 56px;
   overflow: hidden;
-  border: 1px solid #2a2e30;
-  border-radius: 18px;
+  border: 1px solid rgb(255 255 255 / 0.2);
+  border-radius: 20px;
   corner-shape: squircle;
   background: #0f1214;
   color: #f2f1ec;
   text-align: left;
-  box-shadow: 0 60px 140px rgb(0 0 0 / 0.55);
+  box-shadow:
+    0 0 0 1px rgb(0 0 0 / 0.72),
+    0 24px 60px -12px rgb(0 0 0 / 0.68),
+    0 60px 140px -14px rgb(0 0 0 / 0.75),
+    0 0 90px -24px rgb(249 178 122 / 0.22);
+}
+
+/* Precision Apple-display inner glass rim over the desktop scene */
+.window::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 9;
+  border-radius: 19px;
+  corner-shape: inherit;
+  pointer-events: none;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.28),
+    inset 0 0 0 1px rgb(255 255 255 / 0.06);
 }
 
 .menu-bar {

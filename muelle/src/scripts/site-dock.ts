@@ -67,7 +67,8 @@ export function initSiteDock() {
   const divider = dock.querySelector<HTMLElement>("[data-dock-divider]");
   const dividerIndex = divider
     ? nodes.filter(
-        ({ item }) => (item.compareDocumentPosition(divider) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+        ({ item }) =>
+          (item.compareDocumentPosition(divider) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
       ).length
     : -1;
   const dockVideo = dock.querySelector<HTMLVideoElement>("[data-site-dock-video]");
@@ -145,7 +146,8 @@ export function initSiteDock() {
 
   const step = (now: number) => {
     frame = 0;
-    const dt = lastFrameTime > 0 ? Math.min(Math.max((now - lastFrameTime) / 1000, 0.001), 0.05) : 1 / 60;
+    const dt =
+      lastFrameTime > 0 ? Math.min(Math.max((now - lastFrameTime) / 1000, 0.001), 0.05) : 1 / 60;
     lastFrameTime = now;
 
     if (layoutDirty) measure();
@@ -306,7 +308,10 @@ export function initSiteDock() {
   };
 
   dock.addEventListener("click", (event) => {
-    const link = event.target instanceof Element ? event.target.closest<HTMLElement>("a[data-dock-item]") : null;
+    const link =
+      event.target instanceof Element
+        ? event.target.closest<HTMLElement>("a[data-dock-item]")
+        : null;
     if (!link) return;
     const node = nodes.find((entry) => entry.item === link);
     if (node) bounce(node);
@@ -550,10 +555,12 @@ export function initSiteDock() {
   }
 
   document.addEventListener("keydown", (event) => {
-    if (event.key.toLowerCase() !== "k" || !(event.ctrlKey || event.metaKey) || event.altKey) return;
+    if (event.key.toLowerCase() !== "k" || !(event.ctrlKey || event.metaKey) || event.altKey)
+      return;
     const target = event.target as HTMLElement | null;
     const typing =
-      target?.isContentEditable || (target?.matches("input, textarea, select") && target !== search);
+      target?.isContentEditable ||
+      (target?.matches("input, textarea, select") && target !== search);
     if (typing) return;
     event.preventDefault();
     if (launchpad?.open) closeLaunchpad();
@@ -562,7 +569,9 @@ export function initSiteDock() {
 
   // ------------------------------------------------------------ Context menu
   let menuFor: HTMLAnchorElement | null = null;
-  const menuItems = Array.from(menu?.querySelectorAll<HTMLButtonElement>("[role='menuitem']") ?? []);
+  const menuItems = Array.from(
+    menu?.querySelectorAll<HTMLButtonElement>("[role='menuitem']") ?? [],
+  );
 
   function closeMenu(refocus = false) {
     if (!menu || menu.hidden) return;
@@ -602,7 +611,10 @@ export function initSiteDock() {
 
   dock.addEventListener("contextmenu", (event) => {
     if (event.shiftKey || !menu) return;
-    const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[data-dock-item]") : null;
+    const link =
+      event.target instanceof Element
+        ? event.target.closest<HTMLAnchorElement>("a[data-dock-item]")
+        : null;
     if (!link) return;
     event.preventDefault();
     openMenu(link);

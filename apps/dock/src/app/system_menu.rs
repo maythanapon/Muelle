@@ -52,8 +52,9 @@ const RESTART: u32 = 10;
 const SHUT_DOWN: u32 = 11;
 const LOCK: u32 = 12;
 const SIGN_OUT: u32 = 13;
-const SHUT_DOWN_LATER: u32 = 14;
-const CANCEL_SHUTDOWN: u32 = 15;
+const HIBERNATE: u32 = 14;
+const SHUT_DOWN_LATER: u32 = 15;
+const CANCEL_SHUTDOWN: u32 = 16;
 /// In the second menu: one row per time Shut Down Later offers.
 const FIRST_TIME: u32 = 200;
 const FIRST_APP: u32 = 100;
@@ -93,6 +94,7 @@ pub(crate) struct Request {
 /// Something that ends what the user is doing, or pauses it.
 enum Act {
     Sleep,
+    Hibernate,
     Restart,
     ShutDown,
     Lock,
@@ -105,7 +107,7 @@ impl Act {
     fn question(&self) -> Option<String> {
         let text = text();
         match self {
-            Self::Sleep | Self::Lock => None,
+            Self::Sleep | Self::Hibernate | Self::Lock => None,
             Self::Restart => Some(text.system_ask_restart.into()),
             Self::ShutDown => Some(text.system_ask_shut_down.into()),
             Self::SignOut => Some(text.system_ask_sign_out.into()),
@@ -116,6 +118,7 @@ impl Act {
     fn run(self) {
         let done = match self {
             Self::Sleep => session::sleep(),
+            Self::Hibernate => session::hibernate(),
             Self::Restart => session::restart(),
             Self::ShutDown => session::shut_down(),
             Self::Lock => session::lock(),
@@ -228,6 +231,7 @@ fn label(name: &str) -> String {
 
 fn main_items(
     front: Option<&str>,
+    hibernate: bool,
     shutdown: Option<u64>,
     extra_actions: bool,
     user: &str,
@@ -251,6 +255,11 @@ fn main_items(
         MenuItem::action(TASK_MANAGER, text.task_manager),
         MenuItem::Separator,
         MenuItem::action(SLEEP, text.system_sleep),
+    ]);
+    if hibernate {
+        items.push(MenuItem::action(HIBERNATE, text.system_hibernate));
+    }
+    items.extend([
         MenuItem::action(RESTART, text.system_restart),
         MenuItem::action(SHUT_DOWN, text.system_shut_down),
         match shutdown {
@@ -327,7 +336,9 @@ pub(crate) fn show(request: Request, owner: HWND) -> Option<Outside> {
     let front_name = front_target.as_ref().map(|(name, _)| name.as_str());
     let open = |id: &str| Some(Outside::Open(id.to_owned()));
     let user = env::var("USERNAME").unwrap_or_default();
-    match below(&main_items(front_name, shutdown, extra_actions, &user))? {
+    let hibernate = session::offers_hibernate();
+    let items = main_items(front_name, hibernate, shutdown, extra_actions, &user);
+    match below(&items)? {
         ABOUT => return open("ms-settings:about"),
         WINDOWS_SETTINGS => return open("ms-settings:"),
         MUELLE_SETTINGS => {
@@ -367,6 +378,7 @@ pub(crate) fn show(request: Request, owner: HWND) -> Option<Outside> {
             Act::ForceQuit(name, target).perform();
         }
         SLEEP => Act::Sleep.perform(),
+        HIBERNATE => Act::Hibernate.perform(),
         RESTART => Act::Restart.perform(),
         SHUT_DOWN => Act::ShutDown.perform(),
         LOCK => Act::Lock.perform(),
@@ -499,6 +511,7 @@ mod tests {
     #[test]
     fn only_what_loses_work_asks_first() {
         assert!(Act::Sleep.question().is_none());
+        assert!(Act::Hibernate.question().is_none());
         assert!(Act::Lock.question().is_none());
         for act in [Act::Restart, Act::ShutDown, Act::SignOut] {
             assert!(act.question().is_some_and(|asked| !asked.is_empty()));
@@ -507,8 +520,8 @@ mod tests {
 
     #[test]
     fn the_menu_names_the_app_in_front_only_when_it_can_be_ended() {
-        let commands = |front, extra_actions| -> Vec<u32> {
-            main_items(front, None, extra_actions, "Ana")
+        let listed = |front, hibernate, extra_actions| -> Vec<u32> {
+            main_items(front, hibernate, None, extra_actions, "Ana")
                 .iter()
                 .filter_map(|item| match item {
                     MenuItem::Action { command, .. } => Some(*command),
@@ -516,13 +529,21 @@ mod tests {
                 })
                 .collect()
         };
+        let commands = |front, extra_actions| listed(front, false, extra_actions);
+        assert!(listed(None, true, false).ends_with(&[
+            SLEEP,
+            HIBERNATE,
+            RESTART,
+            SHUT_DOWN,
+            SHUT_DOWN_LATER
+        ]));
         assert!(commands(Some("Notes"), false).contains(&FORCE_FRONT));
         let without = commands(None, false);
         assert!(!without.contains(&FORCE_FRONT));
         for wanted in [FORCE, SLEEP, RESTART, SHUT_DOWN] {
             assert!(without.contains(&wanted));
         }
-        for removed in [4u32, 5, LOCK, SIGN_OUT] {
+        for removed in [4u32, 5, LOCK, SIGN_OUT, HIBERNATE] {
             assert!(!without.contains(&removed));
         }
         let with_extra = commands(None, true);
@@ -534,7 +555,7 @@ mod tests {
     #[test]
     fn shutting_down_later_is_offered_until_one_is_pending_then_cancel() {
         let commands = |pending| -> Vec<u32> {
-            main_items(None, pending, false, "Ana")
+            main_items(None, false, pending, false, "Ana")
                 .iter()
                 .filter_map(|item| match item {
                     MenuItem::Action { command, .. } => Some(*command),

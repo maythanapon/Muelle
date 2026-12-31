@@ -15,11 +15,14 @@ mod es;
 mod fa;
 mod fr;
 mod hi;
+mod it;
 mod ko;
 mod pt;
 mod ru;
 mod tr;
+mod vi;
 mod zh;
+mod zh_tw;
 
 pub struct Strings {
     pub open: &'static str,
@@ -43,7 +46,11 @@ pub struct Strings {
     pub run_as_admin: &'static str,
     pub task_manager: &'static str,
     pub windows_settings: &'static str,
+    pub accessories_title: &'static str,
     pub usage_title: &'static str,
+    /// The five-hour and seven-day limits, short, on the Dock's usage card.
+    pub usage_session: &'static str,
+    pub usage_weekly: &'static str,
     pub usage_refresh: &'static str,
     pub claude_permission: &'static str,
     pub claude_question: &'static str,
@@ -60,6 +67,8 @@ pub struct Strings {
     pub usage_updated: &'static str,
     pub usage_used: &'static str,
     pub media_title: &'static str,
+    /// The island's label for Muelle's own player with no track yet.
+    pub media_idle: &'static str,
     pub media_no_output: &'static str,
     pub sound_speakers: &'static str,
     pub sound_microphone: &'static str,
@@ -101,7 +110,6 @@ pub struct Strings {
     pub media_no_matches: &'static str,
     pub folder_empty: &'static str,
     pub folder_unavailable: &'static str,
-    pub change_folder: &'static str,
     pub remove_from_dock: &'static str,
     pub shell_operation_failed: &'static str,
     pub keyboard_settings: &'static str,
@@ -141,6 +149,10 @@ pub struct Strings {
     pub sound_settings: &'static str,
     /// Windows' volume mixer, where each app's volume is set.
     pub volume_mixer: &'static str,
+    /// Per-app volume mixer muted label.
+    pub volume_muted: &'static str,
+    /// The menu of the user's phrases in the bar.
+    pub edit_quotes: &'static str,
     /// The battery's menu: Windows' power modes, in `PowerMode::ALL` order.
     pub power_mode: &'static str,
     pub power_modes: [&'static str; 3],
@@ -158,6 +170,7 @@ pub struct Strings {
     pub system_force_quit: &'static str,
     pub system_no_apps: &'static str,
     pub system_sleep: &'static str,
+    pub system_hibernate: &'static str,
     pub system_restart: &'static str,
     pub system_shut_down: &'static str,
     pub system_lock: &'static str,
@@ -208,7 +221,8 @@ pub fn set_language(language: Language) {
         Language::En => UiLanguage::English,
         Language::Fr => UiLanguage::French,
         Language::De => UiLanguage::German,
-        Language::Zh => UiLanguage::Chinese,
+        Language::Zh => UiLanguage::ChineseSimplified,
+        Language::ZhTw => UiLanguage::ChineseTraditional,
         Language::Hi => UiLanguage::Hindi,
         Language::Ar => UiLanguage::Arabic,
         Language::Bn => UiLanguage::Bengali,
@@ -217,12 +231,15 @@ pub fn set_language(language: Language) {
         Language::Ko => UiLanguage::Korean,
         Language::Fa => UiLanguage::Persian,
         Language::Tr => UiLanguage::Turkish,
+        Language::Vi => UiLanguage::Vietnamese,
+        Language::It => UiLanguage::Italian,
     };
     let stored = match chosen {
         UiLanguage::Spanish => 1,
         UiLanguage::English => 2,
         UiLanguage::French => 3,
-        UiLanguage::Chinese => 4,
+        UiLanguage::ChineseSimplified => 4,
+        UiLanguage::ChineseTraditional => 14,
         UiLanguage::Hindi => 5,
         UiLanguage::Arabic => 6,
         UiLanguage::Bengali => 7,
@@ -232,6 +249,8 @@ pub fn set_language(language: Language) {
         UiLanguage::Persian => 11,
         UiLanguage::Turkish => 13,
         UiLanguage::German => 12,
+        UiLanguage::Vietnamese => 16,
+        UiLanguage::Italian => 15,
     };
     LANGUAGE.store(stored, Ordering::Relaxed);
 }
@@ -251,6 +270,7 @@ pub fn text() -> &'static Strings {
         1 => &es::TEXT,
         3 => &fr::TEXT,
         4 => &zh::TEXT,
+        14 => &zh_tw::TEXT,
         5 => &hi::TEXT,
         6 => &ar::TEXT,
         7 => &bn::TEXT,
@@ -260,6 +280,8 @@ pub fn text() -> &'static Strings {
         11 => &fa::TEXT,
         13 => &tr::TEXT,
         12 => &de::TEXT,
+        16 => &vi::TEXT,
+        15 => &it::TEXT,
         _ => &en::TEXT,
     }
 }
@@ -271,6 +293,7 @@ pub fn language() -> Language {
         1 => Language::Es,
         3 => Language::Fr,
         4 => Language::Zh,
+        14 => Language::ZhTw,
         5 => Language::Hi,
         6 => Language::Ar,
         7 => Language::Bn,
@@ -280,6 +303,8 @@ pub fn language() -> Language {
         11 => Language::Fa,
         13 => Language::Tr,
         12 => Language::De,
+        16 => Language::Vi,
+        15 => Language::It,
         _ => Language::En,
     }
 }

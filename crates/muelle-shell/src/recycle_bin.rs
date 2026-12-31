@@ -4,10 +4,10 @@ use windows::Win32::{
     Foundation::HWND,
     UI::Shell::{
         Common::ITEMIDLIST, FOLDERID_RecycleBinFolder, KF_FLAG_DEFAULT, SHCNE_CREATE, SHCNE_DELETE,
-        SHCNE_RENAMEITEM, SHCNE_UPDATEDIR, SHCNE_UPDATEIMAGE, SHCNE_UPDATEITEM,
-        SHCNRF_InterruptLevel, SHCNRF_ShellLevel, SHChangeNotifyDeregister, SHChangeNotifyEntry,
-        SHChangeNotifyRegister, SHEmptyRecycleBinW, SHGetKnownFolderIDList, SHQUERYRBINFO,
-        SHQueryRecycleBinW,
+        SHCNE_EXTENDED_EVENT, SHCNE_FREESPACE, SHCNE_ID, SHCNE_RENAMEITEM, SHCNE_UPDATEDIR,
+        SHCNE_UPDATEIMAGE, SHCNE_UPDATEITEM, SHCNRF_InterruptLevel, SHCNRF_ShellLevel,
+        SHChangeNotifyDeregister, SHChangeNotifyEntry, SHChangeNotifyRegister, SHEmptyRecycleBinW,
+        SHGetKnownFolderIDList, SHQUERYRBINFO, SHQueryRecycleBinW,
     },
 };
 
@@ -127,6 +127,23 @@ pub fn empty(owner: HWND) {
     }
 }
 
+/// What Windows announces when the bin's contents change.
+///
+/// `SHCNE_UPDATEIMAGE` (its icon changed) does not come for a file recycled
+/// from the desktop, nor when the bin holding it is emptied, until the bin's
+/// window is opened. `SHCNE_EXTENDED_EVENT` comes with every change, and
+/// `SHCNE_FREESPACE` after emptying, which can take several seconds.
+const EVENTS: SHCNE_ID = SHCNE_ID(
+    SHCNE_CREATE.0
+        | SHCNE_DELETE.0
+        | SHCNE_RENAMEITEM.0
+        | SHCNE_UPDATEDIR.0
+        | SHCNE_UPDATEITEM.0
+        | SHCNE_UPDATEIMAGE.0
+        | SHCNE_EXTENDED_EVENT.0
+        | SHCNE_FREESPACE.0,
+);
+
 pub struct BinWatch(u32);
 
 impl BinWatch {
@@ -143,16 +160,10 @@ impl BinWatch {
                 pidl,
                 fRecursive: true.into(),
             };
-            let events = SHCNE_CREATE
-                | SHCNE_DELETE
-                | SHCNE_RENAMEITEM
-                | SHCNE_UPDATEDIR
-                | SHCNE_UPDATEITEM
-                | SHCNE_UPDATEIMAGE;
             let id = SHChangeNotifyRegister(
                 hwnd,
                 SHCNRF_ShellLevel | SHCNRF_InterruptLevel,
-                events.0 as i32,
+                EVENTS.0 as i32,
                 message,
                 1,
                 &entry,

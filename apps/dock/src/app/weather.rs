@@ -6,10 +6,13 @@ use super::{
 use crate::{
     gfx::WeatherGlyph,
     menu,
+    menubar::{BarWeather, MenuBar},
     weather::{self, Card, Key, Model, glyph},
 };
 use anyhow::Result;
-use muelle_config::{WeatherCity, WeatherLocation, WeatherLocationMode};
+use muelle_config::{
+    DockWidget, Language, WeatherCity, WeatherLocation, WeatherLocationMode, WeatherTemperatureUnit,
+};
 use muelle_shell::{power, status};
 use muelle_weather::{Coordinates, Demand, Forecast, Refresh, Ticket};
 use std::{
@@ -111,6 +114,8 @@ pub(super) struct State {
     pending: Option<Pending>,
     network_retry: Option<Instant>,
     popup_hour: Option<(u64, Instant)>,
+    /// The menu bar the forecast hangs from, by its window; none for a card.
+    from_bar: Option<isize>,
     drawings_dirty: Cell<bool>,
 }
 
@@ -139,16 +144,20 @@ pub(crate) fn popup_signal(source: HWND, action: isize) {
 
 impl App {
     pub(super) fn weather_holds_open(&self) -> bool {
-        self.weather.hovering || self.weather.popup.is_some()
+        self.weather.hovering || (self.weather.popup.is_some() && self.weather.from_bar.is_none())
     }
     pub(super) fn weather_locked(&mut self, locked: bool) {
         self.weather.locked = locked;
         self.sync_weather();
     }
     pub(super) fn suspend_weather_view(&mut self) {
-        let released = self.weather.card.is_some() || self.weather.popup.is_some();
-        self.weather.popup = None;
-        self.weather.popup_hour = None;
+        // A popup over another display's Dock hangs from the card there.
+        let own_popup = self.popup_screen.is_none() && self.weather.from_bar.is_none();
+        let released = self.weather.card.is_some() || (own_popup && self.weather.popup.is_some());
+        if own_popup {
+            self.weather.popup = None;
+            self.weather.popup_hour = None;
+        }
         let hovered = std::mem::take(&mut self.weather.hovering);
         self.weather.card = None;
         if released {
@@ -166,25 +175,67 @@ impl App {
     }
     /// Whether the Dock's cards may show at all, whichever is on.
     pub(super) fn cards_allowed(&self) -> bool {
-        !self.weather.locked
-            && !self.weather.sleeping
-            && !self.fullscreen
-            && self.moving_since.is_none()
-            && self.slide.value < 1.0
+        self.cards_unlocked() && !self.fullscreen && self.slide.value < 1.0
     }
+    /// Whether the session is in use and the Docks are settled.
+    pub(super) fn cards_unlocked(&self) -> bool {
+        !self.weather.locked && !self.weather.sleeping && self.moving_since.is_none()
+    }
+
+    /// Whether a menu bar shows the weather, or would once revealed.
+    fn bar_shows_weather(&self) -> bool {
+        self.config.shows_bar_weather()
+            && self.cards_unlocked()
+            && self.menubar.as_ref().is_some_and(MenuBar::is_present)
+    }
+
+    /// Hands the menu bar what it shows, only when that changes.
+    fn sync_bar_weather(&mut self) {
+        let key = self.config.shows_bar_weather().then(|| {
+            (
+                self.weather_revision(),
+                crate::strings::language(),
+                self.config.weather_temperature_unit,
+            )
+        });
+        if self
+            .menubar
+            .as_ref()
+            .is_none_or(|bar| bar.weather_key() == key)
+        {
+            return;
+        }
+        let weather = key.map(|key| {
+            let model = self.weather_now(key.1, key.2);
+            let shown = BarWeather {
+                degrees: model.degrees,
+                glyph: model.glyph,
+                tip: format!("{} · {}", model.title, model.subtitle),
+            };
+            (key, shown)
+        });
+        if let Some(bar) = &mut self.menubar
+            && let Err(error) = bar.set_weather(&self.gfx, weather)
+        {
+            crate::recovery::graphics_error(&error);
+            muelle_shell::log::line(&format!("clima en la barra superior: {error:#}"));
+        }
+    }
+
     fn weather_demand(&self) -> Demand {
         Demand {
             // Transient interactions, including Alt+Tab, retain the permanent
             // card. Pause network demand, avoiding empty slots and rebuilds.
-            visible: self.weather_visible()
-                && self.weather.card.is_some()
+            visible: ((self.weather_visible() && self.weather.card.is_some())
+                || self.mirrors_show(DockWidget::Weather))
                 && !self.switching
                 && !self.menu_open
                 && self.preview.is_none()
                 && self.group_view.is_none()
                 && self.folder_stack.is_none()
                 && self.drag.is_none()
-                && !self.drag_over,
+                && !self.drag_over
+                || self.bar_shows_weather(),
             online: self.weather.online,
             energy_saver: self.power_seen.is_some_and(|(_, saver)| saver),
         }
@@ -219,16 +270,23 @@ impl App {
     }
 
     pub(super) fn sync_weather(&mut self) {
-        // The clock card shows and hides at the same moments.
+        // The other cards show and hide at the same moments.
         self.sync_clock();
         self.sync_rain_badge();
+        self.sync_dock_media();
+        self.sync_dock_usage();
+        self.sync_dock_monitor();
+        self.sync_dock_shelf();
+        self.sync_dock_quote();
+        self.sync_dock_accessories_card();
+        self.sync_dock_status();
         // Compare borrowed labels on the render path; clone only on a setting change.
         let changed = self
             .weather
             .configured
             .as_ref()
             .is_none_or(|(enabled, mode, fix, city)| {
-                *enabled != self.config.weather
+                *enabled != self.config.shows_weather()
                     || *mode != self.config.weather_location_mode
                     || *fix != self.config.weather_location
                     || city.as_ref() != self.config.display_weather_city()
@@ -239,7 +297,7 @@ impl App {
                     .configured
                     .as_ref()
                     .is_none_or(|(enabled, mode, _, _)| {
-                        *enabled != self.config.weather
+                        *enabled != self.config.shows_weather()
                             || *mode != self.config.weather_location_mode
                     });
             let coordinates = self.config.weather_coordinates().and_then(|(lat, lon)| {
@@ -247,9 +305,9 @@ impl App {
             });
             self.weather
                 .service
-                .configure(self.config.weather, coordinates);
+                .configure(self.config.shows_weather(), coordinates);
             self.weather.configured = Some((
-                self.config.weather,
+                self.config.shows_weather(),
                 self.config.weather_location_mode,
                 self.config.weather_location,
                 self.config.display_weather_city().cloned(),
@@ -264,7 +322,7 @@ impl App {
                     self.weather.location_attempted = false;
                 }
             }
-            if self.config.weather
+            if self.config.shows_weather()
                 && self.config.weather_location_mode == WeatherLocationMode::Auto
                 && coordinates.is_none()
                 && !self.weather.location_attempted
@@ -272,7 +330,7 @@ impl App {
             {
                 self.start_weather_location();
             }
-            let needs_network = self.config.weather && coordinates.is_some();
+            let needs_network = self.config.shows_weather() && coordinates.is_some();
             if needs_network && self.weather.network.is_none() {
                 self.subscribe_weather_network();
                 unsafe {
@@ -285,126 +343,17 @@ impl App {
                 self.weather.network_retry = None;
             }
         }
-        if !self.weather_visible() || self.stage.is_none() {
-            self.suspend_weather_view();
+        let main = self.sync_main_weather();
+        self.sync_mirror_card(DockWidget::Weather);
+        self.sync_bar_weather();
+        let bar = self.bar_shows_weather();
+        if !bar && self.weather.from_bar.is_some() {
+            self.close_weather_popup();
+        }
+        if !main && !bar && !self.mirrors_show(DockWidget::Weather) {
             return;
         }
-        let Some(stage) = self.stage.as_ref() else {
-            self.suspend_weather_view();
-            return;
-        };
-        let Some(placement) = stage.weather_place else {
-            self.suspend_weather_view();
-            return;
-        };
         let now = Instant::now();
-        let cached = self.weather.service.cached(now);
-        let cache_kind = cached.as_ref().map_or(0, |c| if c.stale { 2 } else { 1 });
-        let key = Key {
-            placement,
-            screen: stage.key.screen,
-            look: stage.key.look,
-            scale: stage.scale,
-            revision: self
-                .weather
-                .revision
-                .wrapping_mul(4)
-                .wrapping_add(cache_kind),
-            language: crate::strings::language(),
-            temperature_unit: self.config.weather_temperature_unit,
-            style: self.config.weather_style,
-        };
-        if key.visible_bounds().is_none() {
-            self.suspend_weather_view();
-            return;
-        }
-        // Position-only spring/magnification frames do not format strings,
-        // rasterize art or replace the Composition root.
-        if let Some(view) = &mut self.weather.card
-            && view.key.same_surface(key)
-            && let Err(error) = view.reposition(key)
-        {
-            self.suspend_weather_view();
-            self.weather.view_retry = Some(now + Duration::from_secs(60));
-            crate::recovery::graphics_error(&error);
-            muelle_shell::log::line(&format!("posición del clima: {error:#}"));
-            self.arm_weather(self.weather.view_retry);
-            return;
-        }
-        let redraw = self
-            .weather
-            .card
-            .as_ref()
-            .is_none_or(|view| view.key != key);
-        if redraw && self.weather.view_retry.is_none_or(|after| now >= after) {
-            let text = weather::text::text(key.language);
-            let saved = self.config.weather_location_mode == WeatherLocationMode::Auto
-                && self.config.weather_location.is_some_and(|loc| {
-                    SystemTime::now()
-                        .duration_since(UNIX_EPOCH)
-                        .is_ok_and(|now| now.as_secs().saturating_sub(loc.updated_at) > 6 * 3600)
-                });
-            let (degrees, title, glyph) = match cached.as_ref() {
-                Some(c) => (
-                    weather::degrees(c.forecast.current.temperature_c, key.temperature_unit),
-                    text.condition(c.forecast.current.condition),
-                    glyph(c.forecast.current.condition, c.forecast.current.is_day),
-                ),
-                None => (
-                    ("—").into(),
-                    if self.config.weather_coordinates().is_none() {
-                        if self.weather.location_pending {
-                            text.loading
-                        } else {
-                            text.location_needed
-                        }
-                    } else if self.weather.failed
-                        || (self.weather.network_known && !self.weather.online)
-                    {
-                        text.unavailable
-                    } else {
-                        text.loading
-                    },
-                    WeatherGlyph::Unknown,
-                ),
-            };
-            let subtitle = if let Some(city) = self.config.display_weather_city() {
-                city.label.as_str()
-            } else if self.config.weather_coordinates().is_none() {
-                if self.weather.location_pending {
-                    text.current_location
-                } else {
-                    text.settings
-                }
-            } else if cached.as_ref().is_some_and(|c| c.stale) {
-                text.stale
-            } else if saved {
-                text.saved_location
-            } else {
-                text.current_location
-            };
-            let model = Model {
-                degrees,
-                title: title.to_owned(),
-                subtitle: subtitle.to_owned(),
-                glyph,
-            };
-            let result = if let Some(view) = &mut self.weather.card {
-                view.update(&self.gfx, key, &model)
-            } else {
-                Card::new(&self.gfx, key, &model).map(|view| self.weather.card = Some(view))
-            };
-            if let Err(error) = result {
-                self.suspend_weather_view();
-                self.weather.view_retry = Some(now + Duration::from_secs(60));
-                crate::recovery::graphics_error(&error);
-                muelle_shell::log::line(&format!("tarjeta del clima: {error:#}"));
-                self.arm_weather(self.weather.view_retry);
-                return;
-            }
-            self.weather.view_retry = None;
-            self.queue_weather_graphics_trim();
-        }
         let mut due = self
             .weather
             .service
@@ -455,6 +404,143 @@ impl App {
         self.sync_weather_popup();
     }
 
+    /// What the card says changes with this.
+    pub(super) fn weather_revision(&self) -> u64 {
+        let cache_kind = self
+            .weather
+            .service
+            .cached(Instant::now())
+            .map_or(0, |cache| if cache.stale { 2 } else { 1 });
+        self.weather
+            .revision
+            .wrapping_mul(4)
+            .wrapping_add(cache_kind)
+    }
+
+    /// Draws, moves or removes the main Dock's card; whether it shows.
+    fn sync_main_weather(&mut self) -> bool {
+        let Some(stage) = self.stage.as_ref().filter(|_| self.weather_visible()) else {
+            self.suspend_weather_view();
+            return false;
+        };
+        let Some(placement) = stage.places.get(DockWidget::Weather) else {
+            self.suspend_weather_view();
+            return false;
+        };
+        let now = Instant::now();
+        let key = Key {
+            placement,
+            screen: stage.key.screen,
+            look: stage.key.look,
+            scale: stage.scale,
+            revision: self.weather_revision(),
+            language: crate::strings::language(),
+            temperature_unit: self.config.weather_temperature_unit,
+            style: self.config.weather_style,
+        };
+        if key.visible_bounds().is_none() {
+            self.suspend_weather_view();
+            return false;
+        }
+        // Position-only spring/magnification frames do not format strings,
+        // rasterize art or replace the Composition root.
+        if let Some(view) = &mut self.weather.card
+            && view.key.same_surface(key)
+            && let Err(error) = view.reposition(key)
+        {
+            self.suspend_weather_view();
+            self.weather.view_retry = Some(now + Duration::from_secs(60));
+            crate::recovery::graphics_error(&error);
+            muelle_shell::log::line(&format!("posición del clima: {error:#}"));
+            self.arm_weather(self.weather.view_retry);
+            return false;
+        }
+        let redraw = self
+            .weather
+            .card
+            .as_ref()
+            .is_none_or(|view| view.key != key);
+        if redraw && self.weather.view_retry.is_none_or(|after| now >= after) {
+            let model = self.weather_model(key);
+            let result = if let Some(view) = &mut self.weather.card {
+                view.update(&self.gfx, key, &model)
+            } else {
+                Card::new(&self.gfx, key, &model).map(|view| self.weather.card = Some(view))
+            };
+            if let Err(error) = result {
+                self.suspend_weather_view();
+                self.weather.view_retry = Some(now + Duration::from_secs(60));
+                crate::recovery::graphics_error(&error);
+                muelle_shell::log::line(&format!("tarjeta del clima: {error:#}"));
+                self.arm_weather(self.weather.view_retry);
+                return false;
+            }
+            self.weather.view_retry = None;
+            self.queue_weather_graphics_trim();
+        }
+        true
+    }
+
+    pub(super) fn weather_model(&self, key: Key) -> Model {
+        self.weather_now(key.language, key.temperature_unit)
+    }
+
+    fn weather_now(&self, language: Language, unit: WeatherTemperatureUnit) -> Model {
+        let cached = self.weather.service.cached(Instant::now());
+        let text = weather::text::text(language);
+        let saved = self.config.weather_location_mode == WeatherLocationMode::Auto
+            && self.config.weather_location.is_some_and(|loc| {
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .is_ok_and(|now| now.as_secs().saturating_sub(loc.updated_at) > 6 * 3600)
+            });
+        let (degrees, title, glyph) = match cached.as_ref() {
+            Some(c) => (
+                weather::degrees(c.forecast.current.temperature_c, unit),
+                text.condition(c.forecast.current.condition),
+                glyph(c.forecast.current.condition, c.forecast.current.is_day),
+            ),
+            None => (
+                ("—").into(),
+                if self.config.weather_coordinates().is_none() {
+                    if self.weather.location_pending {
+                        text.loading
+                    } else {
+                        text.location_needed
+                    }
+                } else if self.weather.failed
+                    || (self.weather.network_known && !self.weather.online)
+                {
+                    text.unavailable
+                } else {
+                    text.loading
+                },
+                WeatherGlyph::Unknown,
+            ),
+        };
+        let subtitle = if let Some(city) = self.config.display_weather_city() {
+            city.label.as_str()
+        } else if self.config.weather_coordinates().is_none() {
+            if self.weather.location_pending {
+                text.current_location
+            } else {
+                text.settings
+            }
+        } else if cached.as_ref().is_some_and(|c| c.stale) {
+            text.stale
+        } else if saved {
+            text.saved_location
+        } else {
+            text.current_location
+        };
+        Model {
+            degrees,
+            title: title.to_owned(),
+            subtitle: subtitle.to_owned(),
+            glyph,
+        }
+    }
+
     fn arm_weather(&mut self, due: Option<Instant>) {
         let now = Instant::now();
         if self.weather.due == due
@@ -480,7 +566,7 @@ impl App {
     pub(super) fn weather_tick(&mut self) -> Result<()> {
         self.arm_weather(None);
         self.take_weather_result();
-        if self.weather_visible()
+        if (self.weather_visible() || self.bar_shows_weather())
             && self
                 .weather
                 .network_retry
@@ -640,7 +726,7 @@ impl App {
         self.weather.location_attempted = true;
         match outcome {
             Ok(fix) => {
-                if !self.config.weather
+                if !self.config.shows_weather()
                     || self.config.weather_location_mode != WeatherLocationMode::Auto
                     || self.config.weather_coordinates().is_some()
                 {
@@ -699,7 +785,7 @@ impl App {
     /// The connection changed: query it on a thread, since the first query of
     /// the connection profile took 1.5 s on the UI thread at startup.
     pub(super) fn weather_network(&mut self) -> Result<()> {
-        if self.config.weather && self.config.weather_coordinates().is_some() {
+        if self.config.shows_weather() && self.config.weather_coordinates().is_some() {
             /// The latest query. An older one still running says nothing:
             /// its answer could come last and leave the weather offline.
             static LATEST: AtomicUsize = AtomicUsize::new(0);
@@ -740,7 +826,7 @@ impl App {
 
     /// The connection state found by `weather_network`'s thread.
     pub(super) fn weather_network_known(&mut self, online: bool) -> Result<()> {
-        if self.config.weather
+        if self.config.shows_weather()
             && self.config.weather_coordinates().is_some()
             && (!self.weather.network_known || self.weather.online != online)
         {
@@ -751,13 +837,10 @@ impl App {
         }
         Ok(())
     }
-    pub(super) fn weather_event(&mut self, source: HWND, event: usize) -> Result<Option<Outside>> {
-        let Some(card) = self.weather.card.as_ref() else {
+    pub(super) fn weather_event(&mut self, event: usize) -> Result<Option<Outside>> {
+        let Some(card) = self.site_card(DockWidget::Weather) else {
             return Ok(None);
         };
-        if card.hwnd() != source {
-            return Ok(None);
-        }
         if event < 2 {
             self.weather.hovering = event == 1;
             self.card_hover(event == 1)?;
@@ -815,14 +898,6 @@ impl App {
         }
     }
 
-    /// The hourly forecast, as clicking the weather card opens it.
-    pub(super) fn open_weather_forecast(&mut self) -> Result<()> {
-        if self.weather.popup.is_none() {
-            self.toggle_weather_popup()?;
-        }
-        Ok(())
-    }
-
     fn weather_action(&mut self, key: Key, event: usize) -> Result<Option<Outside>> {
         if event == 2 && self.config.weather_coordinates().is_none() {
             let rect = key.placement.bounds;
@@ -870,7 +945,9 @@ impl App {
                 x: (r.left + r.right) / 2,
                 y: r.top,
             },
-            placement: menu::Placement::Above,
+            placement: self
+                .site_stage()
+                .map_or(menu::Placement::Above, super::Stage::menu_placement),
             look: key.look,
         })))
     }
@@ -899,6 +976,14 @@ impl App {
     }
     pub(super) fn weather_after_menu(&mut self, pointer: HWND) {
         self.clock_after_menu(pointer);
+        self.dock_media_after_menu(pointer);
+        self.dock_usage_after_menu(pointer);
+        self.dock_monitor_after_menu(pointer);
+        self.dock_shelf_after_menu(pointer);
+        self.dock_quote_after_menu(pointer);
+        self.dock_accessories_after_menu(pointer);
+        self.mirror_cards_after_menu(pointer);
+        self.dock_status_after_menu(pointer);
         self.weather.hovering = self
             .weather
             .card

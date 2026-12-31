@@ -9,11 +9,11 @@ use windows::Win32::{
         Input::KeyboardAndMouse::GetCapture,
         WindowsAndMessaging::{
             CallNextHookEx, DefWindowProcW, IDC_ARROW, LoadCursorW, MA_NOACTIVATE, MSLLHOOKSTRUCT,
-            PBT_POWERSETTINGCHANGE, PostMessageW, SetCursor, WM_ACTIVATE, WM_CAPTURECHANGED,
-            WM_CHAR, WM_CLOSE, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN,
-            WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-            WM_NCHITTEST, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE,
-            WM_TIMECHANGE, WM_TIMER, WM_XBUTTONDOWN,
+            PBT_POWERSETTINGCHANGE, PostMessageW, SetCursor, WM_ACTIVATE, WM_CANCELMODE,
+            WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN,
+            WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
+            WM_MOUSEWHEEL, WM_NCHITTEST, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR,
+            WM_SETTINGCHANGE, WM_TIMECHANGE, WM_TIMER, WM_XBUTTONDOWN,
         },
     },
 };
@@ -21,14 +21,14 @@ use windows::Win32::{
 use crate::app;
 
 use super::{
-    ACCESSORIES_CHANGED, AUDIO_CHANGED, AUDIO_TICK, AUDIO_TICK_PENDING, BLUETOOTH_CHANGED,
-    DISMISS_ISLAND, HIDE_ANIMATION_DONE, HIDE_ANIMATION_TIMER, INPUT_TIMER, ISLAND_HOVER_TIMER,
-    MEDIA_CHANGED, MONITOR_TIMER, MUSIC_FOCUS_LOST, MUSIC_LEVELS_CHANGED, MirrorEvent,
-    NOTICE_TIMER, PANEL_CLOSE_DONE, PANEL_CLOSE_TIMER, POINTER_TIMER, PROGRESS_TIMER,
-    REGISTRY_CHANGED, SECONDS_TIMER, SHELF_DRAG, SHRINK_WINDOW, SHUTDOWN_TIMER, SPI_SETWORKAREA,
-    STATUS_CHANGED, SYSTEM_TIMER, TICK, TICK_PENDING, TRACK_GAP_TIMER, TRAY_CHANGED,
-    TRAY_REGISTRY_CHANGED, USAGE_CHANGED, VOLUME_CAPTURE_LOST, VOLUME_TIMER, WM_MOUSELEAVE,
-    WM_POWERBROADCAST,
+    ACCESSORIES_CHANGED, APP_SESSIONS_LOADED, APP_VOLUME_TIMER, AUDIO_CHANGED, AUDIO_TICK,
+    AUDIO_TICK_PENDING, BLUETOOTH_CHANGED, DISMISS_ISLAND, HIDE_ANIMATION_DONE,
+    HIDE_ANIMATION_TIMER, INPUT_TIMER, ISLAND_HOVER_TIMER, MEDIA_CHANGED, MONITOR_TIMER,
+    MUSIC_FOCUS_LOST, MUSIC_LEVELS_CHANGED, MirrorEvent, NOTICE_TIMER, PANEL_CLOSE_DONE,
+    PANEL_CLOSE_TIMER, POINTER_TIMER, PROGRESS_TIMER, REGISTRY_CHANGED, SECONDS_TIMER, SHELF_DRAG,
+    SHRINK_WINDOW, SHUTDOWN_TIMER, SPI_SETWORKAREA, STATUS_CHANGED, SYSTEM_TIMER, TICK,
+    TICK_PENDING, TRACK_GAP_TIMER, TRAY_CHANGED, TRAY_REGISTRY_CHANGED, VOLUME_CAPTURE_LOST,
+    VOLUME_TIMER, WM_MOUSELEAVE, WM_POWERBROADCAST,
 };
 
 /// Where a bar's window takes the pointer and where its popup's hook sees a
@@ -105,8 +105,7 @@ pub(super) fn hit_test(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
 pub(super) static ISLAND_HOOK_WINDOW: AtomicIsize = AtomicIsize::new(0);
 
 /// The window of a copy of the bar on another display: the bar's gestures,
-/// popups and hiding, as on the primary bar. No keyboard: the music popup's
-/// Space shortcut is the primary bar's.
+/// popups, hiding and music keys, as on the primary bar.
 pub(super) unsafe extern "system" fn mirror_proc(
     hwnd: HWND,
     msg: u32,
@@ -120,6 +119,16 @@ pub(super) unsafe extern "system" fn mirror_proc(
         // never let `DefWindowProcW` run GDI background erasure on resize.
         WM_ERASEBKGND => return LRESULT(1),
         WM_CLOSE => MirrorEvent::Dismiss,
+        WM_KEYDOWN => MirrorEvent::Key(w.0 as u16, l.0 as usize & (1 << 30) != 0),
+        WM_CHAR => MirrorEvent::Char(w.0 as u16),
+        // As on the primary bar: look again once the focus has settled.
+        WM_ACTIVATE if w.0 & 0xffff == 0 => {
+            unsafe {
+                let _ = PostMessageW(Some(hwnd), MUSIC_FOCUS_LOST, WPARAM(0), LPARAM(0));
+            }
+            return LRESULT(0);
+        }
+        MUSIC_FOCUS_LOST => MirrorEvent::FocusLost,
         WM_LBUTTONDOWN => {
             launcher::note_menu_bar_press();
             let (x, y) = at();
@@ -156,6 +165,8 @@ pub(super) unsafe extern "system" fn mirror_proc(
         WM_TIMER if w.0 == PANEL_CLOSE_TIMER => MirrorEvent::FinishPanelClose(None),
         WM_TIMER if w.0 == HIDE_ANIMATION_TIMER => MirrorEvent::FinishHide(None),
         WM_TIMER if w.0 == VOLUME_TIMER => MirrorEvent::VolumeFlush,
+        WM_TIMER if w.0 == APP_VOLUME_TIMER => MirrorEvent::AppVolumeFlush,
+        APP_SESSIONS_LOADED => MirrorEvent::AppSessionsLoaded,
         WM_TIMER if w.0 == PROGRESS_TIMER => MirrorEvent::ProgressTick,
         WM_TIMER if w.0 == SYSTEM_TIMER => MirrorEvent::SystemTick,
         HIDE_ANIMATION_DONE => MirrorEvent::FinishHide(Some(w.0)),
@@ -226,7 +237,8 @@ pub(super) unsafe extern "system" fn bar_proc(
                 let _ = PostMessageW(Some(hwnd), MUSIC_FOCUS_LOST, WPARAM(0), LPARAM(0));
             }
         }
-        MUSIC_FOCUS_LOST => app::menu_bar_music_focus_lost(),
+        // Also when the Windows panel in front did not give up the focus.
+        MUSIC_FOCUS_LOST | WM_CANCELMODE => app::menu_bar_music_focus_lost(),
         TRAY_CHANGED => app::menu_bar_tray_changed(false),
         TRAY_REGISTRY_CHANGED => app::menu_bar_tray_changed(true),
         WM_RBUTTONUP => {
@@ -263,6 +275,8 @@ pub(super) unsafe extern "system" fn bar_proc(
         WM_TIMER if w.0 == POINTER_TIMER => app::menu_bar_check_pointer(),
         WM_TIMER if w.0 == ISLAND_HOVER_TIMER => app::menu_bar_island_hover_tick(),
         WM_TIMER if w.0 == VOLUME_TIMER => app::menu_bar_volume_flush(),
+        WM_TIMER if w.0 == APP_VOLUME_TIMER => app::menu_bar_app_volume_flush(),
+        APP_SESSIONS_LOADED => app::menu_bar_app_sessions_loaded(),
         WM_TIMER if w.0 == PROGRESS_TIMER => app::menu_bar_progress_tick(),
         WM_TIMER if w.0 == MONITOR_TIMER => app::menu_bar_monitor_tick(),
         WM_TIMER if w.0 == SYSTEM_TIMER => app::menu_bar_system_tick(),
@@ -327,8 +341,8 @@ pub(super) unsafe extern "system" fn bar_proc(
         // updating then was dropped. From the message loop the dock is never
         // busy, and a burst of them makes a single update.
         // WM_TIMECHANGE: the clock or time zone was changed.
-        WM_TIMER | WM_POWERBROADCAST | WM_TIMECHANGE | STATUS_CHANGED | USAGE_CHANGED
-        | WM_SETTINGCHANGE | WM_DPICHANGED => {
+        WM_TIMER | WM_POWERBROADCAST | WM_TIMECHANGE | STATUS_CHANGED | WM_SETTINGCHANGE
+        | WM_DPICHANGED => {
             if msg == WM_POWERBROADCAST && matches!(w.0, 7 | 18) {
                 app::menu_bar_accessories_reset();
             }

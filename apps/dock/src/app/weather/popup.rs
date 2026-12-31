@@ -4,7 +4,12 @@ use crate::weather::popup::{
     Action, Context, Popup,
     data::{Data, Selection, Status},
 };
-use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, WindowFromPoint};
+use muelle_config::DockWidget;
+use muelle_shell::system::monitor_at;
+use windows::Win32::{
+    Foundation::RECT,
+    UI::WindowsAndMessaging::{GetCursorPos, WindowFromPoint},
+};
 
 fn now() -> i64 {
     SystemTime::now()
@@ -12,9 +17,78 @@ fn now() -> i64 {
         .map_or(0, |t| t.as_secs() as i64)
 }
 impl App {
+    /// The forecast under the weather at `button` on the menu bar `window`.
+    pub(in crate::app) fn press_bar_weather(
+        &mut self,
+        window: isize,
+        button: RECT,
+    ) -> Result<Option<Outside>> {
+        if self.config.weather_coordinates().is_none() {
+            return Ok(Some(Outside::OpenSettings {
+                page: crate::shell_work::SettingsPage::Weather,
+                point: POINT {
+                    x: (button.left + button.right) / 2,
+                    y: button.bottom,
+                },
+            }));
+        }
+        self.close_weather_popup();
+        self.weather.from_bar = Some(window);
+        if menu::needs_native_menu() {
+            let menu = self.accessible_weather_menu();
+            self.weather.from_bar = None;
+            return menu;
+        }
+        let opened = self.toggle_weather_popup();
+        if self.weather.popup.is_some() {
+            self.hold_bar_weather(window, true);
+        } else {
+            self.weather.from_bar = None;
+        }
+        opened.map(|()| None)
+    }
+
+    fn hold_bar_weather(&mut self, window: isize, open: bool) {
+        if let Some(bar) = &mut self.menubar
+            && let Err(error) = bar.with_bar(&self.gfx, window, |bar| {
+                bar.set_weather_open(&self.gfx, open)
+            })
+        {
+            muelle_shell::log::line(&format!("clima en la barra superior: {error:#}"));
+        }
+    }
+
+    /// Whether the forecast hangs from a menu bar, not from a Dock's card.
+    pub(super) fn weather_hangs_from_bar(&self) -> bool {
+        self.weather.from_bar.is_some()
+    }
+
+    fn bar_popup_context(&self, window: isize) -> Option<Context> {
+        let button = self.menubar.as_ref()?.weather_button_of(window)?;
+        let monitor = monitor_at(POINT {
+            x: (button.left + button.right) / 2,
+            y: (button.top + button.bottom) / 2,
+        })?;
+        Some(Context {
+            anchor: button,
+            screen: monitor.screen,
+            edge: muelle_core::frame::DockEdge::Bottom,
+            scale: monitor.scale,
+            look: crate::appearance::menu_bar(),
+            language: crate::strings::language(),
+            temperature_unit: self.config.weather_temperature_unit,
+            revision: self.weather_revision(),
+            hour: now() / 3600,
+            has_data: self.weather.service.cached(Instant::now()).is_some(),
+        })
+    }
+
     pub(super) fn weather_popup_context(&self) -> Option<Context> {
-        let card = self.weather.card.as_ref()?;
-        let stage = self.stage.as_ref()?;
+        if let Some(window) = self.weather.from_bar {
+            return self.bar_popup_context(window);
+        }
+        let card = self.site_card(DockWidget::Weather)?;
+        let stage = self.site_stage()?;
         Some(Context {
             anchor: card.key.placement.bounds,
             screen: stage.key.screen,
@@ -72,6 +146,7 @@ impl App {
         self.close_preview();
         self.close_group_view();
         self.close_folder_stack();
+        self.close_card_popups();
         self.suspend_companion();
         self.on_mouse_leave()?;
         self.hovering = false;
@@ -84,11 +159,14 @@ impl App {
         }
         self.render()
     }
-    pub(super) fn close_weather_popup(&mut self) {
+    pub(in crate::app) fn close_weather_popup(&mut self) {
         let released = self.weather.popup.is_some();
         self.weather.popup = None;
         if released {
             self.queue_weather_graphics_trim();
+            if let Some(window) = self.weather.from_bar.take() {
+                self.hold_bar_weather(window, false);
+            }
         }
         self.weather.popup_hour = None;
         let mut point = POINT::default();

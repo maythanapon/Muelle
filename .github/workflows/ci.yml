@@ -11,6 +11,9 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
       - uses: pnpm/action-setup@v4
         with:
           version: 11
@@ -50,8 +53,8 @@ jobs:
         working-directory: apps/settings
         run: |
           pnpm install --frozen-lockfile
-          pnpm test
-          pnpm build
+          bun run test
+          bun run build
 
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings

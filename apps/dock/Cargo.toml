@@ -60,12 +60,14 @@ windows = { workspace = true, features = [
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
+    "Win32_Media_Audio",
     "Win32_Security",
     "Win32_System_Com",
     "Win32_System_DataExchange",
     "Win32_System_Diagnostics_Debug",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_Console",
+    "Win32_System_Kernel",
     "Win32_System_LibraryLoader",
     "Win32_System_JobObjects",
     "Win32_System_IO",
@@ -89,4 +91,5 @@ windows = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+muelle-shell = { workspace = true, features = ["test-logs-to-stderr"] }
 windows = { workspace = true, features = ["Win32_System_Pipes", "Win32_System_ProcessStatus"] }

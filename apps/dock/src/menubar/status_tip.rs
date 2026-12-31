@@ -15,26 +15,29 @@ use windows::core::{PCWSTR, PWSTR};
 
 /// What the tip under the pointer tells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Tip {
+pub(crate) enum Tip {
     Date,
     Battery,
     Volume,
     Rain,
     NextEvent,
+    AppVolume(usize),
+    Tray(u64),
+    Weather,
 }
 
 /// One tool over the bar's window, moved to the icon under the pointer.
-pub(super) struct StatusTip {
+pub(crate) struct StatusTip {
     window: HWND,
     owner: HWND,
     /// The icon it covers now, and what it said; `None` covers nothing.
-    showing: Option<(Tip, (f32, f32))>,
+    showing: Option<(Tip, (i32, i32, i32, i32))>,
 }
 
 impl StatusTip {
     /// The tooltip of `owner`, the bar's window. `None` if Windows makes none:
     /// the bar then simply shows no tip.
-    pub(super) fn new(owner: HWND) -> Option<Self> {
+    pub(crate) fn new(owner: HWND) -> Option<Self> {
         // SAFETY: A tooltip control owned by our live window; Windows
         // destroys it with that window.
         let window = unsafe {
@@ -107,16 +110,29 @@ impl StatusTip {
         height: i32,
         text: impl FnOnce() -> String,
     ) {
-        if at == self.showing {
+        let rect = at.map(|(tip, (left, right))| {
+            (
+                tip,
+                RECT {
+                    left: left as i32,
+                    top: 0,
+                    right: right.ceil() as i32,
+                    bottom: height,
+                },
+            )
+        });
+        self.cover_rect(rect, text);
+    }
+
+    /// Covers an arbitrary window-pixel rectangle with `text`, or nothing.
+    /// Only a change reaches the control.
+    pub(crate) fn cover_rect(&mut self, at: Option<(Tip, RECT)>, text: impl FnOnce() -> String) {
+        let key = at.map(|(tip, rect)| (tip, (rect.left, rect.top, rect.right, rect.bottom)));
+        if key == self.showing {
             return;
         }
-        self.showing = at;
-        let rect = at.map_or_else(RECT::default, |(_, (left, right))| RECT {
-            left: left as i32,
-            top: 0,
-            right: right.ceil() as i32,
-            bottom: height,
-        });
+        self.showing = key;
+        let rect = at.map_or_else(RECT::default, |(_, rect)| rect);
         let mut text: Vec<u16> = if at.is_some() { text() } else { String::new() }
             .encode_utf16()
             .chain([0])
@@ -149,8 +165,14 @@ impl StatusTip {
 
     /// Says `text` from now on, on the same icon, as the figure changes.
     pub(super) fn retell(&mut self, height: i32, text: String) {
-        if let Some(at) = self.showing.take() {
-            self.cover(Some(at), height, || text);
+        if let Some((tip, (left, top, right, bottom))) = self.showing.take() {
+            let rect = RECT {
+                left,
+                top,
+                right,
+                bottom: if bottom > top { bottom } else { height },
+            };
+            self.cover_rect(Some((tip, rect)), || text);
         }
     }
 }

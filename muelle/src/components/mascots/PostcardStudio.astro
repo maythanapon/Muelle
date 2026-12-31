@@ -1,0 +1,91 @@
+---
+/** Where a mascot's postcard is written, and where one that was sent arrives. */
+import PostcardPost from "@/components/showcase/PostcardPost.astro";
+import Icon from "@/components/ui/Icon.astro";
+import { postcardArt, postcards } from "@/data/postcards";
+import "@/styles/mascot-postcards.css";
+
+const [first] = postcards;
+---
+
+<dialog
+  class="mg-dialog mc"
+  aria-labelledby="card-title"
+  data-postcard
+  data-front={postcardArt["card-front"]}
+>
+  <button class="mg-close" type="button" aria-label="Close" data-close>
+    <Icon name="close" size={18} />
+  </button>
+  <div class="mc-panel">
+    <div class="mail mc-mail">
+      <i class="mail-sky" data-card-sky aria-hidden="true"></i>
+      <PostcardPost
+        picture={first.picture}
+        sprite=""
+        title={first.title}
+        message={first.message}
+        note=""
+      />
+    </div>
+
+    <form class="mc-write" data-card-form>
+      <h2 id="card-title" dir="auto" tabindex="-1" autofocus data-card-title></h2>
+      <p class="mc-lead" data-card-lead></p>
+
+      <fieldset class="mc-places">
+        <legend>Where to?</legend>
+        <div>
+          {postcards.map((card, index) => (
+            <label title={card.title}>
+              <input
+                type="radio"
+                name="to"
+                value={card.scene}
+                checked={index === 0}
+                data-title={card.title}
+                data-message={card.message}
+                data-picture={card.picture}
+              />
+              <img src={card.picture} alt={card.title} width="112" height="84" loading="lazy" />
+            </label>
+          ))}
+        </div>
+      </fieldset>
+
+      <div class="mc-field">
+        <label for="card-say">Your message</label>
+        <textarea id="card-say" name="say" rows="2" maxlength="80" dir="auto"></textarea>
+      </div>
+      <div class="mc-field">
+        <label for="card-from">
+          From <span>optional</span>
+        </label>
+        <input id="card-from" name="from" maxlength="24" autocomplete="nickname" dir="auto" />
+      </div>
+
+      <div class="mg-actions">
+        <button class="mg-button is-main" type="submit" data-card-copy>
+          <Icon name="copy" size={16} class="mg-rest" />
+          <Icon name="check" size={16} class="mg-ok" />
+          <span aria-live="polite" data-label>
+            Copy link to send
+          </span>
+        </button>
+        <button class="mg-button" type="button" data-card-save>
+          Save picture
+        </button>
+      </div>
+      <p class="mg-note" role="status" data-card-note></p>
+    </form>
+
+    <div class="mg-actions mc-reply" data-card-reply hidden>
+      <button class="mg-button is-main" type="button" data-card-back>
+        Write one back
+      </button>
+      <a class="mg-button" data-card-use>
+        Use in Muelle
+      </a>
+    </div>
+  </div>
+</dialog>

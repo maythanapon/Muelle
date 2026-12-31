@@ -90,7 +90,7 @@ export const anatomy: AnatomyGroup[] = [
 export const customizeIntro = {
   eyebrow: "Settings",
   title: "Make it yours.",
-  lead: "Adjust your Dock’s size, spacing and animation speed. Available in 8 languages; try them in the preview.",
+  lead: "Size, spacing, speed. In 15 languages; try some in the preview.",
 } as const;
 
 /** The preview dock in the Customize scene. */
@@ -145,15 +145,15 @@ export const settingsDefaults = {
   autoUpdate: true,
 } as const;
 
-/* ----------------------------------------------------------------- Safety */
+/* -------------------------------------------------------------- Demo Reel */
 
-export const safetyIntro = {
-  eyebrow: "Reversible",
-  title: "Your taskbar is never gone. Just tucked away.",
-  lead: "Muelle hides the Windows taskbar while it runs and gives it back the moment it stops. Flip the switch and see.",
+export const demoIntro = {
+  eyebrow: "In motion",
+  title: "See it on Windows.",
+  lead: "The Dock, the menu bar, live cards, music, search and mascots running natively on a real Windows 11 desktop.",
 } as const;
 
-/** The taskbar shown when Muelle is off. */
+/** The taskbar shown in small mockups on the features page. */
 export const taskbarIcons: ImageMetadata[] = [
   fileExplorer,
   microsoftStore,
@@ -161,21 +161,6 @@ export const taskbarIcons: ImageMetadata[] = [
   microsoftPhotos,
   settings,
 ];
-
-export const safetyFacts = [
-  {
-    title: "Quit any time",
-    body: "Right-click the dock and choose Quit Muelle. The taskbar is back at once.",
-  },
-  {
-    title: "Even if it stops",
-    body: "A tiny guardian process watches the dock and restores the taskbar if it ever stops.",
-  },
-  {
-    title: "Uninstall cleanly",
-    body: "Windows Settings → Apps → Muelle. Windows is left exactly as it was.",
-  },
-] as const;
 
 /* --------------------------------------------------------------- Download */
 
@@ -198,6 +183,7 @@ export const download = {
     },
     { title: "That's it", body: "The dock appears and starts with Windows from now on." },
   ],
+  winget: "winget install CrafterStation.Muelle",
   source: {
     summary: "Build it from source",
     note: "Needs Windows 10 (1903+) or 11, Rust (MSVC) and the Visual Studio C++ build tools.",

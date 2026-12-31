@@ -15,6 +15,11 @@ $pre = $hooks.Substring($hooks.IndexOf('!macro NSIS_HOOK_PREUNINSTALL'))
 if ($pre.IndexOf('Abort ') -lt 0 -or $pre.IndexOf('Abort ') -gt $pre.IndexOf('--autostart off')) {
     throw 'Uninstall must stop before deleting app files when restoration cannot be confirmed.'
 }
+$preinstall = [regex]::Match($hooks, '(?s)!macro NSIS_HOOK_PREINSTALL\b.*?!macroend').Value
+if ($preinstall -notmatch '(?s)!insertmacro MUELLE_STOP_DOCK\s+\$\{If\} \$MuelleDockStopped <> 1\s+SetErrorLevel 2\s+Abort\s') {
+    throw 'Install must stop before replacing app files if the previous dock did not exit.'
+}
+Write-Host 'PASS: installation aborts before replacing files when the dock is still running'
 $set = $restore.IndexOf('SHAppBarMessage(i 10')
 $verify = $restore.LastIndexOf('SHAppBarMessage(i 4')
 $delete = $restore.IndexOf('Delete "')

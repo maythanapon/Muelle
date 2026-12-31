@@ -36,8 +36,14 @@ pub fn line(text: &str) {
         thread::Builder::new()
             .name("muelle-log".into())
             .spawn(move || {
-                let path = env::var_os("LOCALAPPDATA")
-                    .map(|folder| Path::new(&folder).join("Muelle").join("muelle.log"));
+                // Test children exercise error recovery and the quota reader.
+                // Keep their diagnostic fixtures out of the installed app's log.
+                let path = if cfg!(any(test, feature = "test-logs-to-stderr")) {
+                    None
+                } else {
+                    env::var_os("LOCALAPPDATA")
+                        .map(|folder| Path::new(&folder).join("Muelle").join("muelle.log"))
+                };
                 for message in receiver {
                     match message {
                         Message::Line(now, text) => {

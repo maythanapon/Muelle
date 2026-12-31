@@ -8,7 +8,7 @@ use super::{
     paint::{add_rounded_box, add_visual, rgba},
 };
 use crate::{
-    gfx::{Face, Gfx, Ink},
+    gfx::{Gfx, Ink, text::Face},
     strings,
 };
 use anyhow::Result;

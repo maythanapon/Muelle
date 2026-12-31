@@ -23,8 +23,7 @@ use windows::{
                 UIA_NamePropertyId,
             },
             WindowsAndMessaging::{
-                ASFW_ANY, AllowSetForegroundWindow, EnumChildWindows, FindWindowExW, FindWindowW,
-                GetClassNameW,
+                ASFW_ANY, AllowSetForegroundWindow, EnumChildWindows, FindWindowExW, GetClassNameW,
             },
         },
     },
@@ -123,8 +122,7 @@ impl UiaSession {
     /// Invokes the taskbar's hidden-icons chevron button directly via UIA
     /// without injecting any keyboard events.
     pub(super) fn invoke_chevron(&self) -> bool {
-        // SAFETY: Read-only lookup of Explorer's taskbar window.
-        let Ok(taskbar) = (unsafe { FindWindowW(w!("Shell_TrayWnd"), None) }) else {
+        let Some(taskbar) = crate::tray_feed::taskbar() else {
             return false;
         };
         if self.invoke_windows11_chevron(taskbar) {

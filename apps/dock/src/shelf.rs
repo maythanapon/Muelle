@@ -1,5 +1,5 @@
-//! The island's shelf: copies of files dropped on the menu bar, kept there to
-//! be dragged into another app later.
+//! The shelf: copies of files dropped on the menu bar or on the Dock's card,
+//! kept there to be dragged into another app later.
 //!
 //! Each copy lives in `%LOCALAPPDATA%\Muelle\Shelf\<id>\`, under its own
 //! name, so a file dragged out keeps it. The copies are deleted when they are
@@ -26,7 +26,7 @@ use windows::Win32::{
     UI::WindowsAndMessaging::{PostMessageW, WM_APP},
 };
 
-/// Posted to the primary bar's window whenever the shelf changes.
+/// Posted to each listener's window whenever the shelf changes.
 pub const CHANGED: u32 = WM_APP + 56;
 /// The largest file the shelf copies: a few photos, documents or a short
 /// video fit; copying more would keep the disk busy for too long.
@@ -100,8 +100,8 @@ static STATE: Mutex<State> = Mutex::new(State {
     next_id: 1,
     skipped: None,
 });
-/// The window told of changes: the primary bar's, or 0.
-static LISTENER: AtomicIsize = AtomicIsize::new(0);
+/// The windows told of changes, by `Listener`; 0 for none.
+static LISTENERS: [AtomicIsize; 2] = [AtomicIsize::new(0), AtomicIsize::new(0)];
 /// A file of the shelf is being dragged out: the bar must not take it back.
 static DRAGGING: AtomicBool = AtomicBool::new(false);
 
@@ -113,16 +113,30 @@ fn root() -> Option<PathBuf> {
     Some(PathBuf::from(env::var_os("LOCALAPPDATA")?).join("Muelle\\Shelf"))
 }
 
+/// Who shows the shelf.
+#[derive(Clone, Copy, Debug)]
+pub enum Listener {
+    /// The primary bar.
+    MenuBar,
+    /// The Dock's card.
+    Dock,
+}
+
 /// Tells `window` of every change from now on; 0 stops telling.
-pub fn set_listener(window: isize) {
-    LISTENER.store(window, Ordering::Relaxed);
+pub fn set_listener(listener: Listener, window: isize) {
+    LISTENERS[listener as usize].store(window, Ordering::Relaxed);
 }
 
 fn notify() {
-    let window = LISTENER.load(Ordering::Relaxed);
-    if window != 0 {
-        // SAFETY: Posting a scalar message to the bar's window; a window that
-        // is gone makes the call fail harmlessly.
+    for window in LISTENERS
+        .iter()
+        .map(|window| window.load(Ordering::Relaxed))
+    {
+        if window == 0 {
+            continue;
+        }
+        // SAFETY: Posting a scalar message to our own window; one that is
+        // gone makes the call fail harmlessly.
         unsafe {
             let _ = PostMessageW(Some(HWND(window as *mut _)), CHANGED, WPARAM(0), LPARAM(0));
         }

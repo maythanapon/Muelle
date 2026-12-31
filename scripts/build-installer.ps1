@@ -33,6 +33,14 @@ try {
         $configs += @('--config', $unsigned)
     }
 
+    # `pnpm build` checks types with Bun. Without it, TypeScript's own compiler
+    # does the same check.
+    if (-not (Get-Command bun -ErrorAction SilentlyContinue)) {
+        $noBun = Join-Path $env:TEMP 'muelle-no-bun.conf.json'
+        '{ "build": { "beforeBuildCommand": "pnpm exec tsc --noEmit && pnpm exec vite build" } }' | Set-Content -Encoding ascii $noBun
+        $configs += @('--config', $noBun)
+    }
+
     Push-Location (Join-Path $root 'apps/settings')
     try {
         pnpm tauri build @configs

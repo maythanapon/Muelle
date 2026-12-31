@@ -144,7 +144,9 @@ export function initGenie(root: HTMLElement, reduceMotion: boolean) {
     });
   };
 
-  root.querySelector<HTMLButtonElement>("[data-minimize]")?.addEventListener("click", () => play(1));
+  root
+    .querySelector<HTMLButtonElement>("[data-minimize]")
+    ?.addEventListener("click", () => play(1));
   restore?.addEventListener("click", () => play(0));
 
   // Scrolling plays the effect once per crossing, never scrubs it: the window minimizes
@@ -239,7 +241,10 @@ function drawFrame(context: CanvasRenderingContext2D, scene: Scene, t: number, d
   const sides = (y: number) => {
     const along = span > 0 ? clamp01((y - win.top) / span) : 1;
     const curve = ((1 - Math.cos(Math.PI * along)) / 2) * bend;
-    return [win.left + (slot.left - win.left) * curve, win.right + (slot.right - win.right) * curve];
+    return [
+      win.left + (slot.left - win.left) * curve,
+      win.right + (slot.right - win.right) * curve,
+    ];
   };
 
   context.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -287,7 +292,11 @@ async function copyElement(element: HTMLElement, dpr: number): Promise<HTMLCanva
     Math.min(parseFloat(style.borderTopLeftRadius) || 0, rect.width / 2, rect.height / 2);
   const opacityOf = (node: Element) => {
     let value = 1;
-    for (let current: Element | null = node; current && current !== element.parentElement; current = current.parentElement) {
+    for (
+      let current: Element | null = node;
+      current && current !== element.parentElement;
+      current = current.parentElement
+    ) {
       value *= parseFloat(getComputedStyle(current).opacity);
     }
     return value;
@@ -329,7 +338,13 @@ async function copyElement(element: HTMLElement, dpr: number): Promise<HTMLCanva
       context.lineWidth = borderWidth;
       context.beginPath();
       const half = borderWidth / 2;
-      context.roundRect(at.x + half, at.y + half, at.width - borderWidth, at.height - borderWidth, radius(style, rect));
+      context.roundRect(
+        at.x + half,
+        at.y + half,
+        at.width - borderWidth,
+        at.height - borderWidth,
+        radius(style, rect),
+      );
       context.stroke();
     }
     const right = parseFloat(style.borderRightWidth);
@@ -356,7 +371,11 @@ async function copyElement(element: HTMLElement, dpr: number): Promise<HTMLCanva
             ? raw.toLowerCase()
             : raw;
       const metrics = context.measureText(text);
-      context.fillText(text, textRect.left - box.left, textRect.top - box.top + metrics.fontBoundingBoxAscent);
+      context.fillText(
+        text,
+        textRect.left - box.left,
+        textRect.top - box.top + metrics.fontBoundingBoxAscent,
+      );
     }
   }
 

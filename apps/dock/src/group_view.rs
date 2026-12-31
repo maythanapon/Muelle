@@ -434,7 +434,7 @@ impl GroupView {
                 None,
             )?
         };
-        let target: IDropTarget = crate::drop::DropTarget.into();
+        let target: IDropTarget = crate::drop::DropTarget::new(hwnd).into();
         // SAFETY: Registering drop target on this window while it lives.
         unsafe {
             let _ = RegisterDragDrop(hwnd, &target);

@@ -1,5 +1,9 @@
 const timeFormat = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" });
-const dateFormat = new Intl.DateTimeFormat("en-US", { weekday: "short", day: "numeric", month: "short" });
+const dateFormat = new Intl.DateTimeFormat("en-US", {
+  weekday: "short",
+  day: "numeric",
+  month: "short",
+});
 
 /** The dock's clock card, as the app writes it: "12:44" with "PM" after it, over "Tue, 8 Dec". */
 function dockClock(now: Date) {

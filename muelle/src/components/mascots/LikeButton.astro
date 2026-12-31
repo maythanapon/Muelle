@@ -1,0 +1,18 @@
+---
+interface Props {
+  class?: string;
+}
+
+const { class: className } = Astro.props;
+---
+
+<button class:list={["mg-like", className]} type="button" aria-pressed="false" data-like hidden>
+  <svg width="16" height="14" viewBox="0 0 8 7" shape-rendering="crispEdges" aria-hidden="true">
+    <path
+      d="M1 0h2v1h2V0h2v1h1v2H7v1H6v1H5v1H3V5H2V4H1V3H0V1h1z"
+      fill="currentColor"
+      stroke="none"
+    ></path>
+  </svg>
+  <span data-count></span>
+</button>

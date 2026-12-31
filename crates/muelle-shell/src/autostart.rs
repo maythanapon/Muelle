@@ -150,8 +150,11 @@ fn migrate_inner() -> windows::core::Result<()> {
 /// Query the actual startup registration for Settings, instead of presenting
 /// the fast shutdown marker as proof that a task still exists and is enabled.
 pub fn enabled_for(exe: &str) -> windows::core::Result<bool> {
-    if let Some(command) = run_value() {
-        return Ok(run_approved() && command.trim().trim_matches('"').eq_ignore_ascii_case(exe));
+    if let Some(command) = run_value()
+        && command.trim().trim_matches('"').eq_ignore_ascii_case(exe)
+        && run_approved()
+    {
+        return Ok(true);
     }
     let sid = user_sid()?;
     with_tasks(|folder| {
@@ -163,13 +166,16 @@ pub fn enabled_for(exe: &str) -> windows::core::Result<bool> {
             };
             let mut path = BSTR::new();
             unsafe {
+                if !task.Enabled()?.as_bool() {
+                    continue;
+                }
                 task.Definition()?
                     .Actions()?
                     .get_Item(1)?
                     .cast::<IExecAction>()?
                     .Path(&mut path)?;
                 if path.to_string().eq_ignore_ascii_case(exe) {
-                    return Ok(task.Enabled()?.as_bool());
+                    return Ok(true);
                 }
             }
         }

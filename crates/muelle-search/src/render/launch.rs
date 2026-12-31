@@ -6,7 +6,10 @@ use windows::core::Result;
 use windows_numerics::Matrix3x2;
 
 use super::{Layout, Painter, View, color, glyph, rect};
-use crate::launchpad::{self, Area, Choice, Heading, ICON, Slot};
+use crate::categories::Category;
+use crate::launchpad::{
+    self, Area, CARD, Choice, Heading, ICON, POPUP_BREAK, PREVIEW, PREVIEWS, Shift, Slot,
+};
 use crate::search::{Entry, Kind};
 use crate::state::Launch;
 use crate::strings::Strings;
@@ -29,9 +32,15 @@ fn label(choice: &Choice, strings: &Strings) -> &'static str {
     match choice {
         Choice::Lock => strings.lock,
         Choice::Sleep => strings.sleep,
+        Choice::Hibernate => strings.hibernate,
         Choice::SignOut => strings.sign_out,
         Choice::Restart => strings.restart,
         Choice::ShutDown => strings.shut_down,
+        Choice::Move(_, Shift::First) => strings.move_first,
+        Choice::Move(_, Shift::Left(_)) => strings.move_left,
+        Choice::Move(_, Shift::Right(_)) => strings.move_right,
+        Choice::PinToDock(_) => strings.pin_to_dock,
+        Choice::UnpinFromDock(_) => strings.unpin_from_dock,
         Choice::Pin(_) => strings.pin,
         Choice::Unpin(_) => strings.unpin,
         Choice::Open(_) => strings.open,
@@ -44,6 +53,31 @@ fn label(choice: &Choice, strings: &Strings) -> &'static str {
         Choice::ShowHidden(true) => strings.show_hidden,
         Choice::ShowHidden(false) => strings.hide_hidden,
         Choice::AccountSettings => strings.account_settings,
+    }
+}
+
+/// The icon of a choice, in Segoe Fluent Icons: Start's own where it has one.
+fn symbol(choice: &Choice) -> &'static str {
+    match choice {
+        Choice::Lock => "\u{E72E}",
+        Choice::Sleep => "\u{E708}",
+        Choice::Hibernate => "\u{E823}",
+        Choice::ShutDown => "\u{E7E8}",
+        Choice::Restart => "\u{E777}",
+        Choice::SignOut => "\u{F3B1}",
+        Choice::AccountSettings => "\u{E713}",
+        Choice::Move(_, Shift::First) => "\u{E742}",
+        Choice::Move(_, Shift::Left(_)) => "\u{E72B}",
+        Choice::Move(_, Shift::Right(_)) => "\u{E72A}",
+        Choice::Pin(_) | Choice::PinToDock(_) => "\u{E718}",
+        Choice::Unpin(_) | Choice::UnpinFromDock(_) => "\u{E77A}",
+        Choice::Open(_) => "\u{E8A7}",
+        Choice::RunAsAdmin(_) => "\u{E7EF}",
+        Choice::Reveal(_) => "\u{E838}",
+        Choice::CopyPath(_) => "\u{E8C8}",
+        Choice::Uninstall(_) => "\u{E74D}",
+        Choice::Hide(_) | Choice::ShowHidden(false) => "\u{ED1A}",
+        Choice::Unhide(_) | Choice::ShowHidden(true) => "\u{E7B3}",
     }
 }
 
@@ -78,6 +112,7 @@ impl Painter<'_> {
         // What stays put while the pages slide past.
         for &(slot, area) in &launch.screen().cells {
             match slot {
+                Slot::Search if launch.searching => self.draw_results(view, launch, chip_areas)?,
                 Slot::Search => self.draw_pill(view, area),
                 Slot::Page(i) => {
                     let (x, y) = (area.left + 7.0, area.top + 7.0);
@@ -109,7 +144,7 @@ impl Painter<'_> {
                     self.fill(of(area), area.height / 2.0, self.palette.chip);
                     self.text("\u{E7E8}", &self.formats.glyph, of(area), self.palette.text);
                 }
-                Slot::Pinned(_) | Slot::Recommended(_) | Slot::App(_) => {}
+                _ => {}
             }
         }
         Ok(())
@@ -125,7 +160,13 @@ impl Painter<'_> {
             let title = match heading {
                 Heading::Pinned => view.strings.pinned,
                 Heading::Recommended => view.strings.recommended,
-                Heading::AllApps => view.strings.all_apps,
+                Heading::AllApps => match launch.inside {
+                    Some((category, _)) => {
+                        self.draw_way_back(view, category, area, launch.selected);
+                        continue;
+                    }
+                    None => view.strings.all_apps,
+                },
             };
             self.text(title, &self.formats.section, of(area), self.palette.text);
         }
@@ -141,6 +182,7 @@ impl Painter<'_> {
                         self.draw_app(app, area, selected, held, faded)?;
                     }
                 }
+                Slot::Card(group) => self.draw_card(view, launch, group, area)?,
                 Slot::Recommended(i) => {
                     if let Some((file, when)) = launch.recommended.get(i) {
                         self.draw_recent(file, when, area, selected)?;
@@ -150,6 +192,96 @@ impl Painter<'_> {
             }
         }
         self.draw_popup(view, launch);
+        Ok(())
+    }
+
+    /// The name of the category being looked into, which leads back out.
+    fn draw_way_back(&self, view: &View, category: Category, area: Area, selected: Option<Slot>) {
+        let ink = if selected == Some(Slot::Back) {
+            self.palette.text
+        } else {
+            self.palette.muted
+        };
+        let (left, top, bottom) = (area.left, area.top, area.top + area.height);
+        // Back, in Segoe Fluent Icons.
+        self.text(
+            "\u{E76B}",
+            &self.formats.small_glyph,
+            rect(left - 6.0, top, left + 14.0, bottom),
+            ink,
+        );
+        self.text(
+            view.strings.categories[category as usize],
+            &self.formats.section,
+            rect(left + 20.0, top, left + area.width, bottom),
+            self.palette.text,
+        );
+    }
+
+    /// A category: its first apps, the rest in small, and its name, which
+    /// gives way to that of the app being pointed at.
+    fn draw_card(&mut self, view: &View, launch: &Launch, group: usize, area: Area) -> Result<()> {
+        let Some((category, apps)) = launch.groups.get(group) else {
+            return Ok(());
+        };
+        let screen = launch.screen();
+        let card = rect(area.left, area.top, area.left + CARD, area.top + CARD);
+        self.fill(card, 22.0, self.palette.chip);
+        if launch.selected == Some(Slot::Card(group)) || launch.selected == Some(Slot::More(group))
+        {
+            self.outline(card, 22.0);
+        }
+        let mut name = view.strings.categories[*category as usize];
+        let entry = |place: usize| apps.get(place).and_then(|&i| launch.apps.get(i));
+        for i in 0..=PREVIEWS {
+            let slot = Slot::Preview(group, i);
+            let (Some(place), Some(app)) = (screen.area(slot), entry(i)) else {
+                continue;
+            };
+            let icon = of(place);
+            if launch.selected == Some(slot) {
+                name = &app.name;
+                let around = rect(
+                    icon.left - 5.0,
+                    icon.top - 5.0,
+                    icon.right + 5.0,
+                    icon.bottom + 5.0,
+                );
+                self.fill(around, 12.0, self.palette.chip);
+                self.outline(around, 12.0);
+            }
+            let faded = launch.show_hidden && view.hidden.contains(&app.target);
+            self.draw_small(app, icon, faded)?;
+        }
+        if let Some(place) = screen.area(Slot::More(group)) {
+            const SMALL: f32 = 19.0;
+            for i in 0..4 {
+                let Some(app) = entry(PREVIEWS + i) else {
+                    break;
+                };
+                let left = place.left + (i % 2) as f32 * (PREVIEW - SMALL);
+                let top = place.top + (i / 2) as f32 * (PREVIEW - SMALL);
+                self.draw_small(app, rect(left, top, left + SMALL, top + SMALL), false)?;
+            }
+        }
+        let label = rect(
+            area.left - 4.0,
+            card.bottom + 3.0,
+            card.right + 4.0,
+            card.bottom + 25.0,
+        );
+        self.text(name, &self.formats.label, label, self.palette.text);
+        Ok(())
+    }
+
+    fn draw_small(&mut self, app: &Entry, icon: D2D_RECT_F, faded: bool) -> Result<()> {
+        if !self.draw_tile(&launchpad::large(&app.target), icon)? {
+            self.fill(icon, (icon.right - icon.left) / 4.5, self.palette.chip);
+        }
+        if faded {
+            // Marked, as its name is not there to be paler.
+            self.outline(icon, 10.0);
+        }
         Ok(())
     }
 
@@ -343,6 +475,11 @@ impl Painter<'_> {
         self.outline(area, 14.0);
         for (index, choice) in popup.items.iter().enumerate() {
             let row = popup.row(index, width, height);
+            if popup.starts_section(index) {
+                let y = row.top - POPUP_BREAK / 2.0;
+                let line = rect(area.left, y - 0.5, area.right, y + 0.5);
+                self.fill(line, 0.0, self.palette.line);
+            }
             let hovered = popup.hovered == Some(index);
             if hovered {
                 self.fill(of(row), 9.0, self.palette.accent);
@@ -361,13 +498,243 @@ impl Painter<'_> {
                 _ if launch.confirming == Some(index) => view.strings.confirm.to_string(),
                 _ => label(choice, view.strings).to_string(),
             };
+            let left = row.left + 8.0;
+            let place = rect(left, row.top, left + 24.0, row.top + row.height);
+            self.text(symbol(choice), &self.formats.small_glyph, place, ink);
             let inside = rect(
-                row.left + 12.0,
+                row.left + 42.0,
                 row.top,
                 row.left + row.width,
                 row.top + row.height,
             );
             self.text(&text, &self.formats.name, inside, ink);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, MSG, PM_REMOVE,
+        PeekMessageW, RegisterClassW, SW_SHOWNOACTIVATE, ShowWindow, WNDCLASSW, WS_EX_NOACTIVATE,
+        WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_POPUP,
+    };
+    use windows::core::w;
+
+    use super::super::Renderer;
+    use super::*;
+    use crate::launchpad::{Hidden, POWER_WIDTH, Pins, Popup, USER_MENU_WIDTH};
+    use crate::textfield::TextField;
+    use crate::{categories, dates, icons, index};
+
+    unsafe extern "system" fn proc(
+        window: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        // SAFETY: Handed on as it came.
+        unsafe { DefWindowProcW(window, message, wparam, lparam) }
+    }
+
+    /// Paints the launcher with this PC's apps on windows off the screen:
+    /// its sections, the search bar, the power menu and a category. They stay
+    /// a few seconds with `MUELLE_LAUNCH_SHOT` set, to be captured.
+    #[test]
+    #[ignore = "reads this PC's apps and opens windows off the screen"]
+    fn native_launcher() -> Result<()> {
+        const SIZE: (f32, f32) = (1536.0, 863.0);
+        // SAFETY: COM for the test's thread.
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let strings = crate::strings::for_language(muelle_config::Language::Es);
+        let apps = launchpad::all_apps(&index::apps()?);
+        let known = categories::read(&apps).unwrap_or_default();
+        let nowhere = std::env::temp_dir().join("muelle-launcher-test-none");
+        let start = muelle_shell::start_pins::pinned().unwrap_or_default();
+        let pinned = Pins::load(nowhere.clone()).entries(&apps, &start);
+        let added = launchpad::added_lately();
+        let new = apps
+            .iter()
+            .filter(|app| added.contains(&app.name) && app.target != launchpad::OURSELVES)
+            .take(1)
+            .map(|app| (app.clone(), strings.recently_added.to_string()));
+        let files = launchpad::recent_files(5).into_iter().map(|file| {
+            let when = file.modified.and_then(|time| dates::ago(time, strings));
+            (file, when.unwrap_or_default())
+        });
+        let mut launch = Launch {
+            width: SIZE.0,
+            height: SIZE.1,
+            pinned,
+            recommended: new.chain(files).collect(),
+            groups: categories::group(&apps, &known, |_| 0),
+            apps,
+            inside: None,
+            searching: false,
+            page: 0,
+            selected: Some(Slot::Preview(0, 1)),
+            popup: None,
+            confirming: None,
+            user: "Muelle".into(),
+            show_hidden: false,
+            hold: None,
+        };
+        assert!(!launch.screen().cells.is_empty());
+
+        // SAFETY: A class and windows of the test's own, destroyed below.
+        let instance = unsafe { GetModuleHandleW(None)? };
+        unsafe {
+            RegisterClassW(&WNDCLASSW {
+                lpfnWndProc: Some(proc),
+                hInstance: instance.into(),
+                lpszClassName: w!("MuelleLauncherTest"),
+                ..Default::default()
+            });
+        }
+        let hidden = Hidden::load(nowhere);
+        let field = TextField::default();
+        // SAFETY: As above.
+        let window = unsafe {
+            CreateWindowExW(
+                WS_EX_NOREDIRECTIONBITMAP | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                w!("MuelleLauncherTest"),
+                None,
+                WS_POPUP,
+                -20_000,
+                0,
+                SIZE.0 as i32,
+                SIZE.1 as i32,
+                None,
+                None,
+                Some(instance.into()),
+                None,
+            )?
+        };
+        let mut renderer = Renderer::new()?;
+        let (requests, loaded) = icons::spawn(window, 0);
+        let mut wanted: Vec<String> = launch
+            .recommended
+            .iter()
+            .map(|(entry, _)| entry)
+            .chain(&launch.apps)
+            .map(|entry| launchpad::large(&entry.target))
+            .collect();
+        wanted.sort();
+        wanted.dedup();
+        let count = wanted.len();
+        for key in wanted {
+            let _ = requests.send(key);
+        }
+        for _ in 0..count {
+            let Ok(one) = loaded.recv_timeout(Duration::from_secs(20)) else {
+                break;
+            };
+            if let Some(icon) = one.icon {
+                renderer.add_icon(one.target, icon);
+            }
+        }
+        // SAFETY: Our own window.
+        unsafe {
+            let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
+        }
+        let stay = if std::env::var_os("MUELLE_LAUNCH_SHOT").is_some() {
+            Duration::from_secs(3)
+        } else {
+            Duration::from_millis(50)
+        };
+        for (index, dark) in [
+            (0, true),
+            (1, true),
+            (2, true),
+            (3, true),
+            (4, false),
+            (5, true),
+            (6, false),
+        ] {
+            launch.searching = index == 1;
+            let (button, items, width) = if index == 2 {
+                let items = vec![
+                    Choice::Lock,
+                    Choice::Sleep,
+                    Choice::Hibernate,
+                    Choice::ShutDown,
+                    Choice::Restart,
+                ];
+                (Slot::Power, items, POWER_WIDTH)
+            } else {
+                let items = vec![Choice::AccountSettings, Choice::Lock, Choice::SignOut];
+                (Slot::User, items, USER_MENU_WIDTH)
+            };
+            launch.confirming = (index == 4).then_some(2);
+            launch.popup = launch
+                .screen()
+                .area(button)
+                .filter(|_| index == 2 || index == 4)
+                .map(|area| Popup::above(items, area, width, index == 2));
+            if index > 4 {
+                let app = String::new;
+                let mut items: Vec<Choice> = (Shift::from(2, 8).into_iter())
+                    .map(|to| Choice::Move(app(), to))
+                    .collect();
+                items.extend([
+                    Choice::Unpin(app()),
+                    Choice::RunAsAdmin(app()),
+                    Choice::Reveal(app()),
+                    Choice::PinToDock(app()),
+                    Choice::Hide(app()),
+                    Choice::Uninstall(crate::uninstall::Removal::Settings),
+                ]);
+                let at = launch.screen().area(Slot::Pinned(2));
+                launch.popup = at.map(|area| Popup {
+                    hovered: (index == 6).then_some(4),
+                    ..Popup::new(items, (area.left + 70.0, area.top + 40.0))
+                });
+            }
+            if index == 3 {
+                launch.look_into(0);
+            } else {
+                launch.look_out();
+            }
+            let mut look = super::super::tests::sample_look(muelle_config::Glass::Solid);
+            look.dark = dark;
+            look.material = muelle_config::Material::Standard;
+            let view = View {
+                hidden: &hidden,
+                strings,
+                chips: &[],
+                only: None,
+                hints: false,
+                field: &field,
+                rows: &[],
+                selected: 0,
+                caret_visible: true,
+                indexing: false,
+                look,
+                launch: Some(&launch),
+                panel_height: 0.0,
+                panel_scroll: 0.0,
+            };
+            renderer.try_paint(window, 1.0, &view)?;
+            println!("ready {index}");
+            let until = Instant::now() + stay;
+            while Instant::now() < until {
+                let mut message = MSG::default();
+                // SAFETY: This thread's own messages.
+                unsafe {
+                    while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+                        DispatchMessageW(&message);
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        drop(renderer);
+        // SAFETY: Made above.
+        unsafe { DestroyWindow(window) }
     }
 }

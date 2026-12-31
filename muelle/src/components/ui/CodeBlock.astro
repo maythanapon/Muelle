@@ -1,0 +1,225 @@
+---
+import Icon from "@/components/ui/Icon.astro";
+
+interface Props {
+  /** Lines to show and copy (prompt prefix is decorative, never copied). */
+  lines: readonly string[];
+  label?: string;
+  class?: string;
+}
+
+const { lines, label = "Terminal", class: className } = Astro.props;
+const raw = lines.join("\n");
+---
+
+<div class:list={["m-term", className]} data-code-block>
+  <div class="m-term-head">
+    <span class="m-term-dots" aria-hidden="true">
+      <i class="is-red"></i>
+      <i class="is-yellow"></i>
+      <i class="is-green"></i>
+    </span>
+    <span class="m-term-title">{label}</span>
+    <button
+      type="button"
+      class="m-term-copy"
+      data-copy-code={raw}
+      aria-label={`Copy ${label} command`}
+    >
+      <Icon name="copy" size={13} class="m-term-ico-copy" />
+      <Icon name="check" size={13} class="m-term-ico-ok" />
+      <span data-copy-label>Copy</span>
+    </button>
+  </div>
+  <pre><code>{lines.map((line) => <span class="m-term-line">{line}</span>)}</code></pre>
+</div>
+
+<script>
+  const blocks = document.querySelectorAll<HTMLButtonElement>("[data-copy-code]");
+  blocks.forEach((button) => {
+    if (button.dataset.bound) return;
+    button.dataset.bound = "1";
+    let resetTimer = 0;
+
+    button.addEventListener("click", async () => {
+      const text = button.dataset.copyCode ?? "";
+      const label = button.querySelector<HTMLElement>("[data-copy-label]");
+      try {
+        await navigator.clipboard.writeText(text);
+        button.dataset.copied = "1";
+        if (label) label.textContent = "Copied";
+        window.clearTimeout(resetTimer);
+        resetTimer = window.setTimeout(() => {
+          delete button.dataset.copied;
+          if (label) label.textContent = "Copy";
+        }, 1800);
+      } catch {
+        // Clipboard API unavailable (e.g. insecure context); leave text selectable.
+      }
+    });
+  });
+</script>
+
+<style>
+  .m-term {
+    margin-top: 14px;
+    overflow: hidden;
+    border: 1px solid rgb(255 255 255 / 0.11);
+    border-radius: 14px;
+    corner-shape: squircle;
+    background: linear-gradient(180deg, rgb(18 21 26 / 0.96) 0%, rgb(11 13 16 / 0.98) 100%);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.08),
+      0 12px 26px -10px rgb(0 0 0 / 0.6);
+    text-align: left;
+  }
+
+  .m-term-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 12px;
+    border-bottom: 1px solid rgb(255 255 255 / 0.07);
+    background: rgb(255 255 255 / 0.025);
+  }
+
+  .m-term-dots {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .m-term-dots i {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    box-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 0.25);
+  }
+
+  .m-term-dots .is-red {
+    background: #ff5f57;
+  }
+
+  .m-term-dots .is-yellow {
+    background: #febc2e;
+  }
+
+  .m-term-dots .is-green {
+    background: #28c840;
+  }
+
+  .m-term-title {
+    margin-right: auto;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    letter-spacing: 0.04em;
+    color: var(--color-mute);
+  }
+
+  .m-term-copy {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 26px;
+    padding: 0 10px;
+    border: 1px solid rgb(255 255 255 / 0.16);
+    border-radius: 9999px;
+    corner-shape: squircle;
+    background:
+      linear-gradient(
+        180deg,
+        rgb(255 255 255 / 0.14) 0%,
+        rgb(255 255 255 / 0.03) 55%,
+        rgb(0 0 0 / 0.16) 100%
+      ),
+      rgb(28 32 38 / 0.9);
+    color: var(--color-fg);
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.28),
+      0 2px 0 rgb(7 9 12 / 0.96),
+      0 4px 10px -3px rgb(0 0 0 / 0.5);
+    transition:
+      transform 150ms cubic-bezier(0.22, 1.35, 0.36, 1),
+      border-color 150ms ease,
+      color 150ms ease,
+      box-shadow 150ms ease,
+      background-color 150ms ease;
+  }
+
+  .m-term-copy:hover {
+    transform: translateY(-1px);
+    border-color: rgb(255 255 255 / 0.3);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.38),
+      0 3px 0 rgb(7 9 12 / 0.96),
+      0 7px 14px -3px rgb(0 0 0 / 0.55);
+  }
+
+  .m-term-copy:active {
+    transform: translateY(1px) scale(0.98);
+    box-shadow:
+      inset 0 1.5px 3px rgb(0 0 0 / 0.5),
+      0 1px 0 rgb(7 9 12 / 0.96);
+  }
+
+  .m-term-copy:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+  }
+
+  .m-term-copy :global(.m-term-ico-ok),
+  .m-term-copy[data-copied] :global(.m-term-ico-copy) {
+    display: none;
+  }
+
+  .m-term-copy[data-copied] :global(.m-term-ico-ok) {
+    display: inline-block;
+  }
+
+  .m-term-copy[data-copied] {
+    border-color: rgb(127 209 155 / 0.58);
+    background:
+      linear-gradient(180deg, rgb(127 209 155 / 0.22) 0%, rgb(127 209 155 / 0.06) 100%),
+      rgb(16 34 25 / 0.94);
+    color: #7fd19b;
+    box-shadow:
+      inset 0 1px 0 rgb(186 244 205 / 0.42),
+      0 2px 0 #0c2618,
+      0 6px 14px -4px rgb(127 209 155 / 0.32);
+  }
+
+  .m-term pre {
+    margin: 0;
+    padding: 13px 16px;
+    overflow-x: auto;
+    font-family: var(--font-mono);
+    font-size: 0.84rem;
+    line-height: 1.65;
+    color: rgb(242 241 236 / 0.92);
+  }
+
+  .m-term-line {
+    display: block;
+  }
+
+  .m-term-line::before {
+    content: "> ";
+    color: var(--color-primary-end);
+    opacity: 0.72;
+    user-select: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .m-term-copy {
+      transition: none;
+    }
+    .m-term-copy:hover,
+    .m-term-copy:active {
+      transform: none;
+    }
+  }
+</style>

@@ -292,9 +292,53 @@ impl App {
         })
     }
 
+    // A full/empty transition changes neither layout nor the other sprites.
+    // Keep the previous image until the requested variant arrives.
+    pub(super) fn update_bin_icon(&mut self) -> Result<bool> {
+        let Some((scale, look, wanted, edge)) = self.assets_for else {
+            return Ok(false);
+        };
+        if self.stage.is_none() {
+            return Ok(false);
+        }
+        let id = recycle_bin::PARSING_NAME;
+        if self.config.show_trash {
+            let variant = if self.bin_full {
+                recycle_bin::FULL
+            } else {
+                recycle_bin::EMPTY
+            };
+            if self.icons.get(id, variant).is_some() {
+                self.assets.remove(id);
+                self.prepare_assets(wanted, scale, look, edge);
+            }
+        }
+        let brush = self.assets.get(id).and_then(|asset| asset.icon.as_ref());
+        for stage in self.stage.iter_mut().chain(
+            self.dock_mirrors
+                .iter_mut()
+                .filter_map(|m| m.stage.as_mut()),
+        ) {
+            if let Some(index) = stage
+                .key
+                .entries
+                .iter()
+                .position(|entry| entry.role == Role::Trash)
+                && let Some(brush) = brush
+            {
+                stage.scene.replace_icon(index, brush)?;
+            }
+            stage.key.bin_full = self.bin_full;
+        }
+        Ok(true)
+    }
+
     pub(super) fn assets_ready(&mut self) -> Result<()> {
         let loaded = self.icons.collect();
         if loaded.is_empty() {
+            return Ok(());
+        }
+        if loaded.iter().all(|id| id == recycle_bin::PARSING_NAME) && self.update_bin_icon()? {
             return Ok(());
         }
         for id in &loaded {

@@ -1,6 +1,7 @@
 //! What the launcher shows while it is open.
 
-use crate::launchpad::{self, Popup, SEARCH_TOP, Screen, Slot};
+use crate::categories::Category;
+use crate::launchpad::{self, Apps, Popup, SEARCH_TOP, Screen, Slot};
 use crate::search::Entry;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,9 +24,16 @@ pub struct Launch {
     pub width: f32,
     pub height: f32,
     pub pinned: Vec<Entry>,
-    /// Files opened lately, each with when.
+    /// New apps and files opened lately, each with its second line.
     pub recommended: Vec<(Entry, String)>,
     pub apps: Vec<Entry>,
+    /// The apps by category, as places in `apps`. Empty where Start does not
+    /// show them so, and the apps go one by one.
+    pub groups: Vec<(Category, Vec<usize>)>,
+    /// The category being looked into, and the page it was opened from.
+    pub inside: Option<(Category, usize)>,
+    /// The search field has been clicked: the search bar is in its place.
+    pub searching: bool,
     pub page: usize,
     pub selected: Option<Slot>,
     pub popup: Option<Popup>,
@@ -40,14 +48,52 @@ pub struct Launch {
 
 impl Launch {
     pub fn screen(&self) -> Screen {
-        launchpad::screen(
-            self.width,
-            self.height,
-            self.pinned.len(),
-            self.recommended.len(),
-            self.apps.len(),
-            self.page,
-        )
+        let (width, height) = (self.width, self.height);
+        if let Some(apps) = self.inside() {
+            let apps = Apps::List(apps.len());
+            let mut screen = launchpad::screen(width, height, 0, 0, apps, self.page);
+            if let Some(&(_, area)) = screen.headings.first() {
+                screen.cells.push((Slot::Back, area));
+            }
+            return screen;
+        }
+        let sizes: Vec<usize> = self.groups.iter().map(|(_, apps)| apps.len()).collect();
+        let apps = if sizes.is_empty() {
+            Apps::List(self.apps.len())
+        } else {
+            Apps::Cards(&sizes)
+        };
+        let (pinned, recommended) = (self.pinned.len(), self.recommended.len());
+        launchpad::screen(width, height, pinned, recommended, apps, self.page)
+    }
+
+    /// The apps of the category being looked into, as places in `apps`.
+    fn inside(&self) -> Option<&[usize]> {
+        let (category, _) = self.inside?;
+        self.groups
+            .iter()
+            .find(|(known, _)| *known == category)
+            .map(|(_, apps)| apps.as_slice())
+    }
+
+    /// Looks into the category at `index`.
+    pub fn look_into(&mut self, index: usize) {
+        if let Some(&(category, _)) = self.groups.get(index) {
+            self.inside = Some((category, self.page));
+            self.page = 0;
+            self.selected = None;
+            self.hold = None;
+        }
+    }
+
+    /// Goes back to all the categories. `false` if they are on screen.
+    pub fn look_out(&mut self) -> bool {
+        let Some((_, page)) = self.inside.take() else {
+            return false;
+        };
+        self.page = page;
+        self.turn(0);
+        true
     }
 
     /// Where the results panel of a search goes.
@@ -59,7 +105,11 @@ impl Launch {
         match slot {
             Slot::Pinned(i) => self.pinned.get(i),
             Slot::Recommended(i) => self.recommended.get(i).map(|(entry, _)| entry),
-            Slot::App(i) => self.apps.get(i),
+            Slot::App(i) => match self.inside() {
+                Some(apps) => self.apps.get(*apps.get(i)?),
+                None => self.apps.get(i),
+            },
+            Slot::Preview(group, i) => self.apps.get(*self.groups.get(group)?.1.get(i)?),
             _ => None,
         }
     }

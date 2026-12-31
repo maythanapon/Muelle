@@ -73,9 +73,11 @@ Var MuelleDockUnlocked
   StrCpy $MuelleTaskbarRestored 0
   ${If} $MuelleDockStopped = 1
     !insertmacro MUELLE_RESTORE_TASKBAR
+    ; Not while Muelle runs: the install stops there and leaves it as it was,
+    ; and without its hook the genie would no longer catch a minimize.
+    !insertmacro MUELLE_FREE_HOOK
+    !insertmacro MUELLE_STOP_SETTINGS
   ${EndIf}
-  !insertmacro MUELLE_FREE_HOOK
-  !insertmacro MUELLE_STOP_SETTINGS
 !macroend
 
 ; Settings (muelle-settings.exe, the main binary) may still be running: the

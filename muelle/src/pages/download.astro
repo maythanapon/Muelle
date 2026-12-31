@@ -3,6 +3,7 @@ import Container from "@/components/layout/Container.astro";
 import SiteFooter from "@/components/layout/SiteFooter.astro";
 import SiteHeader from "@/components/layout/SiteHeader.astro";
 import Download from "@/components/showcase/Download.astro";
+import CodeBlock from "@/components/ui/CodeBlock.astro";
 import { buildFaqSchema, smartScreenFaq, type FaqItem } from "@/data/faq";
 import { download } from "@/data/showcase";
 import { site } from "@/data/site";
@@ -13,7 +14,7 @@ import "@/styles/showcase.css";
 // the same download as the home page, plus what you need before and after it.
 const title = "Download Muelle: Free Mac Dock for Windows 11 & 10";
 const description =
-  "Download Muelle, the free open-source macOS dock and Mac-style taskbar for Windows 11 and 10. 2.4 MB, no admin rights, silent install and verifiable builds.";
+  "Download Muelle, the free open-source macOS dock and Mac-style taskbar for Windows 11 and 10. 2.4 MB, no admin rights, winget or silent install.";
 const path = "/download";
 const canonical = new URL(path, site.url).href;
 const home = new URL("/", site.url).href;
@@ -55,6 +56,10 @@ const sections = [
 ] as const;
 
 const faqs: FaqItem[] = [
+  {
+    question: "Can I install Muelle with winget?",
+    answer: `Yes. Open a terminal and run ${download.winget}. WinGet checks the installer's hash before running it. The catalog can be a few versions behind; Muelle then updates itself to the newest one.`,
+  },
   {
     question: "Is Muelle free to download?",
     answer:
@@ -145,7 +150,7 @@ const schema = [
           <div class="dl-card" id={item.id} data-r>
             <h2>{item.title}</h2>
             <p>{item.body}</p>
-            {"code" in item && <pre><code>{item.code}</code></pre>}
+            {"code" in item && <CodeBlock lines={[item.code]} label="PowerShell" />}
           </div>
         ))}
       </section>
@@ -258,17 +263,6 @@ const schema = [
     margin-top: 8px;
     color: var(--color-mute);
     line-height: 1.6;
-  }
-
-  .dl-card pre {
-    text-align: left;
-    margin-top: 14px;
-    padding: 12px 14px;
-    border-radius: 12px;
-    background: color-mix(in srgb, var(--color-fg) 6%, transparent);
-    overflow-x: auto;
-    font-family: var(--font-mono);
-    font-size: 0.85rem;
   }
 
   .dl-links {

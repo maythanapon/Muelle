@@ -23,12 +23,12 @@ use windows::{
             Controls::TTM_POP,
             Shell::{ABM_GETSTATE, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA, SHAppBarMessage},
             WindowsAndMessaging::{
-                FindWindowExW, FindWindowW, GA_ROOT, GW_OWNER, GWL_EXSTYLE, GetAncestor,
-                GetClassNameW, GetLayeredWindowAttributes, GetWindow, GetWindowLongPtrW,
-                GetWindowRect, GetWindowThreadProcessId, IsWindow, IsWindowVisible, LWA_ALPHA,
-                PostMessageW, SW_HIDE, SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-                SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetLayeredWindowAttributes,
-                SetWindowLongPtrW, SetWindowPos, ShowWindowAsync, WS_EX_LAYERED, WS_EX_TRANSPARENT,
+                FindWindowExW, GA_ROOT, GW_OWNER, GWL_EXSTYLE, GetAncestor, GetClassNameW,
+                GetLayeredWindowAttributes, GetWindow, GetWindowLongPtrW, GetWindowRect,
+                GetWindowThreadProcessId, IsWindow, IsWindowVisible, LWA_ALPHA, PostMessageW,
+                SW_HIDE, SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+                SWP_NOSIZE, SWP_NOZORDER, SetLayeredWindowAttributes, SetWindowLongPtrW,
+                SetWindowPos, ShowWindowAsync, WS_EX_LAYERED, WS_EX_TRANSPARENT,
             },
         },
     },
@@ -72,6 +72,30 @@ fn state_file() -> PathBuf {
         .join("taskbar-original")
 }
 
+/// Whether Windows aligns Start to the left: always on Windows 10; on Windows
+/// 11, when the user chose it over the default, centred.
+pub(crate) fn is_left_aligned() -> bool {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+    if !crate::system::is_windows_11() {
+        return true;
+    }
+    let mut value = 1u32;
+    let mut bytes = size_of::<u32>() as u32;
+    // SAFETY: `value` and `bytes` describe a valid buffer; read-only query.
+    let read = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"),
+            w!("TaskbarAl"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&raw mut value).cast()),
+            Some(&mut bytes),
+        )
+    };
+    read.is_ok() && value == 0
+}
+
 /// Hides the taskbar on all monitors.
 ///
 /// Idempotent; can be called again after Explorer restarts or Windows redraws
@@ -83,6 +107,21 @@ pub fn take_over() -> bool {
 /// Whether Explorer has restored the visibility of a taskbar window.
 pub fn needs_visibility_repair() -> bool {
     taskbars().into_iter().any(|hwnd| !is_ghosted(hwnd))
+}
+
+/// Whether the taskbars this process hid stopped hiding by themselves: still
+/// invisible, they keep an empty strip along the screen. Explorer does so when
+/// the displays come back one by one after sleep and it finds two of its
+/// taskbars on one edge (#462).
+///
+/// Asks Explorer, which may be busy: not for the UI thread.
+#[must_use]
+pub fn holds_empty_strip() -> bool {
+    !needs_visibility_repair() && lost_autohide(remembered(), autohide_enabled())
+}
+
+fn lost_autohide(held: Option<bool>, autohide: Option<bool>) -> bool {
+    held.is_some() && autohide == Some(false)
 }
 
 fn take_over_taskbars(bars: &[HWND], file: &std::path::Path) -> bool {
@@ -135,6 +174,7 @@ fn take_over_taskbars(bars: &[HWND], file: &std::path::Path) -> bool {
         // it waits to land with the bars' reservations (see `appbar`), not in
         // the middle of the menu bar creating its windows.
         crate::appbar::wait_reservation_gate();
+        crate::desktop_icons::hold();
         if !set_autohide(true) {
             return false;
         }
@@ -170,7 +210,7 @@ pub fn give_back() -> bool {
     restore_saved(&state_file(), |saved| {
         let bars = taskbars();
         // SAFETY: Read-only lookup of Explorer's primary taskbar.
-        if bars.is_empty() || unsafe { FindWindowW(PRIMARY, None) }.is_err() {
+        if bars.is_empty() || crate::tray_feed::taskbar().is_none() {
             return saved.is_none();
         }
         let mut restored = true;
@@ -178,6 +218,9 @@ pub fn give_back() -> bool {
         // auto-hide is still the dock's, a running dock would take it over
         // again and could read that auto-hide as the user's.
         if let Some(original) = saved.or_else(remembered) {
+            if autohide_enabled() != Some(original) {
+                crate::desktop_icons::hold();
+            }
             restored &= set_autohide(original);
         }
         for hwnd in bars {
@@ -373,7 +416,7 @@ fn taskbars() -> Vec<HWND> {
     let mut found = Vec::new();
     // SAFETY: Read-only calls with valid static strings.
     unsafe {
-        if let Ok(hwnd) = FindWindowW(PRIMARY, None) {
+        if let Some(hwnd) = crate::tray_feed::taskbar() {
             found.push(hwnd);
         }
         let mut previous = None;
@@ -401,7 +444,7 @@ fn autohide_enabled() -> Option<bool> {
     let present = unsafe {
         !data.hWnd.is_invalid()
             && IsWindow(Some(data.hWnd)).as_bool()
-            && FindWindowW(PRIMARY, None).ok() == Some(data.hWnd)
+            && crate::tray_feed::taskbar() == Some(data.hWnd)
     };
     present.then_some(state as u32 & ABS_AUTOHIDE != 0)
 }
@@ -532,6 +575,15 @@ mod tests {
             bottom: 2160,
         };
         assert!(!contains(right, taskbar));
+    }
+
+    #[test]
+    fn only_a_taskbar_muelle_holds_can_lose_its_auto_hide() {
+        assert!(lost_autohide(Some(false), Some(false)));
+        assert!(!lost_autohide(Some(false), Some(true)));
+        // Never taken, or no Explorer to ask.
+        assert!(!lost_autohide(None, Some(false)));
+        assert!(!lost_autohide(Some(false), None));
     }
 
     #[test]

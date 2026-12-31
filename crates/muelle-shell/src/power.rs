@@ -14,7 +14,7 @@ use std::{
     sync::atomic::{AtomicU8, Ordering},
 };
 use windows::Win32::System::{
-    ProcessStatus::EmptyWorkingSet,
+    ProcessStatus::{EmptyWorkingSet, GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX},
     SystemServices::GUID_POWER_SAVING_STATUS,
     Threading::{
         GetCurrentProcess, GetCurrentThread, IDLE_PRIORITY_CLASS, MEMORY_PRIORITY_INFORMATION,
@@ -288,6 +288,19 @@ impl Drop for SaverWatch {
             }
         }
     }
+}
+
+/// The memory a process keeps for itself, in bytes.
+#[must_use]
+pub fn private_bytes(process: windows::Win32::Foundation::HANDLE) -> Option<usize> {
+    let mut counters = PROCESS_MEMORY_COUNTERS_EX {
+        cb: size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: Read-only query into a structure of the stated size.
+    unsafe { GetProcessMemoryInfo(process, (&raw mut counters).cast(), counters.cb) }
+        .is_ok()
+        .then_some(counters.PrivateUsage)
 }
 
 #[cfg(test)]

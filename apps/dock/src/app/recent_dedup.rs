@@ -109,7 +109,12 @@ impl RecentDedup {
             let candidate_name = display_name(candidate)
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
-            if is_installer_or_updater(candidate, candidate_name) {
+            // Earlier versions remembered the file dialog (#360) and the
+            // helpers of other apps (#370) as apps.
+            if is_installer_or_updater(candidate, candidate_name)
+                || muelle_shell::tracker::is_file_picker(candidate)
+                || muelle_shell::tracker::program_id(candidate) != *candidate
+            {
                 forget.push(candidate.clone());
                 continue;
             }
@@ -744,6 +749,11 @@ mod tests {
             _ => None,
         });
         assert_eq!(forget, vec![setup.to_owned(), inno.to_owned()]);
+
+        let picker = r"c:\windows\system32\pickerhost.exe";
+        let roster = Roster::new(Vec::new(), vec![normal.into(), picker.into()]);
+        let forget = dedup.duplicates_to_forget(&roster, Instant::now(), |_| None);
+        assert_eq!(forget, [picker]);
     }
 
     #[test]

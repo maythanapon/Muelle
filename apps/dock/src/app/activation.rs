@@ -1,6 +1,10 @@
 //! Window tracking, restore/minimize flights and Alt+Tab following.
 
-use std::{collections::HashMap, sync::atomic::Ordering, time::Instant};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::atomic::Ordering,
+    time::Instant,
+};
 
 use anyhow::Result;
 use muelle_core::{bounce, frame::DockEdge, layout::Rect, roster::Roster};
@@ -25,7 +29,7 @@ use crate::flight::{Flight, Placement as FlightPlacement, stand_in};
 use super::{
     App, Bounce, EXTERNAL_LAUNCH_HOPS, Entry, HIDE_DELAY_MS, HIDE_TIMER, LAST_FRONT,
     MAX_PENDING_CREATED, Outside, Role, STAND_IN_DELAY_MS, STAND_IN_TIMER, SWITCHER_APPEAR,
-    SWITCHER_ECHO, SWITCHER_POLL_MS, SWITCHER_TIMER, SwitcherFollow,
+    SWITCHER_ECHO, SWITCHER_POLL_MS, SWITCHER_TIMER, SwitcherFollow, TRAY_APPS_CHANGED,
     feedback::active_attention_window,
     preferences::{explorer_id, save_settings},
     window_id, window_of,
@@ -42,11 +46,44 @@ fn record_created_window(pending: &mut Vec<isize>, hwnd: isize) {
     pending.push(hwnd);
 }
 
+/// The windows of `created` to look at again in the next `sync`: the frames of
+/// Store apps that are not on screen yet.
+fn still_opening(
+    created: &[isize],
+    windows: &[TrackedWindow],
+    is_app_frame: impl Fn(isize) -> bool,
+) -> Vec<isize> {
+    created
+        .iter()
+        .copied()
+        .filter(|&hwnd| windows.iter().all(|window| window.hwnd != hwnd) && is_app_frame(hwnd))
+        .collect()
+}
+
+fn pinned_only(mut apps: Vec<String>, roster: &Roster) -> Vec<String> {
+    apps.retain(|id| roster.is_pinned(id));
+    apps
+}
+
+/// The apps of `pinned` with no window. Windows itself is always running.
+fn without_window(pinned: Vec<String>, windows: &[TrackedWindow]) -> HashSet<String> {
+    let mut apps: HashSet<String> = pinned.into_iter().collect();
+    apps.remove(&explorer_id());
+    for window in windows {
+        apps.remove(&window.app_id);
+    }
+    apps
+}
+
 /// Ends launching bounces at the current hop's landing once their app has a
-/// visible window in the roster.
-fn finish_launching_bounces(bounces: &mut HashMap<String, Bounce>, roster: &Roster, now: Instant) {
+/// window on screen: one in the notification area is running without any.
+fn finish_launching_bounces(
+    bounces: &mut HashMap<String, Bounce>,
+    windows: &[TrackedWindow],
+    now: Instant,
+) {
     for (id, bounce) in bounces {
-        if bounce.launching && roster.is_running(id) {
+        if bounce.launching && windows.iter().any(|window| window.app_id == *id) {
             let elapsed = now.duration_since(bounce.start).as_secs_f32();
             let landing = bounce::end_of_hop(elapsed);
             bounce.until = Some(bounce.until.map_or(landing, |limit| limit.min(landing)));
@@ -135,6 +172,23 @@ fn fit_slot(rect: Rect, aspect: f32) -> RECT {
         right: (left + width).round().max(left + 1.0) as i32,
         bottom: (top + height).round().max(top + 1.0) as i32,
     }
+}
+
+/// The windows a sync should fold into the Dock: minimized now, not already
+/// minimized or flying, and on screen at the previous sync. A window that
+/// comes back already minimized, as one does on returning to its virtual
+/// desktop (Windows cloaks it while another desktop is shown, so it leaves the
+/// tracked list), was never seen minimizing and must not replay the Genie.
+fn newly_minimized_for_genie(
+    minimized_after: &[isize],
+    minimized_before: &[isize],
+    visible_before: &[isize],
+) -> Vec<isize> {
+    minimized_after
+        .iter()
+        .copied()
+        .filter(|hwnd| !minimized_before.contains(hwnd) && visible_before.contains(hwnd))
+        .collect()
 }
 
 /// Picks the display that should host a Genie flight for a window rectangle.
@@ -367,6 +421,10 @@ impl App {
         {
             return Ok(());
         }
+        // One still noted from its last minimize may be topmost only for that.
+        if !self.ordinary.contains(&hwnd) && !tracker::is_topmost(hwnd) {
+            self.ordinary.push(hwnd);
+        }
         // The window has already vanished (its system transition is off):
         // the stand-in goes up before anything else, or the desktop shows.
         self.show_stand_ins(&[hwnd]);
@@ -378,6 +436,7 @@ impl App {
         // live thumbnails to match.
         self.refresh_dock()?;
         self.aim_flights();
+        self.settle_desktop_date();
         self.peek_for_minimize(hwnd)
     }
 
@@ -421,10 +480,10 @@ impl App {
     pub(super) fn calm_windows(&mut self) {
         if !self.config.genie || !animations_enabled() {
             stand_in::release();
-            crate::minimize_hook::set_enabled(false);
+            crate::minimize_hook::stop();
             return;
         }
-        crate::minimize_hook::set_enabled(true);
+        crate::minimize_hook::follow(self.windows.iter().map(|window| window.hwnd));
         self.schedule_stand_in();
         let windows = &self.windows;
         self.calmed
@@ -435,6 +494,33 @@ impl App {
                 self.calmed.push(window.hwnd);
             }
         }
+    }
+
+    /// Makes ordinary again the windows that came back "always on top".
+    ///
+    /// When Windows undoes Show Desktop it can put a window back right behind
+    /// a topmost one, such as the menu bar, which makes it topmost, too:
+    /// everything opened afterwards came up behind it (issue #374). A window
+    /// that was topmost before it minimized is left alone.
+    fn settle_restored(&mut self) {
+        // SAFETY: Read-only state of a window that may have closed.
+        let minimized = |hwnd: &isize| unsafe { IsIconic(HWND(*hwnd as *mut _)) }.as_bool();
+        let (waiting, back): (Vec<_>, Vec<_>) = std::mem::take(&mut self.ordinary)
+            .into_iter()
+            .partition(minimized);
+        self.ordinary = waiting;
+        if !back.iter().any(|&hwnd| tracker::is_topmost(hwnd)) {
+            return;
+        }
+        // The tracker lists windows front to back.
+        let order: Vec<isize> = self.windows.iter().map(|window| window.hwnd).collect();
+        let foreground = tracker::foreground_window();
+        let stuck: Vec<isize> = order
+            .iter()
+            .copied()
+            .filter(|hwnd| back.contains(hwnd))
+            .collect();
+        tracker::clear_topmost(&stuck, order.contains(&foreground).then_some(foreground));
     }
 
     /// Readies the stand-in for the next minimize shortly, once the focus
@@ -448,6 +534,7 @@ impl App {
     /// front armed in it, so a minimize shows its stand-in within a refresh
     /// (#249). Not while an app is full screen there, where nothing flies.
     pub(super) fn ready_stand_in(&mut self) -> Result<()> {
+        self.settle_restored();
         if !self.config.genie || !animations_enabled() {
             stand_in::release();
             return Ok(());
@@ -934,12 +1021,40 @@ impl App {
         }
     }
 
+    /// Pinned apps that closed their window for good and stay open in the
+    /// notification area, as of the last look: `TRAY_APPS_CHANGED` brings the
+    /// next one.
+    fn apps_with_only_an_icon(&mut self) -> Vec<String> {
+        if !self.config.show_indicators {
+            self.tray_apps = None;
+            return Vec::new();
+        }
+        if self.tray_apps.is_none() {
+            self.tray_apps =
+                crate::tray::open_apps::Watch::start(self.input.0 as isize, TRAY_APPS_CHANGED);
+        }
+        let Some(watch) = &self.tray_apps else {
+            return Vec::new();
+        };
+        watch.set_closed(without_window(self.roster.pinned_apps(), &self.windows));
+        watch.open()
+    }
+
     /// Refreshes open windows and recomposes the dock if anything changed.
     pub(super) fn sync(&mut self) -> Result<()> {
         let created = std::mem::take(&mut self.pending_created);
         super::lifecycle::probe("sync: begin");
+        let visible_before: Vec<isize> = self
+            .windows
+            .iter()
+            .filter(|window| !window.minimized)
+            .map(|window| window.hwnd)
+            .collect();
         let attention_changed = self.read_windows();
         super::lifecycle::probe("sync: read_windows done");
+        // Windows announces a Store app's window about half a second before
+        // showing it: wait for it, or the app would never bounce (issue #341).
+        self.pending_created = still_opening(&created, &self.windows, tracker::is_app_frame);
         let displays_changed = self.sync_display_apps();
         super::lifecycle::probe("sync: sync_display_apps done");
         self.sync_preview()?;
@@ -975,13 +1090,21 @@ impl App {
             self.windows.iter().map(|window| window.app_id.as_str()),
             now,
         );
+        // A pinned app that only hid its window is still open and keeps its
+        // dot. One that is not pinned leaves the dock, as when it closes: its
+        // place is the notification area (issue #343).
+        let mut hidden = pinned_only(self.tracker.hidden_apps(), &self.roster);
+        hidden.extend(self.apps_with_only_an_icon());
         let explorer = explorer_id();
         let pin_explorer = self.config.pin_explorer;
         let icons = &self.icons;
         let names = &self.names;
         let mut changed = refined
             | self.roster.sync_with_recent(
-                self.windows.iter().map(|window| window.app_id.as_str()),
+                self.windows
+                    .iter()
+                    .map(|window| window.app_id.as_str())
+                    .chain(hidden.iter().map(String::as_str)),
                 |closed_id| {
                     if !pin_explorer && closed_id == explorer {
                         return false;
@@ -1009,7 +1132,7 @@ impl App {
         }
 
         // The launching app has opened a window, so finish its current bounce.
-        finish_launching_bounces(&mut self.bounces, &self.roster, now);
+        finish_launching_bounces(&mut self.bounces, &self.windows, now);
 
         let minimized_before = self.minimized.clone();
         let now_minimized: Vec<isize> = self
@@ -1035,15 +1158,14 @@ impl App {
         if changed || displays_changed || self.minimized != minimized_before {
             self.refresh()?;
         }
+        if self.minimized != minimized_before {
+            self.settle_desktop_date();
+        }
         // Always revalidate shown thumbnail source sizes (and handle the case
         // where `refresh` hit its unchanged-stage early return).
         self.sync_thumbnails();
-        let newly_minimized: Vec<isize> = self
-            .minimized
-            .iter()
-            .copied()
-            .filter(|hwnd| !minimized_before.contains(hwnd))
-            .collect();
+        let newly_minimized =
+            newly_minimized_for_genie(&self.minimized, &minimized_before, &visible_before);
         if self.started {
             self.start_flights(&newly_minimized);
         }
@@ -1071,6 +1193,9 @@ impl App {
     pub(super) fn on_foreground_changed(&mut self) -> Result<()> {
         self.close_preview();
         let foreground = tracker::foreground_window();
+        muelle_shell::desktop_icons::foreground_changed(tracker::is_wallpaper(HWND(
+            foreground as *mut _,
+        )));
         let identity_changed = self.tracker.refresh_browser(foreground);
         self.flights.retain(|flight| flight.is_current(foreground));
         if identity_changed {
@@ -1087,7 +1212,17 @@ impl App {
         tracker::recover_browser_z_order(&self.windows, foreground);
         self.follow_focus();
         self.update_fullscreen()?;
+        // A maximized app relies on the shell's work area for its title bar.
+        if let Some(bar) = &mut self.menubar
+            && tracker::screen_rect(foreground).is_some_and(|(_, maximized)| maximized)
+            && let Some(display) = window_screen(foreground)
+            && let Some(hwnd) = bar.window_on(display)
+            && let Some(active) = bar.bar_mut(hwnd.0 as isize)
+        {
+            active.repair_work_area();
+        }
         self.schedule_stand_in();
+        self.settle_desktop_date();
         if attention_changed {
             self.sync_badge_visuals()?;
             self.render()?;
@@ -1098,24 +1233,30 @@ impl App {
     /// Start's window was shown or hidden. An auto-hiding dock comes out with
     /// Start, on Start's display, as the Windows taskbar does; it stays out
     /// while Start is open and goes once Start closes, after the usual delay
-    /// unless the pointer is on it.
-    pub(super) fn start_shown(&mut self, open: bool) -> Result<()> {
-        if open == self.start_open {
-            return Ok(());
+    /// unless the pointer is on it. Returns the bottom-dock anchor on Start's
+    /// display when opening so a Start menu opened via the Windows key clears
+    /// the dock instead of overlapping it (issue #293).
+    pub(super) fn start_shown(&mut self, open: bool) -> Result<Option<launcher::StartAnchor>> {
+        let was_open = self.start_open;
+        if !open && !was_open {
+            return Ok(None);
         }
         self.start_open = open;
+        let mut clear_anchor = None;
         if open
-            && self.config.hides_automatically()
             && let Some(point) = launcher::start_point()
             && let Some(monitor) = monitor_at(point)
         {
-            self.reveal_dock(point, monitor.screen)?;
+            if !was_open && self.config.hides_automatically() {
+                self.reveal_dock(point, monitor.screen)?;
+            }
+            clear_anchor = self.start_clear_anchor(monitor.screen);
         }
         if !open && !self.hovering && self.config.hides_automatically() {
             // SAFETY: Timer on our own window.
             unsafe { SetTimer(Some(self.input), HIDE_TIMER, HIDE_DELAY_MS, None) };
         }
-        Ok(())
+        Ok(clear_anchor)
     }
 
     /// Start's hide event can be missed: dropped while the dock was busy, or
@@ -1283,7 +1424,8 @@ mod external_launch_tests {
     use muelle_shell::tracker::TrackedWindow;
 
     use super::{
-        MAX_PENDING_CREATED, finish_launching_bounces, newly_launched_apps, record_created_window,
+        MAX_PENDING_CREATED, finish_launching_bounces, newly_launched_apps, pinned_only,
+        record_created_window, still_opening,
     };
     use crate::app::Bounce;
 
@@ -1400,11 +1542,8 @@ mod external_launch_tests {
         let tray = "c:\\apps\\tray.exe";
         let attention = "c:\\apps\\discord.exe";
         let cold = "c:\\apps\\chrome.exe";
-        let mut roster = Roster::new(
-            vec![explorer.into(), tray.into(), attention.into(), cold.into()],
-            Vec::new(),
-        );
-        roster.sync([explorer, attention, cold]);
+        // The one in the notification area has no window on screen.
+        let windows = [win(1, explorer), win(2, attention), win(3, cold)];
 
         let mut bounces = HashMap::from([
             // Already-running process (e.g. explorer.exe) with pre-set 2-hop cap
@@ -1446,12 +1585,53 @@ mod external_launch_tests {
             ),
         ]);
 
-        finish_launching_bounces(&mut bounces, &roster, opened_at);
+        finish_launching_bounces(&mut bounces, &windows, opened_at);
 
         assert_eq!(bounces[explorer].until, Some(bounce::HOP_SECONDS));
         assert_eq!(bounces[tray].until, Some(2.0 * bounce::HOP_SECONDS));
         assert_eq!(bounces[attention].until, Some(3.0 * bounce::HOP_SECONDS));
         assert_eq!(bounces[cold].until, Some(bounce::HOP_SECONDS));
+    }
+
+    #[test]
+    fn a_store_app_bounces_once_its_window_is_on_screen() {
+        let calculator = "shell:AppsFolder\\Calculator!App";
+        let is_frame = |hwnd| hwnd == 1;
+        let roster = Roster::new(Vec::new(), Vec::new());
+        // Announced, not shown yet. Window 2 is a helper that never will be.
+        let pending = still_opening(&[1, 2], &[], is_frame);
+        assert_eq!(pending, vec![1]);
+        let shown = [win(1, calculator)];
+        assert_eq!(
+            newly_launched_apps(&pending, &shown, &roster, &HashMap::new()),
+            vec![calculator.to_owned()]
+        );
+        assert!(still_opening(&pending, &shown, is_frame).is_empty());
+    }
+
+    #[test]
+    fn an_unpinned_app_that_hides_its_window_leaves_the_dock() {
+        let (pinned, unpinned) = ("c:\\pinned.exe", "c:\\unpinned.exe");
+        let mut roster = Roster::new(vec![pinned.into()], Vec::new());
+        roster.sync([pinned, unpinned]);
+        let hidden = pinned_only(vec![pinned.into(), unpinned.into()], &roster);
+        roster.sync(hidden.iter().map(String::as_str));
+        assert!(roster.is_running(pinned));
+        assert!(!roster.is_running(unpinned));
+        assert_eq!(roster.recent(), [unpinned.to_owned()]);
+    }
+
+    #[test]
+    fn only_pinned_apps_without_a_window_are_looked_for_in_the_tray() {
+        let window = TrackedWindow {
+            hwnd: 1,
+            app_id: "c:\\open.exe".into(),
+            minimized: true,
+        };
+        let pinned = ["c:\\open.exe", "c:\\closed.exe"].map(String::from);
+        let pinned = [pinned.to_vec(), vec![super::explorer_id()]].concat();
+        let apps = super::without_window(pinned, &[window]);
+        assert_eq!(apps, ["c:\\closed.exe".to_owned()].into());
     }
 
     #[test]
@@ -1476,7 +1656,9 @@ mod multi_monitor_genie_tests {
     use muelle_core::frame::DockEdge;
     use windows::Win32::Foundation::RECT;
 
-    use super::{edge_fallback_slot, rect_intersects, resolve_flight_screen};
+    use super::{
+        edge_fallback_slot, newly_minimized_for_genie, rect_intersects, resolve_flight_screen,
+    };
 
     #[test]
     fn resolve_flight_screen_prefers_window_monitor_over_dock_monitor() {
@@ -1551,5 +1733,19 @@ mod multi_monitor_genie_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn newly_minimized_for_genie_skips_windows_uncloaked_already_minimized() {
+        // Window 20 was previously visible and is now minimized -> animate.
+        // Window 30 was not visible before (e.g. uncloaked from another virtual
+        // desktop already minimized) -> do not replay genie.
+        // Window 10 was already minimized before -> do not replay genie.
+        // Window 50 is still flying in from its minimize start: it reported as
+        // visible at the last sync but is already in the minimized list.
+        assert_eq!(
+            newly_minimized_for_genie(&[10, 20, 30, 50], &[10, 50], &[20, 40, 50]),
+            vec![20]
+        );
     }
 }

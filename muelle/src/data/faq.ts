@@ -49,7 +49,7 @@ export const homeFaqs: FaqItem[] = [
   {
     question: "What macOS features are included besides the Dock?",
     answer:
-      "Beyond the glass Dock and Genie minimize effect, Muelle includes an optional macOS-style top menu bar, a Dynamic Island with music playback controls and a real-time audio visualizer, Spotlight-style search via Win+S (replacing Windows Search while Spotlight is active), pinned folder stacks, Liquid Glass themes, weather and clock widgets, and AI usage tracking for Claude Code, Codex, Gemini CLI, OpenCode Go, and Antigravity.",
+      "Beyond the glass Dock and Genie minimize effect, Muelle includes an optional macOS-style top menu bar, a Dynamic Island with music playback controls and a real-time audio visualizer, Spotlight-style search via Win+S (replacing Windows Search while Spotlight is active), pinned folder stacks, Liquid Glass themes, live Dock cards for weather, music, AI usage, system status and files, and AI usage tracking for Claude Code, Codex, Gemini CLI, OpenCode Go, and Antigravity.",
     link: { label: "See the complete feature list", href: "/features" },
   },
   smartScreenFaq,
@@ -61,7 +61,10 @@ export const homeFaqs: FaqItem[] = [
   },
 ];
 
-export function buildFaqSchema(items: readonly FaqItem[], pageUrl: string): Record<string, unknown> {
+export function buildFaqSchema(
+  items: readonly FaqItem[],
+  pageUrl: string,
+): Record<string, unknown> {
   return {
     "@type": "FAQPage",
     "@id": `${pageUrl}#faq`,

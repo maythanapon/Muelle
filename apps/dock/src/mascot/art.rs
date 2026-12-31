@@ -6,11 +6,14 @@ use super::{
     capybara::CAPYBARA,
     cat::CAT,
     crab::{BODY, LEGS, WIDTH, crab_grid, crab_image},
+    custom,
     fox::FOX,
     girl::GIRL,
     mochi::MOCHI,
     santa,
 };
+pub use muelle_config::MascotFace as Face;
+use muelle_config::{MASCOT_COLUMNS, MascotDesign};
 use muelle_shell::icons::IconImage;
 
 /// Sprite cells. `.` is transparent.
@@ -79,7 +82,8 @@ pub(super) fn color(cell: u8) -> Option<[u8; 3]> {
         b'Z' => [236, 160, 30],
         b'l' => [120, 190, 80],
         b'i' => [70, 130, 50],
-        _ => return None,
+        // The user's own mascot brings its palette.
+        own => return custom::with(|design| design.color(own)).flatten(),
     })
 }
 
@@ -173,26 +177,6 @@ impl Pet {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Face {
-    Neutral,
-    Happy,
-    Love,
-    Sad,
-    Sleep,
-}
-
-impl Face {
-    #[cfg(test)]
-    pub(super) const ALL: [Self; 5] = [
-        Self::Neutral,
-        Self::Happy,
-        Self::Love,
-        Self::Sad,
-        Self::Sleep,
-    ];
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Emote {
     Heart,
     Drop,
@@ -223,12 +207,23 @@ pub(super) fn pet(character: Character) -> Option<&'static Pet> {
         Character::Capybara => Some(&CAPYBARA),
         Character::Mochi => Some(&MOCHI),
         Character::Girl => Some(&GIRL),
-        Character::Santa => Some(&santa::SANTA),
+        // The user's own, only while it has no design.
+        Character::Santa | Character::Custom => Some(&santa::SANTA),
     }
+}
+
+/// What `read` makes of the user's own mascot, if `character` is that one.
+fn own<T>(character: Character, read: impl FnOnce(&MascotDesign) -> T) -> Option<T> {
+    (character == Character::Custom)
+        .then(|| custom::with(read))
+        .flatten()
 }
 
 /// The mascot's size, in cells: columns and rows.
 pub(super) fn cells(character: Character) -> (usize, usize) {
+    if let Some(grid) = own(character, |design| (MASCOT_COLUMNS, design.rows())) {
+        return grid;
+    }
     pet(character).map_or((WIDTH, BODY.len() + LEGS[0].len()), |pet| {
         (PET_WIDTH, pet.half.len())
     })
@@ -236,6 +231,9 @@ pub(super) fn cells(character: Character) -> (usize, usize) {
 
 /// `character` with `face`, standing or mid-step, `cell` pixels a cell.
 pub(super) fn pose_image(character: Character, face: Face, step: bool, cell: u32) -> IconImage {
+    if let Some(grid) = own(character, |design| design.grid(face, step)) {
+        return paint(&grid, cell);
+    }
     match pet(character) {
         Some(pet) => paint(&pet.grid(face, step), cell),
         None => crab_image(face, step, cell),
@@ -244,6 +242,9 @@ pub(super) fn pose_image(character: Character, face: Face, step: bool, cell: u32
 
 /// Exercise faces use bare bodies: the lifting rig supplies both arms and hands.
 pub(crate) fn workout_image(character: Character, face: Face, cell: u32) -> IconImage {
+    if let Some(grid) = own(character, |design| design.grid(face, false)) {
+        return paint(&grid, cell);
+    }
     if let Some(pet) = pet(character) {
         // Pose-specific fists belong to greetings/resting, not to the lifting
         // rig. Render the bare sprite so the animated grip is its only hands.
@@ -285,6 +286,48 @@ pub(super) fn emote_image(emote: Emote, cell: u32) -> IconImage {
         return paint(&outlined(&rows), cell);
     }
     paint(&rows, cell)
+}
+
+/// The day's postcard in its envelope, sealed.
+const MAIL: &[&str] = &[
+    "kkkkkkkkkkkkk",
+    "ktccccccccctk",
+    "kctcccccccctk",
+    "kcctccccctcck",
+    "kccctmmmtccck",
+    "kcccctmtcccck",
+    "kccccccccccck",
+    "kccccccccccck",
+    "kkkkkkkkkkkkk",
+];
+
+pub(super) const MAIL_WIDTH: usize = MAIL[0].len();
+
+pub(super) fn mail_image(cell: f32, on_bar: bool) -> IconImage {
+    held_image(MAIL, cell, on_bar)
+}
+
+/// What it holds at `cell` pixels a cell, whole ones except in the menu bar.
+fn held_image(rows: &[&str], cell: f32, on_bar: bool) -> IconImage {
+    let rows: Vec<Vec<u8>> = rows.iter().map(|row| row.as_bytes().to_vec()).collect();
+    if !on_bar {
+        return paint(&rows, cell.round().max(1.0) as u32);
+    }
+    let size = |cells: usize| (cells as f32 * cell).round() as u32;
+    shrink(&paint(&rows, 8), size(rows[0].len()), size(rows.len()))
+}
+
+/// Its laptop while it works, seen from behind: low enough to leave every
+/// face in sight.
+const LAPTOP: &[&str] = &[
+    ".kkkkkkkkkkk.",
+    ".kzzzzbzzzzk.",
+    ".kzzzzbzzzzk.",
+    "kkkkkkkkkkkkk",
+];
+
+pub(super) fn laptop_image(cell: f32, on_bar: bool) -> IconImage {
+    held_image(LAPTOP, cell, on_bar)
 }
 
 /// `grid` with a one-cell dark outline around everything drawn, the grid

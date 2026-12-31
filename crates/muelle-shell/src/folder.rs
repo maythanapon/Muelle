@@ -16,8 +16,8 @@ use windows::{
                 CoTaskMemFree, CoUninitialize, IDataObject,
             },
             Ole::{
-                DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE, DoDragDrop,
-                IDropSource, IDropSource_Impl,
+                DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE, IDropSource,
+                IDropSource_Impl,
             },
             SystemServices::{MK_LBUTTON, MODIFIERKEYS_FLAGS},
         },
@@ -222,43 +222,28 @@ impl IDropSource_Impl for FileDropSource_Impl {
     }
 }
 
-/// Starts a native OLE drag operation for `path` so the user can drop it onto
-/// Desktop, Explorer, or any other application. Runs a modal OLE loop; never
-/// call while holding dock state borrows.
+/// Starts a native drag of `path`, which the target can copy, move or link, as
+/// from Explorer. See `drag`.
 pub fn drag_file(path: &str) -> windows::core::Result<()> {
-    // SAFETY: OLE/COM is initialized on the dock UI thread; the COM objects
-    // stay alive for the duration of DoDragDrop.
-    unsafe {
-        let item: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(path), None)?;
-        let data: IDataObject = item.BindToHandler(None, &BHID_DataObject)?;
-        let source: IDropSource = FileDropSource.into();
-        let mut effect = DROPEFFECT::default();
-        let hr = DoDragDrop(
-            &data,
-            &source,
-            DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK,
-            &mut effect,
-        );
-        if hr.is_ok() || hr == DRAGDROP_S_DROP || hr == DRAGDROP_S_CANCEL {
-            Ok(())
-        } else {
-            Err(windows::core::Error::from(hr))
-        }
-    }
+    drag(path, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK)
 }
 
-/// Starts a native drag of `path` that only lets the target copy it, with the
-/// shell's own drag image (its thumbnail or icon). For files that must stay
-/// where they are, such as the island's shelf. Runs a modal OLE loop; never
-/// call while holding dock state borrows.
+/// Starts a native drag of `path` that only lets the target copy it. For files
+/// that must stay where they are, such as the island's shelf. See `drag`.
 pub fn drag_copy(path: &str) -> windows::core::Result<()> {
+    drag(path, DROPEFFECT_COPY)
+}
+
+/// Drags `path` with the shell's own drag image (its thumbnail or icon). Runs a
+/// modal OLE loop; never call while holding dock state borrows.
+fn drag(path: &str, effects: DROPEFFECT) -> windows::core::Result<()> {
     // SAFETY: OLE/COM is initialized on the dock UI thread; the COM objects
     // stay alive for the duration of SHDoDragDrop.
     unsafe {
         let item: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(path), None)?;
         let data: IDataObject = item.BindToHandler(None, &BHID_DataObject)?;
         let source: IDropSource = FileDropSource.into();
-        SHDoDragDrop(None, &data, &source, DROPEFFECT_COPY).map(|_| ())
+        SHDoDragDrop(None, &data, &source, effects).map(|_| ())
     }
 }
 
@@ -364,6 +349,14 @@ pub fn pick_image(owner: isize, images: &str) -> Option<String> {
     pick_with(owner, None, Pick::Image { images })
 }
 
+/// Asks for a font file; `fonts` names that file type. `None` if cancelled.
+///
+/// Initializes COM on the calling thread for the duration of the call.
+#[must_use]
+pub fn pick_font(owner: isize, fonts: &str) -> Option<String> {
+    pick_with(owner, None, Pick::Font { fonts })
+}
+
 /// What the standard dialog asks for.
 #[derive(Clone, Copy)]
 enum Pick<'a> {
@@ -375,6 +368,9 @@ enum Pick<'a> {
     },
     Image {
         images: &'a str,
+    },
+    Font {
+        fonts: &'a str,
     },
 }
 
@@ -399,7 +395,7 @@ fn start_folder(initial: &str, kind: Pick<'_>) -> Option<String> {
             .filter(|parent| parent.is_absolute())
             .map(|parent| parent.to_string_lossy().into_owned()),
         // Opens wherever Windows last picked one.
-        Pick::Image { .. } => None,
+        Pick::Image { .. } | Pick::Font { .. } => None,
     }
 }
 
@@ -437,6 +433,14 @@ fn pick_in_apartment(
                 dialog.SetFileTypes(&[COMDLG_FILTERSPEC {
                     pszName: PCWSTR(images.as_ptr()),
                     pszSpec: w!("*.png;*.ico;*.jpg;*.jpeg;*.bmp"),
+                }])?;
+            }
+            Pick::Font { fonts } => {
+                dialog.SetOptions(options | FOS_FILEMUSTEXIST)?;
+                let fonts = HSTRING::from(fonts);
+                dialog.SetFileTypes(&[COMDLG_FILTERSPEC {
+                    pszName: PCWSTR(fonts.as_ptr()),
+                    pszSpec: w!("*.ttf;*.otf;*.woff;*.woff2"),
                 }])?;
             }
         }

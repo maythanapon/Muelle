@@ -238,6 +238,10 @@ pub struct MultiWindowView {
     windows: Vec<isize>,
     layout: MultiWindowLayout,
     anchor: RECT,
+    /// Whether the dock has the pointer on the icon. For the dock that reaches
+    /// the screen edge, past `anchor`: closing there would only make it open
+    /// the view again, over and over.
+    on_icon: bool,
     scale: f32,
     theme: Theme,
     page: usize,
@@ -318,6 +322,7 @@ impl MultiWindowView {
             layout: MultiWindowLayout::new(at.screen, at.icon, at.edge, scale, windows.len()),
             windows,
             anchor: at.icon,
+            on_icon: false,
             scale,
             theme,
             page: 0,
@@ -629,7 +634,12 @@ impl MultiWindowView {
     }
 
     /// Returns false after Escape, an outside click, or leaving the view/icon bridge.
-    pub fn tick(&mut self, remembered: &std::collections::HashMap<isize, RECT>) -> Result<bool> {
+    pub fn tick(
+        &mut self,
+        on_icon: bool,
+        remembered: &std::collections::HashMap<isize, RECT>,
+    ) -> Result<bool> {
+        self.on_icon = on_icon;
         let foreground = tracker::foreground_window();
         let mut point = POINT::default();
         // SAFETY: Read-only pointer/key state queries; no global input hook.
@@ -699,7 +709,7 @@ impl MultiWindowView {
             self.clear_peek();
             return Ok(false);
         }
-        let inside = self.layout.keeps_open(self.anchor, point);
+        let inside = self.on_icon || self.layout.keeps_open(self.anchor, point);
         if escape || (mouse_down && !self.mouse_was_down && !inside) {
             self.clear_peek();
             return Ok(false);
@@ -1135,6 +1145,19 @@ mod tests {
             assert!(view.tick_at(diagonal, view.foreground, false, false, later + LEAVE_DELAY)?);
             assert!(!view.tick_at(diagonal, view.foreground, true, false, later + LEAVE_DELAY)?);
             assert!(!view.tick_at(outside, view.foreground, false, true, later + LEAVE_DELAY)?);
+            // Between the icon and the screen edge.
+            let below = POINT {
+                x: (source.left + source.right) / 2,
+                y: source.bottom + 10,
+            };
+            let last = later + Duration::from_secs(2);
+            view.on_icon = true;
+            assert!(view.tick_at(below, view.foreground, false, false, last)?);
+            assert!(view.tick_at(below, view.foreground, false, false, last + LEAVE_DELAY)?);
+            assert!(!view.tick_at(below, view.foreground, true, false, last)?);
+            view.on_icon = false;
+            assert!(view.tick_at(below, view.foreground, false, false, last)?);
+            assert!(!view.tick_at(below, view.foreground, false, false, last + LEAVE_DELAY)?);
             for (&source, rect) in windows.iter().zip(&view.layout.cards) {
                 let image = view
                     .thumbnails

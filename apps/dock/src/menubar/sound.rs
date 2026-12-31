@@ -343,6 +343,7 @@ impl MenuBar {
             geometry,
             length,
             horizontal: true,
+            center_x: None,
             position_percent: None,
             label_percent: percent,
             label_anchor: Some((label_right, px(top))),

@@ -17,4 +17,5 @@ export type IconName =
   | "menu"
   | "close"
   | "app-window"
-  | "gear-six";
+  | "gear-six"
+  | "windows";

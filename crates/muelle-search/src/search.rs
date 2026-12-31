@@ -41,17 +41,14 @@ pub struct Entry {
     pub modified: Option<SystemTime>,
     /// Replaces the usual second line.
     note: Option<Box<str>>,
-    /// Lowercased name.
-    lower: String,
-    /// Lowercased name with word boundaries (including camel case) as spaces.
-    words: String,
-    /// `words` with spaces stripped, for separator-insensitive prefix checks.
-    compact: String,
-    /// First character of each word in `words`, for initialism matching ("vsc").
-    initials: String,
+    /// The lowercased name, then `words`, in one allocation: the index holds
+    /// up to 200,000 of these.
+    keys: Box<str>,
+    /// Where `words` starts in `keys`.
+    words_at: u32,
     /// Precomputed path-depth penalty for files and folders.
     depth_penalty: i32,
-    /// Cached check for `"uninstall"` in `lower`.
+    /// Cached check for `"uninstall"` in the lowercased name.
     is_uninstall: bool,
 }
 
@@ -59,29 +56,47 @@ impl Entry {
     pub fn new(kind: Kind, name: impl Into<String>, target: impl Into<String>) -> Self {
         let name = name.into();
         let target = target.into();
-        let lower = name.to_lowercase();
-        let words = split_words(&name);
-        let compact: String = words.chars().filter(|&c| c != ' ').collect();
-        let initials: String = words.split(' ').filter_map(|w| w.chars().next()).collect();
+        let mut keys = name.to_lowercase();
+        let is_uninstall = keys.contains("uninstall");
+        let words_at = keys.len() as u32;
+        keys.push_str(&split_words(&name));
         let depth_penalty = if matches!(kind, Kind::File | Kind::Folder) {
             target.bytes().filter(|&b| b == b'\\').count().min(20) as i32 * 4
         } else {
             0
         };
-        let is_uninstall = lower.contains("uninstall");
         Self {
             kind,
             name,
             target,
             modified: None,
-            lower,
-            words,
-            compact,
-            initials,
+            keys: keys.into_boxed_str(),
+            words_at,
             depth_penalty,
             is_uninstall,
             note: None,
         }
+    }
+
+    /// The lowercased name.
+    fn lower(&self) -> &str {
+        &self.keys[..self.words_at as usize]
+    }
+
+    /// The lowercased name with word boundaries (including camel case) as
+    /// spaces.
+    fn words(&self) -> &str {
+        &self.keys[self.words_at as usize..]
+    }
+
+    /// The first character of each word, for initialism matching ("vsc").
+    fn initials(&self) -> impl Iterator<Item = char> {
+        self.words().split(' ').filter_map(|w| w.chars().next())
+    }
+
+    /// The name without separators, so that "wifi" finds "Wi-Fi".
+    fn compact(&self) -> impl Iterator<Item = char> {
+        self.words().chars().filter(|&c| c != ' ')
     }
 
     pub fn with_modified(mut self, modified: Option<SystemTime>) -> Self {
@@ -177,10 +192,18 @@ impl<'a> PreparedQuery<'a> {
     }
 }
 
+/// Whether `text` starts with `prefix`, and if so, whether it ends there too.
+fn starts_with(mut text: impl Iterator<Item = char>, prefix: &str) -> Option<bool> {
+    prefix
+        .chars()
+        .all(|c| text.next() == Some(c))
+        .then(|| text.next().is_none())
+}
+
 /// How well `q` (already lowercased and trimmed) matches the entry's name.
 fn match_score(q: &PreparedQuery<'_>, entry: &Entry) -> Option<i32> {
     let query = q.query;
-    let name = entry.lower.as_str();
+    let name = entry.lower();
     if name == query {
         return Some(1000);
     }
@@ -191,18 +214,16 @@ fn match_score(q: &PreparedQuery<'_>, entry: &Entry) -> Option<i32> {
         return Some(800);
     }
     // Ignoring separators: "wifi" finds "Wi-Fi", "7zip" finds "7-Zip".
-    if q.alnum_sep_only && entry.compact.starts_with(q.alnum.as_str()) {
-        return Some(if entry.compact.len() == q.alnum.len() {
-            900
-        } else {
-            700
-        });
+    if q.alnum_sep_only
+        && let Some(whole) = starts_with(entry.compact(), &q.alnum)
+    {
+        return Some(if whole { 900 } else { 700 });
     }
-    if starts_a_word(&entry.words, query) {
+    if starts_a_word(entry.words(), query) {
         return Some(650);
     }
     // Initials: "vsc" finds "Visual Studio Code".
-    if query.len() >= 2 && entry.initials.starts_with(query) {
+    if query.len() >= 2 && starts_with(entry.initials(), query).is_some() {
         return Some(600);
     }
     if q.tokens.len() >= 2 && q.tokens.iter().all(|t| name.contains(t)) {
@@ -214,7 +235,7 @@ fn match_score(q: &PreparedQuery<'_>, entry: &Entry) -> Option<i32> {
     // Loose subsequence matching is only useful on the short app list; on
     // thousands of file names it mostly produces noise.
     if matches!(entry.kind, Kind::App | Kind::Setting) && q.char_len >= 3 {
-        return subsequence_score(query, &entry.words);
+        return subsequence_score(query, entry.words());
     }
     None
 }
@@ -263,7 +284,7 @@ fn rank(q: &PreparedQuery<'_>, entry: &Entry, history: &History, mut score: i32)
         _ => 0,
     };
     // Prefer short names and files near the top of the tree.
-    score -= entry.lower.len().min(60) as i32;
+    score -= entry.lower().len().min(60) as i32;
     score -= entry.depth_penalty;
     if entry.is_uninstall && !q.starts_with_unins {
         score -= 400;
@@ -374,7 +395,7 @@ fn scan<'a>(
 #[inline]
 fn cmp_ranked(a: &(i32, &Entry), b: &(i32, &Entry)) -> Ordering {
     b.0.cmp(&a.0)
-        .then_with(|| a.1.lower.cmp(&b.1.lower))
+        .then_with(|| a.1.lower().cmp(b.1.lower()))
         .then_with(|| a.1.target.cmp(&b.1.target))
 }
 
@@ -561,8 +582,8 @@ fn badge(query: &str, entry: &Entry, history: &History) -> Option<String> {
         return Some(query.to_string());
     }
     let named = matches!(entry.kind, Kind::App | Kind::Setting);
-    (named && length >= 2 && entry.initials.starts_with(query))
-        .then(|| entry.initials.chars().take(MAX_BADGE).collect())
+    (named && length >= 2 && starts_with(entry.initials(), query).is_some())
+        .then(|| entry.initials().take(MAX_BADGE).collect())
 }
 
 fn notice(section: &'static str, title: impl Into<String>, note: &str) -> Row {

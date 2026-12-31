@@ -14,26 +14,32 @@ use windows::{
         NetworkConnectivityLevel, NetworkInformation, NetworkStatusChangedEventHandler,
     },
     Win32::{
-        Foundation::{HWND, LPARAM, PROPERTYKEY, WPARAM},
+        Foundation::{CloseHandle, HWND, LPARAM, PROPERTYKEY, S_OK, WPARAM},
         Media::Audio::{
-            AUDIO_VOLUME_NOTIFICATION_DATA, DEVICE_STATE, EDataFlow, ERole,
+            AUDIO_VOLUME_NOTIFICATION_DATA, AudioSessionStateActive, AudioSessionStateInactive,
+            DEVICE_STATE, EDataFlow, ERole,
             Endpoints::{
                 IAudioEndpointVolume, IAudioEndpointVolumeCallback,
                 IAudioEndpointVolumeCallback_Impl,
             },
+            IAudioSessionControl2, IAudioSessionEnumerator, IAudioSessionManager2,
             IMMDeviceEnumerator, IMMNotificationClient, IMMNotificationClient_Impl,
-            MMDeviceEnumerator, eCapture, eConsole, eRender,
+            ISimpleAudioVolume, MMDeviceEnumerator, eCapture, eConsole, eRender,
         },
         System::{
             Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree},
             Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RegGetValueW},
+            Threading::{
+                OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+                QueryFullProcessImageNameW,
+            },
         },
         UI::WindowsAndMessaging::PostMessageW,
     },
-    core::{HSTRING, PCWSTR, Result, implement, w},
+    core::{HSTRING, Interface, PCWSTR, PWSTR, Result, implement, w},
 };
 
-fn notify(window: isize, message: u32) {
+pub(crate) fn notify(window: isize, message: u32) {
     // SAFETY: Only posts a message; a window that no longer exists ignores it.
     unsafe {
         let _ = PostMessageW(Some(HWND(window as *mut _)), message, WPARAM(0), LPARAM(0));
@@ -391,6 +397,240 @@ impl Drop for AudioWatch {
     }
 }
 
+/* ------------------------------------------------------ App audio mixer */
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppAudioSession {
+    pub name: String,
+    pub pids: Vec<u32>,
+    pub percent: u8,
+    pub muted: bool,
+    pub active: bool,
+    pub exe_path: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+struct RawAppSession {
+    name: String,
+    pid: u32,
+    percent: u8,
+    muted: bool,
+    active: bool,
+    exe_path: Option<String>,
+}
+
+fn aggregate_app_sessions(raw: Vec<RawAppSession>) -> Vec<AppAudioSession> {
+    let mut grouped: Vec<(String, AppAudioSession)> = Vec::new();
+    for entry in raw {
+        let trimmed = entry.name.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let key = trimmed.to_ascii_lowercase();
+        let percent = entry.percent.min(100);
+        if let Some((_, existing)) = grouped.iter_mut().find(|(k, _)| *k == key) {
+            if !existing.pids.contains(&entry.pid) {
+                existing.pids.push(entry.pid);
+            }
+            if existing.exe_path.is_none() && entry.exe_path.is_some() {
+                existing.exe_path = entry.exe_path;
+            }
+            if entry.active && !existing.active {
+                existing.percent = percent;
+                existing.muted = entry.muted;
+                existing.active = true;
+            }
+        } else {
+            grouped.push((
+                key,
+                AppAudioSession {
+                    name: trimmed.to_owned(),
+                    pids: vec![entry.pid],
+                    percent,
+                    muted: entry.muted,
+                    active: entry.active,
+                    exe_path: entry.exe_path,
+                },
+            ));
+        }
+    }
+    let mut out: Vec<AppAudioSession> = grouped.into_iter().map(|(_, s)| s).collect();
+    out.sort_by(|a, b| {
+        b.active.cmp(&a.active).then_with(|| {
+            a.name
+                .to_ascii_lowercase()
+                .cmp(&b.name.to_ascii_lowercase())
+        })
+    });
+    out
+}
+
+fn process_info(pid: u32) -> Option<(String, String)> {
+    if pid == 0 {
+        return None;
+    }
+    // SAFETY: Read-only limited query for executable path; handle is closed immediately.
+    let path = unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; 512];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(
+            handle,
+            PROCESS_NAME_WIN32,
+            PWSTR(buf.as_mut_ptr()),
+            &mut len,
+        )
+        .is_ok();
+        let _ = CloseHandle(handle);
+        ok.then(|| String::from_utf16_lossy(&buf[..len as usize]))?
+    };
+    let name = crate::names::display_name(&path);
+    if name.trim().is_empty() {
+        return None;
+    }
+    Some((path, name))
+}
+
+fn default_session_enumerator() -> Option<IAudioSessionEnumerator> {
+    // SAFETY: CoreAudio enumeration on a COM-initialized thread.
+    unsafe {
+        let enumerator =
+            CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)
+                .ok()?;
+        let endpoint = enumerator.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
+        let manager: IAudioSessionManager2 = endpoint.Activate(CLSCTX_ALL, None).ok()?;
+        manager.GetSessionEnumerator().ok()
+    }
+}
+
+/// Lists non-system application audio sessions on the default render endpoint,
+/// grouped by app name and ordered active-first.
+#[must_use]
+pub fn list_app_audio_sessions() -> Vec<AppAudioSession> {
+    let Some(sessions) = default_session_enumerator() else {
+        return Vec::new();
+    };
+    // SAFETY: Enumerates active/inactive CoreAudio sessions and frees COM strings.
+    unsafe {
+        let Ok(count) = sessions.GetCount() else {
+            return Vec::new();
+        };
+        let mut raw = Vec::new();
+        for idx in 0..count {
+            let Ok(ctrl) = sessions.GetSession(idx) else {
+                continue;
+            };
+            let Ok(ctrl2) = ctrl.cast::<IAudioSessionControl2>() else {
+                continue;
+            };
+            if ctrl2.IsSystemSoundsSession() == S_OK {
+                continue;
+            }
+            let Ok(state) = ctrl2.GetState() else {
+                continue;
+            };
+            let active = if state == AudioSessionStateActive {
+                true
+            } else if state == AudioSessionStateInactive {
+                false
+            } else {
+                continue;
+            };
+            let Ok(pid) = ctrl2.GetProcessId() else {
+                continue;
+            };
+            if pid == 0 {
+                continue;
+            }
+            let Ok(vol) = ctrl.cast::<ISimpleAudioVolume>() else {
+                continue;
+            };
+            let scalar = vol.GetMasterVolume().unwrap_or(1.0).clamp(0.0, 1.0);
+            let muted = vol.GetMute().map(|b| b.as_bool()).unwrap_or(false);
+            let info = process_info(pid);
+            let exe_path = info.as_ref().map(|(path, _)| path.clone());
+            let name = info
+                .map(|(_, name)| name)
+                .or_else(|| {
+                    let raw_name = ctrl2.GetDisplayName().ok()?;
+                    let text = raw_name.to_string().ok();
+                    CoTaskMemFree(Some(raw_name.0.cast()));
+                    text.filter(|s| !s.trim().is_empty() && !s.starts_with('@'))
+                })
+                .unwrap_or_else(|| format!("App {pid}"));
+            raw.push(RawAppSession {
+                name,
+                pid,
+                percent: (scalar * 100.0).round() as u8,
+                muted,
+                active,
+                exe_path,
+            });
+        }
+        aggregate_app_sessions(raw)
+    }
+}
+
+fn update_app_audio_sessions(
+    pids: &[u32],
+    mut apply: impl FnMut(&ISimpleAudioVolume) -> bool,
+) -> bool {
+    if pids.is_empty() {
+        return false;
+    }
+    let Some(sessions) = default_session_enumerator() else {
+        return false;
+    };
+    let mut updated = false;
+    // SAFETY: Iterates live CoreAudio sessions on matching PIDs.
+    unsafe {
+        let Ok(count) = sessions.GetCount() else {
+            return false;
+        };
+        for idx in 0..count {
+            let Ok(ctrl) = sessions.GetSession(idx) else {
+                continue;
+            };
+            let Ok(ctrl2) = ctrl.cast::<IAudioSessionControl2>() else {
+                continue;
+            };
+            let Ok(pid) = ctrl2.GetProcessId() else {
+                continue;
+            };
+            if pids.contains(&pid)
+                && let Ok(vol) = ctrl.cast::<ISimpleAudioVolume>()
+                && apply(&vol)
+            {
+                updated = true;
+            }
+        }
+    }
+    updated
+}
+
+#[must_use]
+pub fn set_app_audio_volume(pids: &[u32], percent: u8) -> bool {
+    let scalar = f32::from(percent.min(100)) / 100.0;
+    update_app_audio_sessions(pids, |vol| {
+        // SAFETY: Valid COM pointer on the live enumerator.
+        unsafe {
+            let ok = vol.SetMasterVolume(scalar, core::ptr::null()).is_ok();
+            if percent > 0 {
+                let _ = vol.SetMute(false, core::ptr::null());
+            }
+            ok
+        }
+    })
+}
+
+#[must_use]
+pub fn set_app_audio_mute(pids: &[u32], muted: bool) -> bool {
+    update_app_audio_sessions(pids, |vol| {
+        // SAFETY: Valid COM pointer on the live enumerator.
+        unsafe { vol.SetMute(muted, core::ptr::null()).is_ok() }
+    })
+}
+
 /* ------------------------------------------------------ Taskbar buttons */
 
 /// Cached physical container of the default output. Query from a background
@@ -442,7 +682,7 @@ fn search_icon_visible(mode: Option<u32>) -> bool {
     matches!(mode.unwrap_or(1), 1 | 3)
 }
 
-fn dword(key: PCWSTR, value: &str) -> Option<u32> {
+pub(crate) fn dword(key: PCWSTR, value: &str) -> Option<u32> {
     let mut data = 0u32;
     let mut size = size_of::<u32>() as u32;
     // SAFETY: `data` and `size` live for the call and match the requested type.
@@ -488,7 +728,69 @@ pub fn taskbar_buttons() -> TaskbarButtons {
 
 #[cfg(test)]
 mod tests {
-    use super::{battery_percentage_for, search_icon_visible};
+    use super::{
+        RawAppSession, aggregate_app_sessions, battery_percentage_for, search_icon_visible,
+    };
+
+    #[test]
+    fn aggregate_app_sessions_groups_multi_pid_apps_clamps_and_sorts_active_first() {
+        let sessions = aggregate_app_sessions(vec![
+            RawAppSession {
+                name: "Chrome".to_owned(),
+                pid: 101,
+                percent: 40,
+                muted: false,
+                active: false,
+                exe_path: None,
+            },
+            RawAppSession {
+                name: "  ".to_owned(),
+                pid: 999,
+                percent: 50,
+                muted: false,
+                active: true,
+                exe_path: None,
+            },
+            RawAppSession {
+                name: "chrome".to_owned(),
+                pid: 102,
+                percent: 120,
+                muted: true,
+                active: true,
+                exe_path: Some("C:\\Chrome\\chrome.exe".to_owned()),
+            },
+            RawAppSession {
+                name: "Spotify".to_owned(),
+                pid: 201,
+                percent: 80,
+                muted: false,
+                active: true,
+                exe_path: Some("C:\\Spotify\\Spotify.exe".to_owned()),
+            },
+            RawAppSession {
+                name: "Discord".to_owned(),
+                pid: 301,
+                percent: 65,
+                muted: false,
+                active: false,
+                exe_path: None,
+            },
+        ]);
+        assert_eq!(sessions.len(), 3);
+        assert_eq!(sessions[0].name, "Chrome");
+        assert_eq!(sessions[0].pids, vec![101, 102]);
+        assert_eq!(sessions[0].percent, 100);
+        assert!(sessions[0].muted);
+        assert!(sessions[0].active);
+        assert_eq!(
+            sessions[0].exe_path.as_deref(),
+            Some("C:\\Chrome\\chrome.exe")
+        );
+        assert_eq!(sessions[1].name, "Spotify");
+        assert_eq!(sessions[2].name, "Discord");
+        assert!(!sessions[2].active);
+        assert_eq!(sessions[2].exe_path, None);
+    }
 
     #[test]
     fn shows_search_icon_only_when_windows_displays_a_separate_icon() {

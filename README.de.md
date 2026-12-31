@@ -130,6 +130,14 @@ Muelle die Übergänge wieder her.
 (Windows 10 ab Version 1903 oder Windows 11; 64-Bit) oder eine Version aus den
 [Releases](https://github.com/crafter-station/Muelle/releases) wählen.
 
+Oder mit WinGet im Terminal:
+
+```powershell
+winget install CrafterStation.Muelle
+```
+
+Danach hält sich Muelle selbst aktuell.
+
 1. Starte `Muelle-Setup.exe`. Die Installation erfolgt nur für dein
    Benutzerkonto: ohne Administratorrechte, ohne Assistenten und in etwa
    zwei Sekunden.

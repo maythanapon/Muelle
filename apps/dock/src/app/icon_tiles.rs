@@ -28,7 +28,7 @@ const SWATCH: u32 = 32;
 pub(super) fn tiled(role: Role) -> bool {
     matches!(
         role,
-        Role::App | Role::Folder | Role::PinnedFolder | Role::Trash | Role::Shortcuts
+        Role::App | Role::Folder | Role::PinnedFolder | Role::Trash
     )
 }
 

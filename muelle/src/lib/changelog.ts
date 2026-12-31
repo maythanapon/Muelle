@@ -18,8 +18,7 @@ const escapeHtml = (text: string) =>
   text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 /** The changelog only uses inline code, so that is the only markup rendered. */
-const renderInline = (text: string) =>
-  escapeHtml(text).replace(/`([^`]+)`/g, "<code>$1</code>");
+const renderInline = (text: string) => escapeHtml(text).replace(/`([^`]+)`/g, "<code>$1</code>");
 
 /** Bullets wrap onto indented lines; join each bullet back into one line. */
 function parseBullets(block: string): string[] {
@@ -74,9 +73,11 @@ export async function getReleases(): Promise<Release[]> {
         changes: parseBullets(english),
       };
     })
-    .filter((release) =>
-      release.version !== "Unreleased" && release.changes.length > 0 &&
-      // Preparing a version in Git does not make it a published release.
-      (release.version !== site.version || dates.has(release.version))
+    .filter(
+      (release) =>
+        release.version !== "Unreleased" &&
+        release.changes.length > 0 &&
+        // Preparing a version in Git does not make it a published release.
+        (release.version !== site.version || dates.has(release.version)),
     );
 }

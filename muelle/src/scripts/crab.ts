@@ -142,7 +142,11 @@ export class Crab {
         if (!this.reduced) {
           path.slice(1).forEach(([time, share], index) => {
             const [start] = path[index];
-            tl.to(this.el, { x: this.xAt(share, perch), duration: time - start, ease: "none" }, start);
+            tl.to(
+              this.el,
+              { x: this.xAt(share, perch), duration: time - start, ease: "none" },
+              start,
+            );
           });
         }
       }
@@ -232,7 +236,11 @@ export class Crab {
           resolve();
         },
       });
-      this.act.to(this.el, { x, duration: distance / (WALK_CELLS * this.cell) + 0.15, ease: "power1.inOut" });
+      this.act.to(this.el, {
+        x,
+        duration: distance / (WALK_CELLS * this.cell) + 0.15,
+        ease: "power1.inOut",
+      });
     });
   }
 
@@ -265,7 +273,10 @@ export class Crab {
           ease: "none",
           onUpdate: () => {
             const t = state.t;
-            gsap.set(this.el, { x: x0 + (x - x0) * t, y: y0 + (y - y0) * t - lift * 4 * t * (1 - t) });
+            gsap.set(this.el, {
+              x: x0 + (x - x0) * t,
+              y: y0 + (y - y0) * t - lift * 4 * t * (1 - t),
+            });
           },
         })
         .to(this.hop, { scaleX: 0.92, scaleY: 1.12, duration: 0.12, ease: "power1.out" }, 0.12)

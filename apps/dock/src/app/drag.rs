@@ -478,7 +478,6 @@ impl App {
             | Role::Group
             | Role::Start
             | Role::Window
-            | Role::Shortcuts
             | Role::Separator => DropAction::Nothing,
         }
     }
@@ -1157,7 +1156,6 @@ mod pin_drop_tests {
             ("Group", Role::Group),
             ("Start", Role::Start),
             ("Window", Role::Window),
-            ("Shortcuts", Role::Shortcuts),
             ("Separator", Role::Separator),
         ] {
             assert!(should_pin_over_role(role, true), "pin over {name}");

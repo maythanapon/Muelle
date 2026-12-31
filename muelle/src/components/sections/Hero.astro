@@ -7,28 +7,40 @@ import Button from "@/components/ui/Button.astro";
 import DownloadCount from "@/components/ui/DownloadCount.astro";
 import Icon from "@/components/ui/Icon.astro";
 import StatStrip from "@/components/ui/StatStrip.astro";
+import WhatsNewBadge from "@/components/ui/WhatsNewBadge.astro";
 import WildflowerMeadow from "@/components/ui/WildflowerMeadow.astro";
 import { site } from "@/data/site";
 ---
 
-<Section id="top" spacing={false} class="relative isolate overflow-hidden pt-20 text-center">
-  <WildflowerMeadow
-    class="absolute inset-x-0 top-0 -z-10 h-[calc(100%_-_104px)] w-full mask-b-from-88% mask-b-to-100% sm:h-[calc(100%_-_52px)]"
-  />
+<Section
+  id="top"
+  spacing={false}
+  class="relative isolate overflow-hidden pt-20 text-center"
+>
+  <WildflowerMeadow class="absolute inset-x-0 top-0 -z-10 h-[calc(100%_-_104px)] w-full mask-b-from-88% mask-b-to-100% sm:h-[calc(100%_-_52px)]" />
+  <WhatsNewBadge />
   <h1 data-h class="mt-[18px] text-[clamp(2.35rem,6.6vw,5.5rem)]">
     <span class="relative inline-block">
-      The macOS Dock<Image
+      The macOS Dock
+      <Image
         src={kDecor}
         alt=""
         class="pointer-events-none absolute top-[0.6em] -right-[0.6em] w-[0.82em] select-none -mask-linear-50 mask-linear-from-30% mask-linear-to-99% opacity-70"
       />
     </span>
-    <span class="block bg-gradient-to-r from-neutral-600 via-neutral-400 to-white bg-clip-text text-transparent">now on Windows.</span>
+    <span class="block bg-gradient-to-r from-neutral-300 via-neutral-100 to-white bg-clip-text text-transparent drop-shadow-[0_4px_24px_rgba(0,0,0,0.45)]">
+      now on Windows.
+    </span>
   </h1>
 
-  <p data-h data-hero-lead class="mx-auto mt-[22px] mb-[30px] max-w-[600px] text-lg text-mute">
-    Muelle is a free, open-source macOS dock and Mac-style taskbar for Windows 11 and 10, built in Rust.
-    Windows fold with the Genie effect, and an optional top menu bar adds media controls, Spotlight search, and AI usage.
+  <p
+    data-h
+    data-hero-lead
+    class="mx-auto mt-[22px] mb-[30px] max-w-[600px] text-lg text-fg/80 [text-shadow:0_2px_18px_rgba(6,8,10,0.85)]"
+  >
+    Muelle is a free, open-source macOS dock and Mac-style taskbar for Windows
+    11 and 10, built in Rust. Windows fold with the Genie effect, and an
+    optional top menu bar, Spotlight search, and AI usage.
   </p>
 
   <div data-h class="flex flex-wrap items-center justify-center gap-3">
@@ -37,7 +49,9 @@ import { site } from "@/data/site";
       <DownloadCount />
       <Icon name="arrow-right" size={18} />
     </Button>
-    <Button href="#dock" variant="secondary">Take a look</Button>
+    <Button href="/mascots" variant="secondary">
+      Meet the mascots
+    </Button>
   </div>
 
   <div data-hero-mock>

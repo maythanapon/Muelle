@@ -18,7 +18,8 @@ export type Glyph =
   | "shield"
   | "document"
   | "tag"
-  | "issue";
+  | "issue"
+  | "paw";
 
 /** Gradient families, defined in `site-dock.css` as `.tint-*`. */
 export type Tint =
@@ -47,10 +48,12 @@ export interface DockApp {
 const looks: Record<string, { glyph: Glyph; tint: Tint }> = {
   "/#dock": { glyph: "anchor", tint: "orange" },
   "/features": { glyph: "star", tint: "pink" },
+  "/mascots": { glyph: "paw", tint: "violet" },
   "/compare": { glyph: "columns", tint: "teal" },
   "/#customize": { glyph: "gear", tint: "graphite" },
   "/#faq": { glyph: "question", tint: "indigo" },
   "/about": { glyph: "info", tint: "green" },
+  "/#cards": { glyph: "grid", tint: "launchpad" },
   "/#ai-usage": { glyph: "sparkle", tint: "violet" },
   "/download": { glyph: "download", tint: "blue" },
   "/make-windows-11-look-like-mac": { glyph: "document", tint: "indigo" },
@@ -77,7 +80,7 @@ const app = (label: string, href: string): DockApp => ({
 export const dockApps: DockApp[] = navigation.map(({ label, href }) => app(label, href));
 
 /** Hidden on narrow screens, where Launchpad still lists them. */
-export const optionalDockApps = new Set(["/compare", "/about", "/#faq"]);
+export const optionalDockApps = new Set(["/compare", "/#customize", "/about", "/#faq"]);
 
 export const githubApp = app("GitHub", site.repository);
 

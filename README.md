@@ -7,19 +7,19 @@
   Muelle replaces the Windows taskbar with a customizable dock and an optional
   macOS-style menu bar.
 
-  **English** · [Español](README.es.md) · [Français](README.fr.md) · [فارسی](README.fa.md) · [Deutsch](README.de.md)
+  Linux support is under development. Read [our letter to Linux users](https://github.com/crafter-station/Muelle/blob/linux-port/LINUX.md).
 
 </div>
 
 <img width="1500" height="436" alt="Frame 1116606780" src="https://github.com/user-attachments/assets/3c91b488-214d-453d-a8c2-a9e0dc7f245e" />
 
-<img width="1000" height="259" alt="ezgif-6345057d171e16ef" src="https://github.com/user-attachments/assets/e5b2ce63-cec1-4d1d-8ef1-a4fa1c668c40" />
+<img width="900" alt="ezgif-6345057d171e16ef" src="https://github.com/user-attachments/assets/217dfe9e-9cfd-4ebb-a2e7-e324a383b59a"/>
 
 | Clawd Pet | Genie Effect on Minimize |
 | :---: | :---: |
 | ![GIF showing mascot the Dock and Menu Bar](https://github.com/user-attachments/assets/580b235e-6141-493a-a333-8f2b96f3acca) | ![GIF showing a window minimizing into the Dock with the Genie effect](https://github.com/user-attachments/assets/878503a8-7286-445d-826b-41c18da013bc) |
-| **Usage preview** | **Usage detail** |
-| ![GIF showing the Dock and Menu Bar automatically hiding and reappearing](https://github.com/user-attachments/assets/60a8f7c0-20fc-429b-977f-d5b4b7d97d88) | ![GIF showing a window minimizing into the Dock with the Genie effect](https://github.com/user-attachments/assets/fbf21cf6-c1c0-4173-9d68-ae883f0d2a45) |
+| **Dock** | **Example** |
+| ![GIF showing the Dock](https://github.com/user-attachments/assets/124bb072-f94f-45c0-bbf5-9be6dae15068) | ![GIF showing a Example](https://github.com/user-attachments/assets/cc7eb56d-1d88-449e-9f50-741d2a905d90) |
 
 ## Features
 
@@ -54,6 +54,7 @@
   Liquid Glass; plus a wallpaper gallery with optional automatic changes.
   Previews are bundled; originals download once and Windows handles rotation offline.
 - An optional system monitor in the menu bar: CPU, memory and network speed.
+- An optional Dock card with the battery of your mouse, keyboard and headset.
 - A search window, opened with Win+S or the menu bar's Search button. Win+S
   replaces Windows Search in Spotlight and Both styles; Launchpad-only leaves
   Windows Search available:
@@ -96,8 +97,8 @@
 - A shelf on the island: drop files on the menu bar to keep a copy, then drag
   them into any app. Up to 512 MB per file; it empties when Muelle quits.
 - Separate Settings app with live changes and a configurable Genie animation.
-  Thirteen languages: English, Spanish, French, German, Simplified Chinese, Hindi,
-  Arabic, Bengali, Portuguese, Russian, Korean, Persian and Turkish. Pick a language or follow Windows automatically.
+  Fifteen languages: English, Spanish, French, German, Simplified Chinese, Traditional Chinese, Hindi,
+  Arabic, Bengali, Portuguese, Russian, Korean, Persian, Turkish and Italian. Pick a language or follow Windows automatically.
 
 The Genie effect is **on by default** and can be turned off in Settings → Windows.
 While enabled, Muelle temporarily disables Windows window transitions for
@@ -109,6 +110,14 @@ restored when Muelle exits.
 **[Download Muelle-Setup.exe](https://github.com/crafter-station/Muelle/releases/latest/download/Muelle-Setup.exe)**
 (Windows 10 version 1903 or later, or Windows 11; 64-bit) or pick a version from
 [Releases](https://github.com/crafter-station/Muelle/releases).
+
+Or with WinGet, from a terminal:
+
+```powershell
+winget install CrafterStation.Muelle
+```
+
+Muelle then keeps itself up to date.
 
 1. Run `Muelle-Setup.exe`. It installs for your user only: no administrator
    rights, no wizard, about two seconds.
@@ -126,7 +135,7 @@ restored when Muelle exits.
   the system host backdrop blur when Windows Transparency effects are on and
   falls back to solid panels otherwise.
 - Rust with the MSVC toolchain and Visual Studio C++ Build Tools
-- Node.js and pnpm
+- Node.js, pnpm and Bun 1.5
 
 ### Run the dock
 
@@ -190,8 +199,9 @@ pnpm build
 
 ## Privacy
 
-Muelle collects no data, has no telemetry and never sends anything to the
-project. Its network features are optional:
+Muelle collects no data and has no telemetry. The only thing it can send to
+the project is a mascot you choose to publish. Its network features are
+optional:
 
 - **Updates:** Settings asks GitHub Releases for a newer version when it
   opens, and once a day, a couple of minutes after you turn on the computer,
@@ -221,6 +231,11 @@ project. Its network features are optional:
   anonymous location/IP pairings to improve its geolocation data. Manual city
   search uses Open-Meteo only when submitted. Turning weather off stops these
   requests.
+
+- **Mascot gallery:** pressing *Publish* sends your mascot's drawing and its
+  name to [muelle.crafter.run/mascots](https://muelle.crafter.run/mascots),
+  without an account, to be reviewed; you can remove it later. Using one from there downloads
+  its drawing.
 
 Weather data: [Open-Meteo](https://open-meteo.com/) · location search:
 [GeoNames](https://www.geonames.org/) via Open-Meteo ·

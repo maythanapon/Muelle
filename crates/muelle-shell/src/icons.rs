@@ -440,18 +440,33 @@ fn premultiply(bgra: &mut [u8]) {
 
 fn read_pixels(bitmap: &OwnedBitmap) -> Option<IconImage> {
     let (width, height, mut bgra) = read_bits(bitmap)?;
-    // Legacy icons without an alpha channel have an alpha value of 0 for every pixel.
-    if bgra.as_chunks::<4>().0.iter().all(|px| px[3] == 0) {
-        bgra.as_chunks_mut::<4>()
-            .0
-            .iter_mut()
-            .for_each(|px| px[3] = 255);
-    }
+    normalize_alpha(&mut bgra);
     Some(IconImage {
         width,
         height,
         bgra,
     })
+}
+
+/// Makes the pixels of a shell bitmap premultiplied. The shell gives some
+/// that way (Store apps) and others with straight alpha (icons of programs,
+/// shortcuts and web apps), and does not say which. Drawn as they came, the
+/// straight ones had a bright, jagged edge (issue #327).
+fn normalize_alpha(bgra: &mut [u8]) {
+    let pixels = bgra.as_chunks::<4>().0;
+    // Legacy icons without an alpha channel have an alpha value of 0 for every pixel.
+    if pixels.iter().all(|px| px[3] == 0) {
+        bgra.as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .for_each(|px| px[3] = 255);
+    // A premultiplied color never exceeds its alpha.
+    } else if pixels
+        .iter()
+        .any(|px| px[..3].iter().any(|&channel| channel > px[3]))
+    {
+        premultiply(bgra);
+    }
 }
 
 /// The bitmap's pixels as 32-bit BGRA, rows from top to bottom.
@@ -720,6 +735,52 @@ mod tests {
         let mut bgra = [200, 100, 50, 128, 10, 20, 30, 255, 90, 90, 90, 0];
         premultiply(&mut bgra);
         assert_eq!(bgra, [100, 50, 25, 128, 10, 20, 30, 255, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn shell_bitmaps_end_up_premultiplied_whichever_way_they_come() {
+        // Straight: a white edge pixel at half opacity.
+        let mut straight = [255, 255, 255, 128, 10, 20, 30, 255];
+        normalize_alpha(&mut straight);
+        assert_eq!(straight, [128, 128, 128, 128, 10, 20, 30, 255]);
+        // Already premultiplied: the same edge is not darkened again.
+        let mut ready = straight;
+        normalize_alpha(&mut ready);
+        assert_eq!(ready, straight);
+        // No alpha channel at all: opaque.
+        let mut legacy = [10, 20, 30, 0, 255, 255, 255, 0];
+        normalize_alpha(&mut legacy);
+        assert_eq!(legacy, [10, 20, 30, 255, 255, 255, 255, 255]);
+    }
+
+    /// The one picked in Windows, in the folder's Properties → Customize.
+    #[test]
+    #[ignore = "Writes a folder and reads its icon from the shell"]
+    fn native_a_folder_shows_the_icon_picked_in_its_properties() -> std::io::Result<()> {
+        use std::{fs, process::Command};
+        // SAFETY: This test's own thread; never uninitialized while it runs.
+        let _ = unsafe {
+            windows::Win32::System::Com::CoInitializeEx(
+                None,
+                windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
+            )
+        };
+        let root = std::env::temp_dir().join(format!("muelle-folder-{}", std::process::id()));
+        let (plain, own) = (root.join("plain"), root.join("own"));
+        fs::create_dir_all(&plain)?;
+        fs::create_dir_all(&own)?;
+        fs::write(
+            own.join("desktop.ini"),
+            "[.ShellClassInfo]\r\nIconResource=C:\\Windows\\System32\\notepad.exe,0\r\n",
+        )?;
+        // Windows only reads it in a folder marked as customized.
+        Command::new("attrib").arg("+r").arg(&own).status()?;
+        let icon = |path: &std::path::Path| load_icon(&path.to_string_lossy(), 64).ok();
+        let (plain, picked) = (icon(&plain), icon(&own));
+        Command::new("attrib").arg("-r").arg(&own).status()?;
+        fs::remove_dir_all(&root)?;
+        assert!(plain.is_some() && picked.is_some() && plain != picked);
+        Ok(())
     }
 
     #[test]

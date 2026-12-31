@@ -264,10 +264,10 @@ const schema = [
               <DownloadCount />
               <Icon name="arrow-right" size={18} />
             </Button>
-            <a class="cmp-secondary" href="/features">
+            <Button href="/features" variant="secondary">
               Explore all features
-              <Icon name="arrow-right" size={14} />
-            </a>
+              <Icon name="arrow-right" size={16} />
+            </Button>
           </div>
         </article>
       </section>
@@ -423,20 +423,9 @@ const schema = [
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 18px;
+    gap: 14px;
     margin-top: auto;
     padding-top: 8px;
-  }
-
-  .cmp-secondary {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-weight: 600;
-  }
-
-  .cmp-secondary:hover {
-    color: var(--color-signal);
   }
 
   .cmp-faq {

@@ -89,11 +89,15 @@ try {
         $installerText -match '(?m)^  SilentWithProgress: /P\s*$') {
         throw 'Both unattended installation modes must use /S; /P can open first-install Settings.'
     }
-    if ($installerText -notmatch 'PackageIdentifier: Microsoft\.VCRedist\.2015\+\.x64' -or
-        $installerText -notmatch 'PackageIdentifier: Microsoft\.EdgeWebView2Runtime') {
-        throw 'The generated manifest must declare the dock CRT and settings WebView2 prerequisites.'
+    if ($installerText -notmatch 'PackageIdentifier: Microsoft\.VCRedist\.2015\+\.x64') {
+        throw 'The generated manifest must declare the dock CRT prerequisite.'
     }
-    Write-Host 'PASS: unattended modes and clean-machine runtime dependencies are declared'
+    # WinGet does not see the WebView2 that comes with Windows and downloads
+    # 281 MB again. The installer checks for it and gets it only if missing.
+    if ($installerText -match 'PackageIdentifier: Microsoft\.EdgeWebView2Runtime') {
+        throw 'WebView2 belongs to the installer, not to the WinGet dependencies.'
+    }
+    Write-Host 'PASS: unattended modes and the runtime the installer does not bring are declared'
     Assert-Rejected 'tag injection' { & $prepare -Tag 'v0.1.16; whoami' -OutputRoot $root } 'Tag must be*'
     $state.fixture.prerelease = $true
     Assert-Rejected 'prerelease' { & $prepare -OutputRoot $root } 'Only published stable releases*'

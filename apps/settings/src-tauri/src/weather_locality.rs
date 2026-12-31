@@ -44,9 +44,8 @@ pub fn resolve(fix: WeatherLocation, language: &str) -> Option<WeatherCity> {
         return Some(city);
     }
     let language = match language {
-        "es" | "en" | "fr" | "de" | "pt" | "ru" | "zh" | "hi" | "ar" | "bn" | "ko" | "tr" => {
-            language
-        }
+        "es" | "en" | "fr" | "de" | "pt" | "ru" | "zh" | "zh-TW" | "hi" | "ar" | "bn" | "ko"
+        | "tr" | "it" => language,
         _ => "en",
     };
     let client = reqwest::blocking::Client::builder()

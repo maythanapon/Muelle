@@ -1,0 +1,998 @@
+/* The mascot gallery. The stage is squared paper at the drawing's own pixels:
+   the mascots' dark outline needs a light ground. */
+.mg {
+  --mono: var(--font-jetbrains), ui-monospace, monospace;
+  --paper: #e8e6de;
+  --ok: #7fd19b;
+  --bad: #ff9a8f;
+  padding: 150px 0 60px;
+}
+.mg [hidden] {
+  display: none;
+}
+
+.mg-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 28px;
+}
+.mg-head h1 {
+  font-size: clamp(2.25rem, 5vw, 3.5rem);
+}
+.mg-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.mg-title span {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 0.45em;
+  padding: 5px 12px;
+  border: 1px solid rgb(255 255 255 / 0.22);
+  border-radius: 9999px;
+  corner-shape: squircle;
+  background:
+    linear-gradient(
+      180deg,
+      rgb(255 255 255 / 0.16) 0%,
+      rgb(255 255 255 / 0.04) 52%,
+      rgb(0 0 0 / 0.22) 100%
+    ),
+    rgb(26 30 36 / 0.88);
+  color: var(--color-fg);
+  text-shadow: 0 1px 1px rgb(0 0 0 / 0.45);
+  font-family: var(--mono);
+  font-size: 13.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  box-shadow:
+    inset 0 1.5px 0 rgb(255 255 255 / 0.34),
+    inset 0 -1.5px 2px rgb(0 0 0 / 0.42),
+    0 3px 0 rgb(8 10 13 / 0.96),
+    0 4px 0 rgb(255 255 255 / 0.08),
+    0 8px 16px -4px rgb(0 0 0 / 0.55);
+}
+.mg-head p {
+  max-width: 540px;
+  margin-top: 14px;
+  color: var(--color-mute);
+  font-size: 1.0625rem;
+  line-height: 1.55;
+}
+
+.mg :is(button, a) .mg-ok,
+.mg :is(button, a)[data-mood="done"] .mg-rest {
+  display: none;
+}
+.mg :is(button, a)[data-mood="done"] .mg-ok {
+  display: inline-block;
+}
+@keyframes mg-text-shimmer {
+  0% {
+    background-position: 100% center;
+  }
+  100% {
+    background-position: -100% center;
+  }
+}
+.mg-button[data-mood="busy"] [data-label] {
+  display: inline-block;
+  background-image: linear-gradient(
+    90deg,
+    rgb(255 255 255 / 0.34) 0%,
+    rgb(255 255 255 / 0.96) 50%,
+    rgb(255 255 255 / 0.34) 100%
+  );
+  background-size: 200% auto;
+  color: transparent;
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: mg-text-shimmer 2.4s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+.mg-button.is-main[data-mood="busy"] [data-label] {
+  background-image: linear-gradient(
+    90deg,
+    rgb(0 0 0 / 0.3) 0%,
+    rgb(0 0 0 / 0.88) 50%,
+    rgb(0 0 0 / 0.3) 100%
+  );
+}
+.mg :is(a, button, input, textarea):focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.mg dt {
+  color: var(--color-mute);
+  font-size: 13px;
+}
+
+.mg-bar {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 32px 0 20px;
+}
+.mg-bar form {
+  display: flex;
+  flex: 0 1 320px;
+  align-items: center;
+  gap: 10px;
+  height: 40px;
+  min-width: 0;
+  padding: 0 16px;
+  border: 1px solid rgb(255 255 255 / 0.12);
+  border-radius: 9999px;
+  corner-shape: squircle;
+  background: rgb(14 16 19 / 0.85);
+  color: var(--color-mute);
+  box-shadow:
+    inset 0 2px 4px rgb(0 0 0 / 0.55),
+    0 1px 0 rgb(255 255 255 / 0.06);
+  transition:
+    border-color 160ms ease,
+    box-shadow 160ms ease,
+    color 160ms ease;
+}
+.mg-bar form:focus-within {
+  border-color: rgb(249 124 3 / 0.65);
+  color: var(--color-fg);
+  box-shadow:
+    inset 0 2px 4px rgb(0 0 0 / 0.45),
+    0 0 0 3px rgb(249 124 3 / 0.18);
+}
+.mg-bar input {
+  flex: 1;
+  min-width: 0;
+  background: none;
+  color: var(--color-fg);
+  font-size: 14px;
+}
+.mg-bar input:focus-visible {
+  outline: none;
+}
+.mg ::placeholder {
+  color: var(--color-mute);
+}
+
+.mg-stage {
+  display: block;
+  width: 100%;
+  aspect-ratio: 40 / 34;
+  background-color: var(--paper);
+  background-image:
+    linear-gradient(to right, rgb(43 20 18 / 0.055) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(43 20 18 / 0.055) 1px, transparent 1px);
+  background-size: calc(100% / 20) calc(100% / 17);
+  image-rendering: pixelated;
+}
+
+.mg-list {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 16px;
+}
+@media (max-width: 1100px) {
+  .mg-list {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));
+  }
+}
+/* Each on its own tone, light enough for its outline. */
+.mg-card .mg-stage {
+  background-color: color-mix(in oklab, var(--own, var(--paper)) 34%, #f6f3ea);
+}
+.mg-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid rgb(255 255 255 / 0.1);
+  border-radius: 18px;
+  corner-shape: squircle;
+  background: linear-gradient(
+    180deg,
+    rgb(28 32 38 / 0.86) 0%,
+    rgb(18 21 25 / 0.94) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.1),
+    0 14px 32px -14px rgb(0 0 0 / 0.6);
+  transition:
+    border-color 180ms ease,
+    transform 180ms cubic-bezier(0.22, 1.35, 0.36, 1),
+    box-shadow 180ms ease;
+}
+.mg-card.is-ghost {
+  aspect-ratio: 0.68;
+  background: linear-gradient(var(--color-line) 58%, transparent 0);
+  animation: mg-wait 1.4s ease-in-out infinite alternate;
+}
+@keyframes mg-wait {
+  to {
+    opacity: 0.45;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mg-card.is-ghost,
+  .mg-button[data-mood="busy"] [data-label] {
+    animation: none;
+  }
+  .mg-button[data-mood="busy"] [data-label] {
+    background-image: none;
+    color: inherit;
+  }
+  .mg-close,
+  .mg-faces button,
+  .mg-mini-action,
+  .mg-card,
+  .mg-dialog,
+  .mg-dialog::backdrop {
+    transition: none;
+  }
+  .mg-card:hover,
+  .mg-close:hover,
+  .mg-close:active,
+  .mg-faces button:hover,
+  .mg-faces button:active,
+  .mg-mini-action:hover,
+  .mg-mini-action:active {
+    transform: none;
+  }
+}
+.mg-card:hover {
+  border-color: rgb(255 255 255 / 0.24);
+  transform: translateY(-2px);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.16),
+    0 20px 42px -12px rgb(0 0 0 / 0.72);
+}
+.mg-body {
+  padding: 14px 14px 18px;
+}
+.mg-card h3 {
+  font-size: 1.0625rem;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+}
+.mg-card h3 button {
+  max-width: 100%;
+  overflow: hidden;
+  font-weight: 700;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The whole card opens it; the button over it does its own. */
+.mg-card h3 button::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+}
+.mg-card h3 button:focus-visible {
+  outline: none;
+}
+.mg-card:has(h3 button:focus-visible) {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+.mg-by {
+  overflow: hidden;
+  color: var(--color-mute);
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mg-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 16px 0;
+  color: var(--color-mute);
+  font-family: var(--mono);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.mg-card .mg-button {
+  position: relative;
+  width: 100%;
+  height: 38px;
+  padding: 0 14px;
+  font-size: 13.5px;
+}
+.mg-palette {
+  display: flex;
+  overflow: hidden;
+  border-radius: 3px;
+}
+.mg-palette li {
+  width: 11px;
+  height: 11px;
+  background: var(--swatch);
+}
+.mg-palette.is-named {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+  gap: 8px 12px;
+  border-radius: 0;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.mg-palette.is-named li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: auto;
+  height: auto;
+  background: none;
+}
+.mg-palette.is-named li::before {
+  width: 16px;
+  height: 16px;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  border-radius: 4px;
+  background: var(--swatch);
+  content: "";
+}
+.mg-status {
+  padding: 48px 0;
+  color: var(--color-mute);
+  text-align: center;
+}
+.mg-button.mg-more:not([hidden]) {
+  display: flex;
+  margin: 32px auto 0;
+}
+
+.mg-chip {
+  margin-inline: 6px;
+  padding: 2px 8px;
+  border: 1px solid currentcolor;
+  border-radius: 6px;
+  color: var(--color-mute);
+  font-size: 12px;
+  font-weight: 600;
+}
+.mg-chip[data-state="pending"] {
+  color: var(--color-signal);
+}
+.mg-chip[data-state="approved"] {
+  color: var(--ok);
+}
+.mg-chip:is([data-state="rejected"], [data-state="reported"]) {
+  color: var(--bad);
+}
+
+.mg-mine {
+  margin-top: 40px;
+}
+.mg-mine h2 {
+  margin-bottom: 14px;
+  font-size: 1.125rem;
+}
+.mg-mine ul {
+  border: 1px solid var(--color-line);
+  border-radius: 14px;
+}
+.mg-mine li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  padding: 14px 18px;
+}
+.mg-mine li + li {
+  border-top: 1px solid var(--color-line);
+}
+.mg-mine li > div {
+  flex: 1 1 200px;
+}
+.mg-mine canvas {
+  width: 52px;
+  padding: 4px;
+  border-radius: 8px;
+  background: var(--paper);
+  image-rendering: pixelated;
+}
+.mg-note {
+  color: var(--color-mute);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.mg-note a {
+  text-decoration: underline;
+}
+
+.mg-dialog {
+  width: min(900px, calc(100% - 2rem));
+  max-width: none;
+  max-height: calc(100dvh - 2rem);
+  margin: auto;
+  border: 1px solid rgb(255 255 255 / 0.16);
+  border-radius: 24px;
+  corner-shape: squircle;
+  background: linear-gradient(
+    180deg,
+    rgb(30 34 40 / 0.94) 0%,
+    rgb(17 20 24 / 0.97) 100%
+  );
+  color: var(--color-fg);
+  backdrop-filter: blur(22px) saturate(165%);
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.2),
+    0 32px 84px rgb(0 0 0 / 0.72),
+    0 10px 28px rgb(0 0 0 / 0.48);
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  transition:
+    opacity 200ms ease,
+    transform 240ms cubic-bezier(0.22, 1.2, 0.36, 1),
+    overlay 200ms allow-discrete,
+    display 200ms allow-discrete;
+}
+.mg-dialog[open] {
+  @starting-style {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+}
+.mg-dialog.is-small {
+  width: min(520px, calc(100% - 2rem));
+}
+.mg-dialog::backdrop {
+  background: rgb(5 7 10 / 0.68);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  transition:
+    opacity 200ms ease,
+    backdrop-filter 200ms ease,
+    overlay 200ms allow-discrete,
+    display 200ms allow-discrete;
+}
+.mg-dialog[open]::backdrop {
+  @starting-style {
+    opacity: 0;
+  }
+}
+html:has(.mg-dialog[open]) {
+  overflow: hidden;
+}
+.mg-panel {
+  position: relative;
+  padding: 32px;
+}
+.mg-close {
+  position: absolute;
+  z-index: 2;
+  top: 16px;
+  right: 16px;
+  display: grid;
+  cursor: pointer;
+  width: 36px;
+  height: 36px;
+  border: 1px solid rgb(255 255 255 / 0.16);
+  border-radius: 9999px;
+  background:
+    linear-gradient(
+      180deg,
+      rgb(255 255 255 / 0.14) 0%,
+      rgb(255 255 255 / 0.03) 55%,
+      rgb(0 0 0 / 0.18) 100%
+    ),
+    rgb(26 30 36 / 0.82);
+  color: var(--color-mute);
+  place-items: center;
+  backdrop-filter: blur(12px) saturate(150%);
+  -webkit-backdrop-filter: blur(12px) saturate(150%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.28),
+    inset 0 -1.5px 2px rgb(0 0 0 / 0.4),
+    0 2.5px 0 rgb(8 10 13 / 0.94),
+    0 6px 14px -4px rgb(0 0 0 / 0.55);
+  transition:
+    transform 160ms cubic-bezier(0.22, 1.35, 0.36, 1),
+    box-shadow 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 160ms ease,
+    color 160ms ease,
+    background-color 160ms ease;
+}
+.mg-close:hover {
+  transform: translate3d(0, -1px, 0);
+  border-color: rgb(255 255 255 / 0.3);
+  background-color: rgb(38 44 52 / 0.9);
+  color: var(--color-fg);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.4),
+    inset 0 -1.5px 2px rgb(0 0 0 / 0.35),
+    0 3.5px 0 rgb(8 10 13 / 0.94),
+    0 10px 18px -4px rgb(0 0 0 / 0.6);
+}
+.mg-close:active {
+  transform: translate3d(0, 1.5px, 0) scale(0.96);
+  box-shadow:
+    inset 0 2px 4px rgb(0 0 0 / 0.55),
+    0 1px 0 rgb(8 10 13 / 0.94);
+}
+.mg-panel h2 {
+  padding-right: 44px;
+  font-size: 1.625rem;
+  line-height: 1.2;
+}
+
+.mg-detail {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  gap: 36px;
+}
+.mg-view .mg-stage,
+.mg-frame {
+  border-radius: 12px;
+}
+.mg-faces {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 8px;
+  margin-top: 12px;
+}
+.mg-faces button {
+  padding: 8px 2px;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  border-radius: 12px;
+  corner-shape: squircle;
+  background:
+    linear-gradient(
+      180deg,
+      rgb(255 255 255 / 0.09) 0%,
+      rgb(255 255 255 / 0.02) 55%,
+      rgb(0 0 0 / 0.18) 100%
+    ),
+    rgb(22 26 31 / 0.85);
+  color: var(--color-mute);
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: capitalize;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.2),
+    inset 0 -1.5px 2px rgb(0 0 0 / 0.38),
+    0 2.5px 0 rgb(7 9 12 / 0.96),
+    0 6px 12px -4px rgb(0 0 0 / 0.45);
+  transition:
+    transform 160ms cubic-bezier(0.22, 1.35, 0.36, 1),
+    box-shadow 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 160ms ease,
+    color 160ms ease;
+}
+.mg-faces button:hover {
+  transform: translate3d(0, -1px, 0);
+  border-color: rgb(255 255 255 / 0.28);
+  color: var(--color-fg);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.32),
+    inset 0 -1.5px 2px rgb(0 0 0 / 0.34),
+    0 3.5px 0 rgb(7 9 12 / 0.96),
+    0 9px 16px -4px rgb(0 0 0 / 0.52);
+}
+.mg-faces button:active {
+  transform: translate3d(0, 1.5px, 0) scale(0.98);
+  box-shadow:
+    inset 0 2px 4px rgb(0 0 0 / 0.52),
+    0 1px 0 rgb(7 9 12 / 0.96);
+}
+.mg-faces button[aria-pressed="true"] {
+  border-color: rgb(255 255 255 / 0.5);
+  background:
+    linear-gradient(
+      180deg,
+      rgb(255 255 255 / 0.18) 0%,
+      rgb(255 255 255 / 0.05) 100%
+    ),
+    rgb(38 44 52 / 0.94);
+  color: var(--color-fg);
+  box-shadow:
+    inset 0 1.5px 0 rgb(255 255 255 / 0.44),
+    inset 0 -1.5px 2px rgb(0 0 0 / 0.35),
+    0 2.5px 0 rgb(7 9 12 / 0.96),
+    0 0 16px -4px rgb(255 255 255 / 0.16);
+}
+.mg-faces canvas {
+  width: 34px;
+  margin: 0 auto 6px;
+  image-rendering: pixelated;
+}
+.mg-table {
+  margin: 22px 0;
+  border-top: 1px solid var(--color-line);
+}
+.mg-table div {
+  display: flex;
+  justify-content: space-between;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--color-line);
+}
+.mg-table dd {
+  font-family: var(--mono);
+  font-size: 13px;
+}
+.mg-info h3 {
+  margin-bottom: 12px;
+  color: var(--color-mute);
+  font-size: 13px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.mg-actions {
+  display: flex;
+  gap: 10px;
+  margin: 26px 0 12px;
+}
+.mg-actions .is-main {
+  flex: 1;
+}
+.mg-send {
+  width: 100%;
+  margin-top: 10px;
+}
+.mg-report {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 14px;
+  color: var(--color-mute);
+  cursor: pointer;
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.mg-report:hover {
+  color: var(--color-fg);
+}
+.mg-report:is([data-mood="sure"], [data-mood="wrong"]) {
+  color: var(--bad);
+  font-weight: 600;
+}
+.mg-report:disabled {
+  cursor: default;
+  text-decoration: none;
+}
+.mg-report[data-mood="done"] {
+  color: var(--ok);
+}
+.mg-review {
+  display: grid;
+  gap: 8px;
+  margin-top: 18px;
+  padding: 14px 16px;
+  border: 1px solid var(--color-line);
+  border-radius: 10px;
+  font-size: 14px;
+}
+.mg-review .mg-chip {
+  margin-left: 0;
+}
+.mg-review code {
+  font-family: var(--mono);
+  font-size: 13px;
+}
+
+.mg-lead {
+  max-width: 560px;
+  margin: 8px 0 26px;
+  color: var(--color-mute);
+  font-size: 15px;
+}
+.mg-columns {
+  display: grid;
+  grid-template-columns: 1.5fr 1fr;
+  gap: 32px;
+}
+/* Numbered, and ticked once done. */
+.mg-steps {
+  min-width: 0;
+  counter-reset: step;
+}
+.mg-steps > li {
+  position: relative;
+  padding: 0 0 26px 42px;
+  counter-increment: step;
+}
+.mg-steps > li:last-child {
+  padding-bottom: 0;
+}
+.mg-steps > li::before {
+  position: absolute;
+  top: -3px;
+  left: 0;
+  display: grid;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--color-line);
+  border-radius: 50%;
+  color: var(--color-mute);
+  content: counter(step);
+  font-size: 13px;
+  font-weight: 600;
+  place-items: center;
+  transition:
+    background-color 180ms,
+    border-color 180ms,
+    color 180ms;
+}
+.mg-steps > li:not(:last-child)::after {
+  position: absolute;
+  top: 29px;
+  bottom: 9px;
+  left: 13px;
+  width: 1px;
+  background: var(--color-line);
+  content: "";
+  transition: background-color 200ms;
+}
+.mg-steps > li[data-passed]::before {
+  border-color: var(--ok);
+  background: var(--ok);
+  color: var(--color-ink);
+  content: "✓" / "Done";
+}
+.mg-steps > li[data-passed]:not(:last-child)::after {
+  background: color-mix(in oklab, var(--ok) 45%, var(--color-line));
+}
+.mg-field-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.mg-field-head label {
+  margin-bottom: 0;
+}
+.mg-mini-action {
+  padding: 4px 11px;
+  border: 1px solid rgb(255 255 255 / 0.18);
+  border-radius: 9999px;
+  corner-shape: squircle;
+  background:
+    linear-gradient(
+      180deg,
+      rgb(255 255 255 / 0.14) 0%,
+      rgb(255 255 255 / 0.03) 60%,
+      rgb(0 0 0 / 0.16) 100%
+    ),
+    rgb(26 30 36 / 0.85);
+  color: var(--color-fg);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.28),
+    0 2px 0 rgb(8 10 13 / 0.96),
+    0 4px 10px -3px rgb(0 0 0 / 0.5);
+  transition:
+    transform 150ms cubic-bezier(0.22, 1.35, 0.36, 1),
+    box-shadow 150ms ease,
+    border-color 150ms ease,
+    background-color 150ms ease;
+}
+.mg-mini-action:hover {
+  transform: translate3d(0, -1px, 0);
+  border-color: rgb(255 255 255 / 0.32);
+  background-color: rgb(36 42 50 / 0.92);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.38),
+    0 3px 0 rgb(8 10 13 / 0.96),
+    0 7px 14px -3px rgb(0 0 0 / 0.55);
+}
+.mg-mini-action:active {
+  transform: translate3d(0, 1.5px, 0) scale(0.98);
+  box-shadow:
+    inset 0 1.5px 3px rgb(0 0 0 / 0.5),
+    0 1px 0 rgb(8 10 13 / 0.96);
+}
+.mg-steps :is(label, h3) {
+  display: block;
+  margin-bottom: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1.45;
+}
+.mg-steps .mg-note + .mg-button {
+  margin-top: 10px;
+}
+.mg-steps h3 + .mg-note {
+  margin-top: -6px;
+}
+.mg-submit label span {
+  color: var(--color-mute);
+  font-weight: 400;
+}
+.mg-steps :is(input, textarea) {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 0 14px;
+  border: 1px solid var(--color-line);
+  border-radius: 10px;
+  background: var(--color-bg);
+  color: var(--color-fg);
+  font-size: 14px;
+  transition:
+    border-color 140ms,
+    box-shadow 140ms;
+}
+.mg-steps :is(input, textarea):hover {
+  border-color: color-mix(in oklab, var(--color-mute) 55%, var(--color-line));
+}
+.mg-steps input {
+  height: 40px;
+}
+.mg-steps :is(input, textarea):focus-visible {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--color-primary) 22%, transparent);
+  outline: none;
+}
+.mg-steps textarea[aria-invalid="true"] {
+  border-color: var(--bad);
+}
+.mg-steps textarea[aria-invalid="true"]:focus-visible {
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--bad) 20%, transparent);
+}
+.mg-next {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+  color: var(--ok);
+  font-size: 13px;
+}
+.mg-next[data-by-hand-only] {
+  color: var(--color-fg);
+}
+.mg-chats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.mg-chats .mg-button {
+  height: 34px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+.mg-steps textarea {
+  padding: 12px 14px;
+  font-family: var(--mono);
+  font-size: 12px;
+  resize: vertical;
+}
+.mg-inline {
+  display: flex;
+  gap: 10px;
+}
+.mg-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+.mg-frame {
+  display: grid;
+  overflow: hidden;
+  aspect-ratio: 40 / 34;
+  margin-bottom: 14px;
+  border: 1px solid var(--color-line);
+  border-radius: 12px;
+  background: var(--color-bg);
+  color: var(--color-mute);
+  font-size: 14px;
+  place-items: center;
+  transition: border-color 180ms;
+}
+.mg-frame[data-ready] {
+  border-color: color-mix(in oklab, var(--ok) 45%, var(--color-line));
+}
+.mg-frame .mg-stage {
+  cursor: pointer;
+}
+.mg-frame p {
+  max-width: 170px;
+  text-align: center;
+}
+.mg-frame-meta {
+  margin: -6px 0 12px;
+  color: var(--color-mute);
+  font-family: var(--mono);
+  font-size: 12px;
+  text-align: center;
+}
+.mg-preview .mg-button {
+  width: 100%;
+  margin-bottom: 14px;
+}
+.mg-wrong {
+  display: grid;
+  gap: 10px;
+  margin-top: 10px;
+  color: var(--bad);
+  font-size: 13px;
+  justify-items: start;
+}
+.mg-preview .mg-wrong {
+  margin: 0 0 14px;
+}
+.mg-right {
+  margin-top: 10px;
+  color: var(--ok);
+  font-size: 13px;
+}
+.mg-done {
+  display: grid;
+  max-width: 460px;
+  margin: 0 auto;
+  justify-items: center;
+  text-align: center;
+}
+.mg-done .mg-stage {
+  width: 260px;
+  margin-bottom: 26px;
+  border-radius: 12px;
+}
+.mg-done h2 {
+  padding: 0;
+  outline: none;
+  overflow-wrap: anywhere;
+}
+.mg-done :is(.mg-lead, .mg-actions) {
+  margin-bottom: 0;
+}
+
+@media (max-width: 760px) {
+  .mg {
+    padding-top: 120px;
+  }
+  .mg-panel {
+    padding: 22px;
+  }
+  .mg-detail,
+  .mg-columns {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+  }
+  .mg-view {
+    padding-top: 34px;
+  }
+  .mg-faces {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+/* Phones: two to a row, however narrow. */
+@media (max-width: 560px) {
+  .mg-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .mg-body {
+    padding: 12px 10px 15px;
+  }
+  .mg-card h3 {
+    font-size: 15px;
+  }
+  .mg-by {
+    font-size: 13px;
+  }
+  .mg-meta {
+    gap: 8px;
+    margin: 12px 0;
+    font-size: 11px;
+  }
+  .mg-card .mg-button {
+    padding-inline: 6px;
+    font-size: 14px;
+  }
+}

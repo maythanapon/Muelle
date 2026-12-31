@@ -50,10 +50,22 @@ pub fn describe_modified(
     Some(format!("{date}  \u{00B7}  {folder}"))
 }
 
-/// When the file changed, such as `Today, 9:32`. `None` if it cannot be read.
-pub fn when(path: &str, strings: &Strings) -> Option<String> {
-    let changed = std::fs::metadata(path).ok()?.modified().ok()?;
-    when_modified(changed, strings, &DayContext::now())
+/// How long ago it was, as Start says it: `3 h ago`, and the date after a day.
+pub fn ago(time: SystemTime, strings: &Strings) -> Option<String> {
+    let minutes = time.elapsed().unwrap_or_default().as_secs() / 60;
+    match minutes {
+        0..60 => Some(
+            strings
+                .minutes_ago
+                .replace("{n}", &minutes.max(1).to_string()),
+        ),
+        60..1440 => Some(
+            strings
+                .hours_ago
+                .replace("{n}", &(minutes / 60).to_string()),
+        ),
+        _ => when_modified(time, strings, &DayContext::now()),
+    }
 }
 
 fn when_modified(modified: SystemTime, strings: &Strings, days: &DayContext) -> Option<String> {
@@ -123,4 +135,23 @@ fn short_date(time: &SYSTEMTIME) -> Option<String> {
 fn written(text: &[u16], length: i32) -> Option<String> {
     let length = usize::try_from(length).ok()?.checked_sub(1)?;
     Some(String::from_utf16_lossy(text.get(..length)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::strings::ENGLISH;
+
+    #[test]
+    fn the_last_day_is_told_in_minutes_and_hours() {
+        let before = |minutes: u64| {
+            let time = SystemTime::now() - Duration::from_secs(minutes * 60 + 5);
+            ago(time, &ENGLISH).unwrap_or_default()
+        };
+        assert_eq!(before(0), "1 min ago");
+        assert_eq!(before(59), "59 min ago");
+        assert_eq!(before(60), "1 h ago");
+        assert_eq!(before(23 * 60 + 59), "23 h ago");
+        assert!(!before(3 * 24 * 60).contains("ago"));
+    }
 }

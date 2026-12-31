@@ -3,9 +3,14 @@
 //!
 //! Each reading is three cheap kernel queries: no performance counters, no
 //! process list, no thread of its own. The caller samples only while the
-//! option is on and the bar is on screen.
+//! option is on and the bar is on screen, on the interface's thread, so the
+//! one query that asks drivers runs on Windows' thread pool (`Network`).
 
-use std::time::Instant;
+use std::{
+    ffi::c_void,
+    sync::mpsc::{Receiver, Sender, TryRecvError, channel},
+    time::{Duration, Instant},
+};
 
 use windows::Win32::{
     Foundation::{FILETIME, NO_ERROR},
@@ -15,7 +20,7 @@ use windows::Win32::{
     },
     System::{
         SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX},
-        Threading::GetSystemTimes,
+        Threading::{GetSystemTimes, PTP_CALLBACK_INSTANCE, TrySubmitThreadpoolCallback},
     },
 };
 
@@ -47,6 +52,7 @@ struct Totals {
 #[derive(Debug, Default)]
 pub struct Sampler {
     last: Option<Totals>,
+    network: Network,
 }
 
 impl Sampler {
@@ -55,7 +61,7 @@ impl Sampler {
         let now = Totals {
             at: Instant::now(),
             cpu: cpu_times(),
-            network: network_bytes(),
+            network: self.network.read(network_bytes),
         };
         let reading = Reading {
             memory: memory_load(),
@@ -72,6 +78,56 @@ impl Sampler {
     pub fn reset(&mut self) {
         self.last = None;
     }
+}
+
+type Bytes = Option<(u64, u64)>;
+
+/// How long the interface waits for the network counters: they take about
+/// a millisecond unless a driver is stuck.
+const NETWORK_WAIT: Duration = Duration::from_millis(50);
+
+/// Reads the network counters without ever holding the caller for long.
+/// Windows asks each adapter's driver for them, and one that does not answer (a
+/// VPN, an adapter waking up) froze the whole Dock (#464).
+#[derive(Debug, Default)]
+struct Network {
+    /// A reading that did not arrive in time.
+    late: Option<Receiver<Bytes>>,
+}
+
+impl Network {
+    /// What `source` counts now; `None` while a driver keeps it waiting. Only
+    /// one reading is ever under way, so a stuck driver holds one thread.
+    fn read(&mut self, source: fn() -> Bytes) -> Bytes {
+        if let Some(late) = &self.late {
+            if late.try_recv() == Err(TryRecvError::Empty) {
+                return None;
+            }
+            // It arrived, but it is from some time ago.
+            self.late = None;
+        }
+        let (sender, receiver) = channel::<Bytes>();
+        let work = Box::into_raw(Box::new((source, sender)));
+        // SAFETY: The callback takes back the box, once; if Windows did not
+        // accept it, it is taken back here instead.
+        unsafe {
+            if TrySubmitThreadpoolCallback(Some(count), Some(work.cast()), None).is_err() {
+                drop(Box::from_raw(work));
+                return None;
+            }
+        }
+        receiver.recv_timeout(NETWORK_WAIT).unwrap_or_else(|_| {
+            self.late = Some(receiver);
+            None
+        })
+    }
+}
+
+unsafe extern "system" fn count(_: PTP_CALLBACK_INSTANCE, work: *mut c_void) {
+    // SAFETY: The box `Network::read` handed over to this one call.
+    let work = unsafe { Box::from_raw(work.cast::<(fn() -> Bytes, Sender<Bytes>)>()) };
+    let (source, sender) = *work;
+    let _ = sender.send(source());
 }
 
 fn between(last: &Totals, now: &Totals) -> Reading {
@@ -147,7 +203,7 @@ fn memory_load() -> Option<u8> {
 /// ones (VPNs, Hyper-V switches) and the filter layers Windows stacks on
 /// each adapter repeat the same traffic, so they are left out, as is the
 /// loopback.
-fn network_bytes() -> Option<(u64, u64)> {
+fn network_bytes() -> Bytes {
     const HARDWARE_INTERFACE: u8 = 1;
     const FILTER_INTERFACE: u8 = 1 << 1;
     let mut table: *mut MIB_IF_TABLE2 = std::ptr::null_mut();
@@ -182,7 +238,7 @@ fn network_bytes() -> Option<(u64, u64)> {
 /// A network speed as the bar shows it, at most 4 characters plus the
 /// unit: "0 KB/s", "850 KB/s", "1.2 MB/s", "35 MB/s", "1.1 GB/s". `comma`
 /// writes the decimal mark as a comma (Spanish, French, German, Portuguese, Russian,
-/// Turkish).
+/// Turkish, Italian).
 #[must_use]
 pub fn format_rate(bytes_per_second: u64, comma: bool) -> String {
     const KB: f64 = 1024.0;
@@ -240,6 +296,46 @@ mod tests {
         assert_eq!(format_rate(1000 * 1024, false), "1.0 MB/s");
         assert_eq!(format_rate(35 * 1024 * 1024, false), "35 MB/s");
         assert_eq!(format_rate(1200 * 1024 * 1024, true), "1,2 GB/s");
+    }
+
+    #[test]
+    fn a_stuck_network_driver_does_not_hold_the_dock() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static ASKED: AtomicU32 = AtomicU32::new(0);
+        fn stuck() -> Bytes {
+            ASKED.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(1_000));
+            Some((1, 1))
+        }
+        let mut network = Network::default();
+        let start = Instant::now();
+        assert_eq!(network.read(stuck), None);
+        for _ in 0..20 {
+            assert_eq!(network.read(stuck), None);
+        }
+        assert!(start.elapsed() < Duration::from_millis(700));
+        assert_eq!(ASKED.load(Ordering::SeqCst), 1);
+        // Once the driver answers, the old count is dropped for a new one.
+        std::thread::sleep(Duration::from_millis(1_300));
+        assert_eq!(network.read(|| Some((7, 9))), Some((7, 9)));
+    }
+
+    #[test]
+    #[ignore = "a measurement of the live adapters"]
+    fn network_counters_cost() {
+        let mut network = Network::default();
+        for (name, run) in [("direct", false), ("pool", true)] {
+            let start = Instant::now();
+            for _ in 0..200 {
+                let read = if run {
+                    network.read(network_bytes)
+                } else {
+                    network_bytes()
+                };
+                assert!(read.is_some());
+            }
+            println!("{name}: {:?} each", start.elapsed() / 200);
+        }
     }
 
     #[test]

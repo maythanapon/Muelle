@@ -22,7 +22,7 @@ use windows::{
 };
 
 use super::{
-    Island, IslandAction, Look, MenuBar, PANEL_GAP, PANEL_RADIUS, SHELF_DRAG, Span,
+    Island, IslandAction, IslandHit, Look, MenuBar, PANEL_GAP, PANEL_RADIUS, SHELF_DRAG, Span,
     island::{IslandGeometry, bubble_surface, panel_span, popup_surface},
     paint::{add_rounded_box, add_visual, rgba},
     render::animate_island_enter,
@@ -37,7 +37,7 @@ use muelle_shell::system;
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 
 /// The popup's width and layout, in logical pixels.
-pub(super) const SHELF_WIDTH: f32 = 340.0;
+pub(crate) const SHELF_WIDTH: f32 = 340.0;
 const COLUMNS: usize = 4;
 const HEADER: f32 = 44.0;
 const TILE_HEIGHT: f32 = 84.0;
@@ -49,7 +49,7 @@ const INSET: f32 = 12.0;
 const BADGE_THUMB: f32 = 16.0;
 const BADGE_GAP: f32 = 6.0;
 
-/// A drag over a bar's window, from its drop target.
+/// A drag over a window that takes files for the shelf, from its drop target.
 pub enum ShelfDrag {
     /// Files entered the window, at a point on screen.
     Enter(Vec<String>, POINT),
@@ -60,7 +60,7 @@ pub enum ShelfDrag {
 }
 
 /// The popup's height for what the shelf holds.
-pub(super) fn height(shelf: &Snapshot) -> f32 {
+pub(crate) fn height(shelf: &Snapshot) -> f32 {
     let body = if shelf.items.is_empty() {
         EMPTY_ZONE
     } else {
@@ -108,6 +108,232 @@ pub(super) fn badge_span(
                 .filter(|span| span.width() > 0.0)
                 .all(|span| candidate.right <= span.left || candidate.left >= span.right)
     })
+}
+
+/// The popup's contents, on the bar's or on the Dock's, and what each part
+/// of them does when clicked.
+pub(crate) fn draw_shelf_content(
+    gfx: &Gfx,
+    layers: &VisualCollection,
+    geometry: IslandGeometry,
+    shelf: &Snapshot,
+    dropping: bool,
+    hits: &mut Vec<IslandHit>,
+) -> Result<()> {
+    let px = |v| geometry.px(v);
+    let c = &gfx.compositor;
+    let ink = geometry.ink();
+    let scale = geometry.scale;
+    let text = strings::text();
+    let inset = px(INSET);
+    let header = px(HEADER);
+
+    // The title, or what a drop does while files are dragged over it.
+    let title = if dropping && !shelf.items.is_empty() {
+        text.shelf_drop
+    } else {
+        text.shelf_title
+    };
+    let mut title_room = geometry.width - 2.0 * inset - px(4.0);
+    if !shelf.items.is_empty() {
+        let label = gfx.text_brush_sized(text.shelf_clear, scale, 11.5, true, ink)?;
+        let (width, height) = (label.width + px(20.0), px(24.0));
+        let (x, y) = (geometry.width - inset - width, (header - height) / 2.0);
+        add_rounded_box(
+            c,
+            layers,
+            x,
+            y,
+            width,
+            height,
+            height / 2.0,
+            geometry.control_fill(),
+            None,
+        )?;
+        add_visual(
+            c,
+            layers,
+            &label.brush.cast()?,
+            x + px(10.0),
+            y + (height - label.height) / 2.0,
+            label.width,
+            label.height,
+        )?;
+        hits.push(geometry.hit(x, y, width, height, IslandAction::ShelfClear));
+        title_room = x - inset - px(14.0);
+    }
+    let title = gfx.text_brush_fitted(title, scale, 13.0, true, ink, title_room.max(px(1.0)))?;
+    add_visual(
+        c,
+        layers,
+        &title.brush.cast()?,
+        inset + px(4.0),
+        (header - title.height) / 2.0,
+        title.width,
+        title.height,
+    )?;
+
+    let body_top = header;
+    if shelf.items.is_empty() {
+        // Where to drop: the zone and the limits.
+        let zone = (geometry.width - 2.0 * inset, px(EMPTY_ZONE) - px(8.0));
+        add_rounded_box(
+            c,
+            layers,
+            inset,
+            body_top,
+            zone.0,
+            zone.1,
+            px(12.0),
+            geometry.control_fill(),
+            Some(geometry.border()),
+        )?;
+        let drop =
+            gfx.text_brush_fitted(text.shelf_drop, scale, 12.5, true, ink, zone.0 - px(16.0))?;
+        let limit =
+            gfx.text_brush_fitted(text.shelf_limit, scale, 11.0, false, ink, zone.0 - px(16.0))?;
+        let lines = drop.height + px(4.0) + limit.height;
+        let top = body_top + (zone.1 - lines) / 2.0;
+        add_visual(
+            c,
+            layers,
+            &drop.brush.cast()?,
+            inset + (zone.0 - drop.width) / 2.0,
+            top,
+            drop.width,
+            drop.height,
+        )?;
+        add_visual(
+            c,
+            layers,
+            &limit.brush.cast()?,
+            inset + (zone.0 - limit.width) / 2.0,
+            top + drop.height + px(4.0),
+            limit.width,
+            limit.height,
+        )?
+        .SetOpacity(0.6)?;
+    }
+
+    let tile_width = ((geometry.width - 2.0 * inset) / COLUMNS as f32).floor();
+    let thumb = px(THUMB);
+    let close = px(18.0);
+    let cross = gfx.text_brush_sized("×", scale, 12.0, true, Ink::Light)?;
+    for (index, item) in shelf.items.iter().enumerate() {
+        let x = inset + (index % COLUMNS) as f32 * tile_width;
+        let y = body_top + (index / COLUMNS) as f32 * px(TILE_HEIGHT);
+        let thumb_x = x + (tile_width - thumb) / 2.0;
+        let thumb_y = y + px(6.0);
+        match item.thumbnail.as_ref() {
+            Some(image) => {
+                let brush = gfx.icon_brush(&image.0, thumb as u32)?;
+                let visual = add_visual(c, layers, &brush.cast()?, thumb_x, thumb_y, thumb, thumb)?;
+                if item.copying {
+                    visual.SetOpacity(0.5)?;
+                }
+            }
+            None => add_rounded_box(
+                c,
+                layers,
+                thumb_x,
+                thumb_y,
+                thumb,
+                thumb,
+                px(8.0),
+                geometry.control_fill(),
+                Some(geometry.border()),
+            )?,
+        }
+        let caption = if item.copying {
+            text.shelf_copying
+        } else {
+            &item.name
+        };
+        let name = gfx.text_brush_fitted(caption, scale, 11.0, false, ink, tile_width - px(8.0))?;
+        let label = add_visual(
+            c,
+            layers,
+            &name.brush.cast()?,
+            x + (tile_width - name.width) / 2.0,
+            thumb_y + thumb + px(6.0),
+            name.width,
+            name.height,
+        )?;
+        if item.copying {
+            label.SetOpacity(0.6)?;
+        }
+        // The remove button on the thumbnail's corner, found before the
+        // tile under it.
+        let (close_x, close_y) = (thumb_x + thumb - close + px(6.0), thumb_y - px(6.0));
+        add_rounded_box(
+            c,
+            layers,
+            close_x,
+            close_y,
+            close,
+            close,
+            close / 2.0,
+            rgba(60, 64, 72, 235),
+            Some(rgba(255, 255, 255, 60)),
+        )?;
+        add_visual(
+            c,
+            layers,
+            &cross.brush.cast()?,
+            close_x + (close - cross.width) / 2.0,
+            close_y + (close - cross.height) / 2.0,
+            cross.width,
+            cross.height,
+        )?;
+        hits.push(geometry.hit(
+            close_x - px(2.0),
+            close_y - px(2.0),
+            close + px(4.0),
+            close + px(4.0),
+            IslandAction::ShelfRemove(item.id),
+        ));
+        hits.push(geometry.hit(
+            x,
+            y,
+            tile_width,
+            px(TILE_HEIGHT),
+            IslandAction::ShelfItem(item.id),
+        ));
+    }
+
+    if let Some(skipped) = shelf.skipped {
+        let message = match skipped {
+            Skipped::TooLarge => text.shelf_too_large,
+            Skipped::Full => text.shelf_full,
+            Skipped::Folder => text.shelf_folder,
+            Skipped::Failed => text.shelf_failed,
+        };
+        let rows = shelf.items.len().div_ceil(COLUMNS) as f32;
+        let body = if shelf.items.is_empty() {
+            px(EMPTY_ZONE)
+        } else {
+            rows * px(TILE_HEIGHT)
+        };
+        let note = gfx.text_brush_fitted(
+            message,
+            scale,
+            11.0,
+            false,
+            ink,
+            geometry.width - 2.0 * inset,
+        )?;
+        add_visual(
+            c,
+            layers,
+            &note.brush.cast()?,
+            inset + px(4.0),
+            body_top + body + (px(NOTE) - note.height) / 2.0,
+            note.width,
+            note.height,
+        )?
+        .SetOpacity(0.7)?;
+    }
+    Ok(())
 }
 
 impl MenuBar {
@@ -228,7 +454,14 @@ impl MenuBar {
             height,
             px(PANEL_RADIUS),
         )?;
-        self.draw_shelf_content(gfx, &content, geometry, look)?;
+        draw_shelf_content(
+            gfx,
+            &content,
+            geometry,
+            &look.shelf,
+            look.shelf_dropping,
+            &mut self.island_hits,
+        )?;
         layers.InsertAtTop(&panel_group)?;
         let previous = self.look.as_ref().and_then(|previous| previous.panel);
         if previous != look.panel && system::animations_enabled() {
@@ -243,240 +476,6 @@ impl MenuBar {
             );
         }
         self.panel_visual = Some(panel_group);
-        Ok(())
-    }
-
-    fn draw_shelf_content(
-        &mut self,
-        gfx: &Gfx,
-        layers: &VisualCollection,
-        geometry: IslandGeometry,
-        look: &Look,
-    ) -> Result<()> {
-        let px = |v| geometry.px(v);
-        let c = &gfx.compositor;
-        let ink = geometry.ink();
-        let scale = geometry.scale;
-        let text = strings::text();
-        let shelf = &look.shelf;
-        let inset = px(INSET);
-        let header = px(HEADER);
-
-        // The title, or what a drop does while files are dragged over it.
-        let title = if look.shelf_dropping && !shelf.items.is_empty() {
-            text.shelf_drop
-        } else {
-            text.shelf_title
-        };
-        let mut title_room = geometry.width - 2.0 * inset - px(4.0);
-        if !shelf.items.is_empty() {
-            let label = gfx.text_brush_sized(text.shelf_clear, scale, 11.5, true, ink)?;
-            let (width, height) = (label.width + px(20.0), px(24.0));
-            let (x, y) = (geometry.width - inset - width, (header - height) / 2.0);
-            add_rounded_box(
-                c,
-                layers,
-                x,
-                y,
-                width,
-                height,
-                height / 2.0,
-                geometry.control_fill(),
-                None,
-            )?;
-            add_visual(
-                c,
-                layers,
-                &label.brush.cast()?,
-                x + px(10.0),
-                y + (height - label.height) / 2.0,
-                label.width,
-                label.height,
-            )?;
-            self.island_hits
-                .push(geometry.hit(x, y, width, height, IslandAction::ShelfClear));
-            title_room = x - inset - px(14.0);
-        }
-        let title =
-            gfx.text_brush_fitted(title, scale, 13.0, true, ink, title_room.max(px(1.0)))?;
-        add_visual(
-            c,
-            layers,
-            &title.brush.cast()?,
-            inset + px(4.0),
-            (header - title.height) / 2.0,
-            title.width,
-            title.height,
-        )?;
-
-        let body_top = header;
-        if shelf.items.is_empty() {
-            // Where to drop: the zone and the limits.
-            let zone = (geometry.width - 2.0 * inset, px(EMPTY_ZONE) - px(8.0));
-            add_rounded_box(
-                c,
-                layers,
-                inset,
-                body_top,
-                zone.0,
-                zone.1,
-                px(12.0),
-                geometry.control_fill(),
-                Some(geometry.border()),
-            )?;
-            let drop =
-                gfx.text_brush_fitted(text.shelf_drop, scale, 12.5, true, ink, zone.0 - px(16.0))?;
-            let limit = gfx.text_brush_fitted(
-                text.shelf_limit,
-                scale,
-                11.0,
-                false,
-                ink,
-                zone.0 - px(16.0),
-            )?;
-            let lines = drop.height + px(4.0) + limit.height;
-            let top = body_top + (zone.1 - lines) / 2.0;
-            add_visual(
-                c,
-                layers,
-                &drop.brush.cast()?,
-                inset + (zone.0 - drop.width) / 2.0,
-                top,
-                drop.width,
-                drop.height,
-            )?;
-            add_visual(
-                c,
-                layers,
-                &limit.brush.cast()?,
-                inset + (zone.0 - limit.width) / 2.0,
-                top + drop.height + px(4.0),
-                limit.width,
-                limit.height,
-            )?
-            .SetOpacity(0.6)?;
-        }
-
-        let tile_width = ((geometry.width - 2.0 * inset) / COLUMNS as f32).floor();
-        let thumb = px(THUMB);
-        let close = px(18.0);
-        let cross = gfx.text_brush_sized("×", scale, 12.0, true, Ink::Light)?;
-        for (index, item) in shelf.items.iter().enumerate() {
-            let x = inset + (index % COLUMNS) as f32 * tile_width;
-            let y = body_top + (index / COLUMNS) as f32 * px(TILE_HEIGHT);
-            let thumb_x = x + (tile_width - thumb) / 2.0;
-            let thumb_y = y + px(6.0);
-            match item.thumbnail.as_ref() {
-                Some(image) => {
-                    let brush = gfx.icon_brush(&image.0, thumb as u32)?;
-                    let visual =
-                        add_visual(c, layers, &brush.cast()?, thumb_x, thumb_y, thumb, thumb)?;
-                    if item.copying {
-                        visual.SetOpacity(0.5)?;
-                    }
-                }
-                None => add_rounded_box(
-                    c,
-                    layers,
-                    thumb_x,
-                    thumb_y,
-                    thumb,
-                    thumb,
-                    px(8.0),
-                    geometry.control_fill(),
-                    Some(geometry.border()),
-                )?,
-            }
-            let caption = if item.copying {
-                text.shelf_copying
-            } else {
-                &item.name
-            };
-            let name =
-                gfx.text_brush_fitted(caption, scale, 11.0, false, ink, tile_width - px(8.0))?;
-            let label = add_visual(
-                c,
-                layers,
-                &name.brush.cast()?,
-                x + (tile_width - name.width) / 2.0,
-                thumb_y + thumb + px(6.0),
-                name.width,
-                name.height,
-            )?;
-            if item.copying {
-                label.SetOpacity(0.6)?;
-            }
-            // The remove button on the thumbnail's corner, found before the
-            // tile under it.
-            let (close_x, close_y) = (thumb_x + thumb - close + px(6.0), thumb_y - px(6.0));
-            add_rounded_box(
-                c,
-                layers,
-                close_x,
-                close_y,
-                close,
-                close,
-                close / 2.0,
-                rgba(60, 64, 72, 235),
-                Some(rgba(255, 255, 255, 60)),
-            )?;
-            add_visual(
-                c,
-                layers,
-                &cross.brush.cast()?,
-                close_x + (close - cross.width) / 2.0,
-                close_y + (close - cross.height) / 2.0,
-                cross.width,
-                cross.height,
-            )?;
-            self.island_hits.push(geometry.hit(
-                close_x - px(2.0),
-                close_y - px(2.0),
-                close + px(4.0),
-                close + px(4.0),
-                IslandAction::ShelfRemove(item.id),
-            ));
-            self.island_hits.push(geometry.hit(
-                x,
-                y,
-                tile_width,
-                px(TILE_HEIGHT),
-                IslandAction::ShelfItem(item.id),
-            ));
-        }
-
-        if let Some(skipped) = shelf.skipped {
-            let message = match skipped {
-                Skipped::TooLarge => text.shelf_too_large,
-                Skipped::Full => text.shelf_full,
-                Skipped::Folder => text.shelf_folder,
-                Skipped::Failed => text.shelf_failed,
-            };
-            let rows = shelf.items.len().div_ceil(COLUMNS) as f32;
-            let body = if shelf.items.is_empty() {
-                px(EMPTY_ZONE)
-            } else {
-                rows * px(TILE_HEIGHT)
-            };
-            let note = gfx.text_brush_fitted(
-                message,
-                scale,
-                11.0,
-                false,
-                ink,
-                geometry.width - 2.0 * inset,
-            )?;
-            add_visual(
-                c,
-                layers,
-                &note.brush.cast()?,
-                inset + px(4.0),
-                body_top + body + (px(NOTE) - note.height) / 2.0,
-                note.width,
-                note.height,
-            )?
-            .SetOpacity(0.7)?;
-        }
         Ok(())
     }
 
@@ -526,7 +525,7 @@ impl MenuBar {
     }
 
     fn shelf_drag_over(&mut self, gfx: &Gfx, point: POINT) -> Result<bool> {
-        if !self.shelf_accepts || self.holds_notice() {
+        if !self.shelf_accepts {
             return Ok(false);
         }
         let inside = self.drop_zone_holds(point);
@@ -557,6 +556,7 @@ impl MenuBar {
     fn open_drop_zone(&mut self, gfx: &Gfx) -> Result<()> {
         self.cancel_island_hover();
         self.cancel_panel_close();
+        self.yield_notice();
         self.shelf_dropping = true;
         self.panel = Some(Island::Shelf);
         if self.auto_hide && !self.revealed {
@@ -620,11 +620,12 @@ impl MenuBar {
     }
 }
 
-/// The drop target of a bar's window (one per display). It only adapts the
-/// COM interface; `MenuBar::shelf_drag` decides.
+/// The drop target of a bar's window (one per display) or of the Dock's card.
+/// It only adapts the COM interface; `app::shelf_drag` finds who decides.
 #[implement(IDropTarget)]
 pub(super) struct ShelfDropTarget {
     pub(super) window: isize,
+    image: crate::drop::DragImage,
 }
 
 /// Copy, if the drag allows it and the bar takes it.
@@ -661,9 +662,9 @@ impl IDropTarget_Impl for ShelfDropTarget_Impl {
             .ok()
             .map(crate::drop::dropped_files)
             .unwrap_or_default();
-        let kept =
-            crate::app::menu_bar_shelf_drag(self.window, ShelfDrag::Enter(files, screen(point)));
+        let kept = crate::app::shelf_drag(self.window, ShelfDrag::Enter(files, screen(point)));
         answer(effect, kept);
+        self.image.enter(&data, point, effect);
         Ok(())
     }
 
@@ -675,13 +676,15 @@ impl IDropTarget_Impl for ShelfDropTarget_Impl {
     ) -> windows::core::Result<()> {
         answer(
             effect,
-            crate::app::menu_bar_shelf_drag(self.window, ShelfDrag::Over(screen(point))),
+            crate::app::shelf_drag(self.window, ShelfDrag::Over(screen(point))),
         );
+        self.image.over(point, effect);
         Ok(())
     }
 
     fn DragLeave(&self) -> windows::core::Result<()> {
-        crate::app::menu_bar_shelf_drag(self.window, ShelfDrag::Leave);
+        self.image.leave();
+        crate::app::shelf_drag(self.window, ShelfDrag::Leave);
         Ok(())
     }
 
@@ -697,21 +700,23 @@ impl IDropTarget_Impl for ShelfDropTarget_Impl {
             .map(crate::drop::dropped_files)
             .unwrap_or_default();
         // The last position decides, as a drag can end without moving again.
-        crate::app::menu_bar_shelf_drag(self.window, ShelfDrag::Over(screen(point)));
+        crate::app::shelf_drag(self.window, ShelfDrag::Over(screen(point)));
         answer(
             effect,
-            crate::app::menu_bar_shelf_drag(self.window, ShelfDrag::Drop(files)),
+            crate::app::shelf_drag(self.window, ShelfDrag::Drop(files)),
         );
+        self.image.dropped(&data, point, effect);
         Ok(())
     }
 }
 
-/// Registers the shelf's drop target on a bar's window.
-pub(super) fn register_drop_target(
+/// Registers the shelf's drop target on a bar's window, or on the Dock's card.
+pub(crate) fn register_drop_target(
     window: windows::Win32::Foundation::HWND,
 ) -> Option<IDropTarget> {
     let target: IDropTarget = ShelfDropTarget {
         window: window.0 as isize,
+        image: crate::drop::DragImage::new(window),
     }
     .into();
     // SAFETY: OLE is initialized on this UI thread, which owns `window`.
@@ -724,7 +729,7 @@ pub(super) fn register_drop_target(
 }
 
 /// Takes the drop target off a bar's window before it is destroyed.
-pub(super) fn revoke_drop_target(window: windows::Win32::Foundation::HWND) {
+pub(crate) fn revoke_drop_target(window: windows::Win32::Foundation::HWND) {
     // SAFETY: The target was registered on this window in this thread.
     unsafe {
         let _ = windows::Win32::System::Ole::RevokeDragDrop(window);

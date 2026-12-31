@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
-use muelle_shell::{session, start_pins};
+use muelle_shell::{dock_link, pins, session, start_pins};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::Security::Authentication::Identity::{GetUserNameExW, NameDisplay};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
@@ -20,7 +20,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{BOOL, PWSTR};
 
 use super::{Action, App};
-use crate::launchpad::{self, Choice, Popup, Slot};
+use crate::categories::{self, Category};
+use crate::launchpad::{self, Choice, POWER_WIDTH, Popup, Shift, Slot, USER_MENU_WIDTH};
+use crate::render::BAR_HEIGHT;
 use crate::search::{Entry, Kind};
 use crate::state::{Held, Launch};
 use crate::{dates, shell, uninstall};
@@ -40,8 +42,11 @@ const USUAL: [&str; 10] = [
     "Microsoft.Paint_8wekyb3d8bbwe!App",
 ];
 
-/// Recent files the launcher recommends, as Start does.
+/// What the launcher recommends, as Start does: new apps, then recent files.
 const RECOMMENDED: usize = 6;
+const NEW_APPS: usize = 2;
+/// The icons a category's card can show.
+const ON_CARD: usize = 7;
 
 /// What Start shows, read again each time the launcher opens.
 #[derive(Default)]
@@ -50,6 +55,9 @@ pub(super) struct StartView {
     /// where Windows gives no list.
     pins: Option<Vec<String>>,
     recent: Vec<Entry>,
+    /// The names of the apps installed lately, newest first.
+    added: Vec<String>,
+    by_category: bool,
 }
 
 /// Reads what Start shows on a thread of its own, as asked, and tells
@@ -68,6 +76,8 @@ pub(super) fn spawn_start_reader(window: HWND, message: u32) -> (Sender<()>, Rec
             let view = StartView {
                 pins: start_pins::pinned(),
                 recent: launchpad::recent_files(RECOMMENDED),
+                added: launchpad::added_lately(),
+                by_category: categories::chosen_in_start(),
             };
             if outgoing.send(view).is_err() {
                 break;
@@ -217,8 +227,11 @@ impl App {
             width,
             height,
             pinned: Vec::new(),
-            recommended: self.recommended(),
+            recommended: Vec::new(),
             apps: Vec::new(),
+            groups: Vec::new(),
+            inside: None,
+            searching: false,
             page: 0,
             selected: None,
             popup: None,
@@ -235,15 +248,35 @@ impl App {
         let _ = self.start_requests.send(());
     }
 
-    fn recommended(&self) -> Vec<(Entry, String)> {
-        self.start
-            .recent
-            .iter()
-            .map(|file| {
-                let when = dates::when(&file.target, self.strings).unwrap_or_default();
-                (file.clone(), when)
-            })
-            .collect()
+    /// The new apps among `apps`, then the files opened lately.
+    fn recommended(&self, apps: &[Entry]) -> Vec<(Entry, String)> {
+        let new = self.start.added.iter().filter_map(|name| {
+            apps.iter()
+                .find(|app| app.name == *name && app.target != launchpad::OURSELVES)
+                .map(|app| (app.clone(), self.strings.recently_added.to_string()))
+        });
+        let files = self.start.recent.iter().map(|file| {
+            let when = file
+                .modified
+                .and_then(|time| dates::ago(time, self.strings));
+            (file.clone(), when.unwrap_or_default())
+        });
+        new.take(NEW_APPS).chain(files).take(RECOMMENDED).collect()
+    }
+
+    /// `apps` by category, or nothing where they are shown one by one.
+    fn groups(&self, apps: &[Entry]) -> Vec<(Category, Vec<usize>)> {
+        let Some(known) = self.categories.as_ref().filter(|_| self.start.by_category) else {
+            return Vec::new();
+        };
+        let learn = self.config.learn;
+        categories::group(apps, known, |target| {
+            if learn {
+                self.history.frequency_boost(target)
+            } else {
+                0
+            }
+        })
     }
 
     /// What Start shows has been read: the launcher shows it if open.
@@ -254,11 +287,9 @@ impl App {
         self.start = view;
         // Start's pins and recent files are part of the first page.
         self.preload_icons();
-        let recommended = self.recommended();
-        let Some(launch) = &mut self.launch else {
+        if self.launch.is_none() {
             return Action::None;
-        };
-        launch.recommended = recommended;
+        }
         self.list_apps();
         Action::Redraw
     }
@@ -297,11 +328,22 @@ impl App {
         let mut apps = launchpad::all_apps(&self.apps);
         apps.retain(|app| !self.hidden.contains(&app.target));
         let pinned = self.pinned_entries(&apps);
-        self.start
-            .recent
+        let recommended = self.recommended(&apps);
+        let groups = self.groups(&apps);
+        let listed: Vec<&Entry> = if groups.is_empty() {
+            apps.iter().take(FIRST_PAGE).collect()
+        } else {
+            groups
+                .iter()
+                .flat_map(|(_, places)| places.iter().take(ON_CARD))
+                .map(|&place| &apps[place])
+                .collect()
+        };
+        recommended
             .iter()
+            .map(|(entry, _)| entry)
             .chain(&pinned)
-            .chain(apps.iter().take(FIRST_PAGE))
+            .chain(listed)
             .map(|entry| launchpad::large(&entry.target))
             .collect()
     }
@@ -329,13 +371,27 @@ impl App {
             let hidden = &self.hidden;
             launch.apps.retain(|app| !hidden.contains(&app.target));
         }
-        let Some(pinned) = self.launch.as_ref().map(|l| self.pinned_entries(&l.apps)) else {
+        let Some((pinned, recommended, groups)) = self.launch.as_ref().map(|l| {
+            (
+                self.pinned_entries(&l.apps),
+                self.recommended(&l.apps),
+                self.groups(&l.apps),
+            )
+        }) else {
             return;
         };
         let Some(launch) = &mut self.launch else {
             return;
         };
         launch.pinned = pinned;
+        launch.recommended = recommended;
+        launch.groups = groups;
+        // The category being looked into may have emptied.
+        if let Some((category, _)) = launch.inside
+            && !launch.groups.iter().any(|(known, _)| *known == category)
+        {
+            launch.look_out();
+        }
         // The few recommended files first, so they are not kept waiting.
         let wanted: Vec<String> = launch
             .recommended
@@ -403,7 +459,11 @@ impl App {
                 launch.turn(if key == VK_NEXT { 1 } else { -1 });
                 return Some(Action::Redraw);
             }
-            VK_ESCAPE => return Some(Action::Hide),
+            VK_ESCAPE => {
+                // One step back at a time.
+                let back = std::mem::take(&mut launch.searching) || launch.look_out();
+                return Some(if back { Action::Redraw } else { Action::Hide });
+            }
             VK_RETURN => {
                 let slot = launch.selected;
                 return Some(slot.map_or(Action::None, |slot| self.open_slot(slot)));
@@ -415,18 +475,31 @@ impl App {
     }
 
     fn open_slot(&mut self, slot: Slot) -> Action {
-        let Some(target) = self
+        if let Some(launch) = &mut self.launch {
+            match slot {
+                Slot::More(group) | Slot::Card(group) => {
+                    launch.look_into(group);
+                    return Action::Redraw;
+                }
+                Slot::Back => {
+                    launch.look_out();
+                    return Action::Redraw;
+                }
+                _ => {}
+            }
+        }
+        let Some((kind, target)) = self
             .launch
             .as_ref()
             .and_then(|launch| launch.entry(slot))
-            .map(|entry| entry.target.clone())
+            .map(|entry| (entry.kind, entry.target.clone()))
         else {
             return Action::None;
         };
         if self.config.learn {
             self.record("", &target);
         }
-        if matches!(slot, Slot::Pinned(_) | Slot::App(_)) && !crate::input::key_down(VK_SHIFT) {
+        if kind == Kind::App && !crate::input::key_down(VK_SHIFT) {
             Action::OpenApp(target)
         } else {
             Action::Open(target)
@@ -445,10 +518,10 @@ impl App {
             popup.hovered = hovered;
             return Action::Redraw;
         }
-        let over = launch
-            .screen()
-            .at(x, y)
-            .filter(|&slot| launch.entry(slot).is_some());
+        let over = launch.screen().at(x, y).filter(|&slot| {
+            matches!(slot, Slot::More(_) | Slot::Card(_) | Slot::Back)
+                || launch.entry(slot).is_some()
+        });
         if over == launch.selected {
             return Action::None;
         }
@@ -460,36 +533,57 @@ impl App {
         if let Some(action) = self.popup_clicked(x, y) {
             return action;
         }
+        let bar = self.look.width;
         let Some(launch) = &mut self.launch else {
             return Action::None;
         };
+        let (left, top) = launch.panel_origin(bar);
+        let in_bar = (left..left + bar).contains(&x) && (top..top + BAR_HEIGHT).contains(&y);
         match launch.screen().at(x, y) {
-            Some(Slot::Search) => Action::None,
+            // The search bar takes the field's place, over the same grid.
+            _ if launch.searching && in_bar => Action::None,
+            Some(Slot::Search) => {
+                launch.searching = true;
+                launch.selected = None;
+                self.caret_visible = true;
+                Action::Redraw
+            }
+            Some(Slot::More(group) | Slot::Card(group)) => {
+                launch.look_into(group);
+                Action::Redraw
+            }
+            Some(Slot::Back) => {
+                launch.look_out();
+                Action::Redraw
+            }
             Some(Slot::Page(page)) => {
                 launch.page = page;
                 launch.selected = None;
                 Action::Redraw
             }
-            Some(Slot::User) => Action::Open("ms-settings:yourinfo".into()),
+            Some(Slot::User) => self.item_menu(x, y),
             Some(Slot::Power) => {
                 launch.confirming = None;
                 launch.hold = None;
-                launch.popup = Some(Popup {
-                    items: vec![
-                        Choice::Lock,
-                        Choice::Sleep,
-                        Choice::SignOut,
-                        Choice::Restart,
-                        Choice::ShutDown,
-                    ],
-                    at: (x, y - 8.0),
-                    hovered: None,
-                });
+                // Start's, in its order; signing out is in the user's menu.
+                let mut items = vec![Choice::Lock, Choice::Sleep];
+                if session::offers_hibernate() {
+                    items.push(Choice::Hibernate);
+                }
+                items.extend([Choice::ShutDown, Choice::Restart]);
+                launch.popup = launch
+                    .screen()
+                    .area(Slot::Power)
+                    .map(|button| Popup::above(items, button, POWER_WIDTH, true));
                 Action::Redraw
             }
             Some(slot) => self.open_slot(slot),
-            // As in Launchpad, a click on the background closes it.
-            None => Action::Hide,
+            // As in Launchpad, a click on the background closes it, one step
+            // at a time.
+            None => {
+                let back = std::mem::take(&mut launch.searching) || launch.look_out();
+                if back { Action::Redraw } else { Action::Hide }
+            }
         }
     }
 
@@ -536,10 +630,12 @@ impl App {
         launch.hold = on_app
             .filter(|_| found.is_some() && self.field.is_empty())
             .map(|slot| (slot, Held::Open));
-        launch.popup = found.map(|items| Popup {
-            items,
-            at: (x, y),
-            hovered: None,
+        let user = launch.screen().area(Slot::User);
+        launch.popup = found.map(|items| match user {
+            Some(button) if self.field.is_empty() && button.contains(x, y) => {
+                Popup::above(items, button, USER_MENU_WIDTH, false)
+            }
+            _ => Popup::new(items, (x, y)),
         });
         Action::Redraw
     }
@@ -557,11 +653,20 @@ impl App {
         let entry = launch.entry(slot)?;
         // A recommended entry is Windows' shortcut to a file; the options are
         // for the file itself.
-        if matches!(slot, Slot::Recommended(_)) {
+        if entry.kind == Kind::File {
             let file = shell::file_behind(&entry.target);
             return Some(self.choices(file.as_deref().unwrap_or(&entry.target), "", false));
         }
-        Some(self.choices(&entry.target, &entry.name, true))
+        let mut items = self.choices(&entry.target, &entry.name, true);
+        if let Slot::Pinned(place) = slot {
+            // Only among those that fit on the page.
+            let shown = (launch.screen().cells.iter())
+                .filter(|(slot, _)| matches!(slot, Slot::Pinned(_)))
+                .count();
+            let shifts = Shift::from(place, shown).into_iter();
+            items.splice(..0, shifts.map(|to| Choice::Move(entry.target.clone(), to)));
+        }
+        Some(items)
     }
 
     fn result_item(&mut self, x: f32, y: f32) -> Option<Vec<Choice>> {
@@ -582,10 +687,10 @@ impl App {
         }
     }
 
-    /// What can be done with `target`.
+    /// What can be done with `target`, in the order of Start's own menu.
     fn choices(&self, target: &str, name: &str, app: bool) -> Vec<Choice> {
-        let mut items = vec![Choice::Open(target.to_string())];
         if !app {
+            let mut items = vec![Choice::Open(target.to_string())];
             if launchpad::is_runnable(target) {
                 items.push(Choice::RunAsAdmin(target.to_string()));
             }
@@ -593,21 +698,27 @@ impl App {
             items.push(Choice::CopyPath(target.to_string()));
             return items;
         }
+        let pinned = self
+            .launch
+            .as_ref()
+            .is_some_and(|launch| launch.pinned.iter().any(|e| e.target == target));
+        let mut items = vec![if pinned {
+            Choice::Unpin(target.to_string())
+        } else {
+            Choice::Pin(target.to_string())
+        }];
         if let Some(path) = shell::file_behind(target) {
             if launchpad::is_runnable(&path) {
                 items.push(Choice::RunAsAdmin(path.clone()));
             }
             items.push(Choice::Reveal(path));
         }
-        let pinned = self
-            .launch
-            .as_ref()
-            .is_some_and(|launch| launch.pinned.iter().any(|e| e.target == target));
-        items.push(if pinned {
-            Choice::Unpin(target.to_string())
-        } else {
-            Choice::Pin(target.to_string())
-        });
+        items.extend(pins::listed_app_id(target).map(|id| {
+            match pins::pin_of(&self.dock_pins, &id) {
+                Some(pin) => Choice::UnpinFromDock(pin.clone()),
+                None => Choice::PinToDock(id),
+            }
+        }));
         items.push(if self.hidden.contains(target) {
             Choice::Unhide(target.to_string())
         } else {
@@ -635,6 +746,7 @@ impl App {
         let power: fn() -> windows::core::Result<()> = match choice {
             Choice::Lock => session::lock,
             Choice::Sleep => session::sleep,
+            Choice::Hibernate => session::hibernate,
             Choice::SignOut => session::sign_out,
             Choice::Restart => session::restart,
             Choice::ShutDown => session::shut_down,
@@ -645,6 +757,27 @@ impl App {
                     launch.selected = None;
                 }
                 self.list_apps();
+                return Action::Redraw;
+            }
+            Choice::Move(target, to) => {
+                if let Some(launch) = &mut self.launch {
+                    self.pins.shift(&launch.pinned, &target, to);
+                    launch.selected = None;
+                    launch.hold = None;
+                }
+                self.list_apps();
+                return Action::Redraw;
+            }
+            Choice::PinToDock(id) => {
+                if dock_link::set_pinned(&id, true) {
+                    self.dock_pins.push(id);
+                }
+                return Action::Redraw;
+            }
+            Choice::UnpinFromDock(id) => {
+                if dock_link::set_pinned(&id, false) {
+                    self.dock_pins.retain(|pin| *pin != id);
+                }
                 return Action::Redraw;
             }
             Choice::Open(target) => {

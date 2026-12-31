@@ -1,8 +1,7 @@
 const REPOSITORY = "crafter-station/Muelle";
 const PAGE_SIZE = 100;
 const MAX_PAGES = 100;
-const CACHE_CONTROL =
-  "public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400";
+const CACHE_CONTROL = "public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400";
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
 };
@@ -94,17 +93,14 @@ export default {
       });
     } catch (error) {
       console.error("Could not retrieve Muelle installer download count", error);
-      return new Response(
-        JSON.stringify({ error: "Download count temporarily unavailable" }),
-        {
-          status: 502,
-          headers: {
-            "Cache-Control": "no-store",
-            "Content-Type": "application/json; charset=utf-8",
-            ...CORS_HEADERS,
-          },
+      return new Response(JSON.stringify({ error: "Download count temporarily unavailable" }), {
+        status: 502,
+        headers: {
+          "Cache-Control": "no-store",
+          "Content-Type": "application/json; charset=utf-8",
+          ...CORS_HEADERS,
         },
-      );
+      });
     }
   },
 };

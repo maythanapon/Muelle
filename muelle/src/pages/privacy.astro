@@ -6,14 +6,14 @@ import { site } from "@/data/site";
 
 <PolicyPage
   title="Privacy policy"
-  description="Muelle's optional update, AI usage, weather and wallpaper connections, the data they send, and how to control them."
-  updated="December 1, 2026"
+  description="Muelle's optional update, AI usage, weather, wallpaper and mascot connections, the data they send, and how to control them."
+  updated="December 30, 2026"
 >
   <p>
     Muelle has no user accounts, analytics or telemetry service. Network requests go directly from your computer
     to the services described below. Those services can see your IP address and normal HTTP request metadata.
     Weather requests also include an approximate location; AI usage requests include the authentication needed
-    by the corresponding provider. These requests are not sent to a Muelle-operated collection server.
+    by the corresponding provider. These requests are not sent to a Muelle-operated server, except the mascot gallery's (section 5), which you use only by choice.
   </p>
 
   <h2>1. Update check</h2>
@@ -108,6 +108,29 @@ import { site } from "@/data/site";
     This option is off by default and continues when Muelle is closed. Turning it off keeps the current background.
   </p>
 
+  <h2>5. Your own mascot and its gallery</h2>
+  <p>
+    Creating a mascot sends the sentence you write, and Muelle's drawing instructions, to Anthropic or OpenAI through the
+    Claude Code or Codex already on your computer, under your own account. Muelle does not receive it.
+    If you write a link, Muelle asks that site for its logo, to show it to that AI.
+  </p>
+  <p>
+    Nothing reaches the <a href="/mascots">mascot gallery</a> until you press <b>Publish</b>. Then Muelle sends the drawing and
+    its name. We look at it and, once approved, it is public and anyone can use it. The form on this site sends the same, and an
+    author name only if you write one. There are no accounts: no user name or email
+    is sent. The site's server, on Vercel, turns your IP address into a keyed code that changes every day, only to limit
+    how many mascots are published, and stores that code, not the address. Reporting a mascot, liking it or pressing <b>Use in Muelle</b> on this site
+    stores similar codes, different for each mascot, so that nobody counts twice. For likes and uses, one of them also takes in a random
+    number that your browser makes and keeps, so that two devices on the same connection count as two; the number itself is not stored on the server. The words of a postcard travel only in its link: they
+    do not reach the server. The gallery's data is kept in{" "}
+    <a href="https://neon.com/privacy-policy" target="_blank" rel="noopener noreferrer">Neon</a>.
+  </p>
+  <p>
+    To delete a mascot you sent: in Muelle, Settings → Dock → Character → <b>Your own</b> → <b>Remove</b>; from this site,
+    <b>Withdraw</b> under “Your submissions”. The key that allows it is only on your computer (on this site, in your browser's local
+    storage); if you lost it, open an issue. A mascot we turn down is not public, but its drawing is kept so that it is not sent again. Using a mascot from the gallery downloads its drawing from this site.
+  </p>
+
   <h2>During installation</h2>
   <p>
     The interactive installer shows a summary of these connections and a link to this policy. On a fresh installation,
@@ -120,6 +143,7 @@ import { site } from "@/data/site";
   <h2>What stays on your computer</h2>
   <ul>
     <li><code>%APPDATA%\Muelle\config.json</code>: your settings and the apps you pinned.</li>
+    <li><code>%APPDATA%\Muelle\published-mascots.json</code>: the mascots you published and the keys to remove them.</li>
     <li><code>%LOCALAPPDATA%\Muelle</code>: caches such as app icons, weather and downloaded wallpapers.</li>
     <li><code>%LOCALAPPDATA%\Muelle Wallpapers</code>: verified images chosen for Windows' slideshow. These remain after uninstalling so your background keeps working.</li>
   </ul>
@@ -130,10 +154,15 @@ import { site } from "@/data/site";
 
   <h2>This website</h2>
   <p>
-    The site is hosted on Vercel and uses no cookies, analytics or trackers. Vercel may keep standard server logs (such
+    The site is hosted on Vercel and uses no cookies or advertising trackers. Vercel may keep standard server logs (such
     as IP addresses) under the{" "}
     <a href="https://vercel.com/legal/privacy-policy" target="_blank" rel="noopener noreferrer">Vercel privacy policy</a>.
     Downloads come from <a href={site.releases} target="_blank" rel="noopener noreferrer">GitHub Releases</a>.
+  </p>
+  <p>
+    The card about upcoming Crafter Station launches comes from <code>launchcard.crafter.run</code>, which sees your IP
+    address like any website and counts clicks and a sample of the times the card is seen, without cookies. If you close
+    it, your browser remembers that until you close the tab.
   </p>
 
   <h2>Questions</h2>

@@ -67,6 +67,9 @@ export const faceRuns = Object.fromEntries(
 export const emoteSprites = Object.fromEntries(
   Object.entries(crabEmotes).map(([name, rows]) => {
     const grid = name === "sleep" ? outlined(rows) : rows;
-    return [name, { width: Math.max(...grid.map((r) => r.length)), height: grid.length, runs: runs(grid) }];
+    return [
+      name,
+      { width: Math.max(...grid.map((r) => r.length)), height: grid.length, runs: runs(grid) },
+    ];
   }),
 ) as Record<CrabEmote, { width: number; height: number; runs: CellRun[] }>;

@@ -290,6 +290,36 @@ fn run_fixture(with_guid: bool) -> anyhow::Result<()> {
         pump_until(|| { watch.snapshot().icons().iter().any(|i| i.id == id) }),
         "fixture not visible in live tray snapshot"
     );
+    // Windows need not save these pictures: they come from the app itself.
+    let middle = || {
+        let snapshot = watch.snapshot();
+        let image = &snapshot.icons().iter().find(|i| i.id == id)?.image;
+        let at = 4 * (image.height / 2 * image.width + image.width / 2) as usize;
+        image.bgra.get(at..at + 4).map(<[u8]>::to_vec)
+    };
+    let standing =
+        || unsafe { FindWindowW(w!("Shell_TrayWnd"), None) }.ok() != Some(native_taskbar);
+    assert!(pump_until(standing), "the live feed did not start");
+    for color in [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]] {
+        let (and, pixels) = ([0u8; 32], color.repeat(16 * 16));
+        let sent = Instant::now();
+        // SAFETY: Both arrays fit the size, and the icon is destroyed once.
+        unsafe {
+            fixture.data.hIcon = CreateIcon(None, 16, 16, 1, 32, and.as_ptr(), pixels.as_ptr())?;
+            let given = Shell_NotifyIconW(NIM_MODIFY, &fixture.data).as_bool();
+            let _ = DestroyIcon(fixture.data.hIcon);
+            assert!(given, "Explorer did not take the new picture");
+        }
+        fixture.data.uFlags &= !NIF_ICON;
+        assert!(
+            pump_until(|| middle().as_deref() == Some(&color[..])),
+            "{color:?} was not seen: {:?}",
+            middle()
+        );
+        fixture.data.uFlags |= NIF_ICON;
+        println!("{color:?} in the bar's tray after {:?}", sent.elapsed());
+    }
+    fixture.data.uFlags &= !NIF_ICON;
     watch.invoke(id, false);
     assert!(
         pump_until(|| CLICKS.load(Ordering::Relaxed) & 1 != 0),
@@ -323,6 +353,11 @@ fn run_fixture(with_guid: bool) -> anyhow::Result<()> {
             !watch.snapshot().icons().iter().any(|i| i.id == id)
         }),
         "stale icon retained after NIM_DELETE"
+    );
+    drop(watch);
+    assert!(
+        pump_until(|| !standing()),
+        "the live feed did not step aside"
     );
     assert_eq!(
         unsafe { GetWindowLongPtrW(native_taskbar, GWL_STYLE) } & WS_VISIBLE.0 as isize,

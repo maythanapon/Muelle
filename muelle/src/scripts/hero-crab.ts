@@ -98,8 +98,10 @@ export function initHeroCrab(desk: HTMLElement) {
     let peak: { centre: number; size: number } | null = null;
     dock.querySelectorAll<HTMLElement>(".dock-item").forEach((item) => {
       const box = item.getBoundingClientRect();
-      if (box.right < r.left || box.left > r.right || item.offsetWidth <= REST_ICON * MAGNIFIED) return;
-      if (!peak || item.offsetWidth > peak.size) peak = { centre: box.left + box.width / 2, size: item.offsetWidth };
+      if (box.right < r.left || box.left > r.right || item.offsetWidth <= REST_ICON * MAGNIFIED)
+        return;
+      if (!peak || item.offsetWidth > peak.size)
+        peak = { centre: box.left + box.width / 2, size: item.offsetWidth };
     });
     return peak as { centre: number; size: number } | null;
   };
@@ -121,7 +123,8 @@ export function initHeroCrab(desk: HTMLElement) {
   };
 
   const startWatching = () => {
-    if (!watchTimer && spot === "dock" && !crab.reduced) watchTimer = window.setTimeout(watchDock, WATCH_MS);
+    if (!watchTimer && spot === "dock" && !crab.reduced)
+      watchTimer = window.setTimeout(watchDock, WATCH_MS);
   };
 
   /* ---- The Genie: down to the dock, back up to the window -------------- */
@@ -142,7 +145,8 @@ export function initHeroCrab(desk: HTMLElement) {
 
   window.addEventListener("muelle:genie", (event) => {
     if (!started) return;
-    const { flying, minimized } = (event as CustomEvent<{ flying: boolean; minimized: boolean }>).detail;
+    const { flying, minimized } = (event as CustomEvent<{ flying: boolean; minimized: boolean }>)
+      .detail;
     if (flying && spot === "window") void moveTo("dock");
     else if (!flying && !minimized && spot === "dock") void moveTo("window");
   });

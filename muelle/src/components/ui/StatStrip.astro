@@ -61,33 +61,44 @@ const decimalsOf = (value: string) => (value.split(".")[1] ?? "").length;
   const stripVideos = Array.from(
     document.querySelectorAll<HTMLVideoElement>("[data-stat-strip-video]"),
   );
+  const visibleStrips = new Set<HTMLVideoElement>();
 
-  const syncAllStrips = () => {
-    stripVideos.forEach((video) => {
-      if (reducedMotion.matches) {
-        video.pause();
-        return;
-      }
-      const strip = video.closest<HTMLElement>(".stat-strip");
-      if (!strip) return;
-      const rect = strip.getBoundingClientRect();
-      const visible = rect.bottom > 0 && rect.top < window.innerHeight;
-      if (visible) {
-        void video.play().catch((error: unknown) => {
-          if (!(error instanceof DOMException && error.name === "AbortError")) {
-            console.error("Could not play the stat strip background video.", error);
-          }
-        });
-      } else {
-        video.pause();
+  const syncVideo = (video: HTMLVideoElement) => {
+    if (reducedMotion.matches || !visibleStrips.has(video)) {
+      video.pause();
+      return;
+    }
+    void video.play().catch((error: unknown) => {
+      if (!(error instanceof DOMException && error.name === "AbortError")) {
+        console.error("Could not play the stat strip background video.", error);
       }
     });
   };
 
-  syncAllStrips();
-  window.addEventListener("scroll", syncAllStrips, { passive: true });
-  window.addEventListener("resize", syncAllStrips);
-  reducedMotion.addEventListener("change", syncAllStrips);
+  if ("IntersectionObserver" in window) {
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        const video = entry.target.querySelector<HTMLVideoElement>("[data-stat-strip-video]");
+        if (!video) return;
+        if (entry.isIntersecting) visibleStrips.add(video);
+        else visibleStrips.delete(video);
+        syncVideo(video);
+      });
+    });
+    stripVideos.forEach((video) => {
+      const strip = video.closest<HTMLElement>(".stat-strip");
+      if (strip) observer.observe(strip);
+    });
+  } else {
+    stripVideos.forEach((video) => {
+      visibleStrips.add(video);
+      syncVideo(video);
+    });
+  }
+
+  reducedMotion.addEventListener("change", () => {
+    stripVideos.forEach(syncVideo);
+  });
 </script>
 
 <style>
@@ -95,7 +106,9 @@ const decimalsOf = (value: string) => (value.split(".")[1] ?? "").length;
     position: relative;
     isolation: isolate;
     background: linear-gradient(145deg, #111214, #090a0c);
-    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.035);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.14),
+      0 22px 48px -18px rgb(0 0 0 / 0.65);
   }
 
   .stat-strip::after {

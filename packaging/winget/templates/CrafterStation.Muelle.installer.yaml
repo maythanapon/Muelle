@@ -16,7 +16,6 @@ InstallerSwitches:
 Dependencies:
   PackageDependencies:
     - PackageIdentifier: Microsoft.VCRedist.2015+.x64
-    - PackageIdentifier: Microsoft.EdgeWebView2Runtime
 UpgradeBehavior: install
 ProductCode: Muelle
 ReleaseDate: {{RELEASE_DATE}}

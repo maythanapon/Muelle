@@ -40,9 +40,14 @@ use super::{
     paint::{add_rounded_box, add_visual, retained_rounded_box, rgba},
     pressed_fill,
     usage_capsules::{draw_groups, draw_ring_usage, groups_width, resize_usage, usage_groups},
+    volume_mixer,
     window::{HitZones, set_hit_zones},
 };
 
+/// The widest a phrase of the user gets, and the least room worth showing it
+/// in, in DIPs.
+const QUOTE_WIDTH: f32 = 420.0;
+const QUOTE_LEAST: f32 = 90.0;
 /// How far the app's name rises above the middle of the bar, in DIPs: the
 /// letters sit about this low in their line box at the bar's 13 DIP size.
 const NAME_LIFT: f32 = 1.2;
@@ -347,7 +352,7 @@ impl MenuBar {
         if look.widgets.notifications {
             items.push((
                 gfx.notification_bell_brush(
-                    glyph::NOTIFICATIONS,
+                    glyph::bell(look.notifications_silenced),
                     size * 0.87,
                     ink,
                     look.unread_notifications,
@@ -500,6 +505,23 @@ impl MenuBar {
         if status.buttons.widgets {
             items.push((symbol(&[(glyph::WIDGETS, 1.0)])?, Action::Widgets));
         }
+        // The sky in color, then the degrees, as one control.
+        let mut weather_label = None;
+        if let Some(weather) = &look.weather {
+            let side = (22.0 * size).round();
+            weather_label = Some((
+                items.len(),
+                gfx.text_brush(&weather.degrees, size, false, ink)?,
+            ));
+            items.push((
+                LabelBrush {
+                    brush: gfx.weather_icon(weather.glyph, side / 40.0)?,
+                    width: side,
+                    height: side,
+                },
+                Action::Weather,
+            ));
+        }
         let mut speaker = None;
         let mut clock = None;
         for (index, (item, action)) in items.iter().enumerate() {
@@ -509,6 +531,7 @@ impl MenuBar {
                 .chain(accessory_labels.iter())
                 .chain(rain_label.iter())
                 .chain(shutdown_label.iter())
+                .chain(weather_label.iter())
                 .find(|(item_index, _)| *item_index == index)
             {
                 right -= label.width;
@@ -559,10 +582,16 @@ impl MenuBar {
             ));
         }
 
+        // Under the island: a grown notch covers the phrase, never the reverse.
+        let quote_layer = c.CreateContainerVisual()?;
+        layers.InsertAtTop(&quote_layer)?;
+
         self.island_hits.clear();
         self.volume_controls = None;
         self.mic_controls = None;
         self.sound_mic_top = None;
+        self.app_volume_controls.clear();
+        self.app_tip_zones.clear();
         self.progress_controls = None;
         self.usage_viewport = None;
         self.library_viewport = None;
@@ -599,6 +628,45 @@ impl MenuBar {
             from = span.right;
         }
         gaps.push((from, right));
+        // The phrase goes beside the status icons, or in the next stretch
+        // where it fits whole; only when none is long enough is it cut short.
+        if let Some(quote) = &look.quote {
+            let text = |widest: f32| {
+                gfx.text_brush_fitted(
+                    quote,
+                    scale * f32::from(look.widgets.clock_size) / 13.0,
+                    13.0,
+                    false,
+                    ink,
+                    widest,
+                )
+            };
+            // `right` already keeps the icons' gap; the other ends need one.
+            let edge = |to: f32| if to == right { to } else { to - clear };
+            let room = |&(from, to): &(f32, f32)| edge(to) - from - clear;
+            let whole = text(px(QUOTE_WIDTH))?;
+            let place_at = gaps
+                .iter()
+                .rposition(|gap| room(gap) >= whole.width)
+                .or_else(|| {
+                    (0..gaps.len())
+                        .max_by(|&a, &b| room(&gaps[a]).total_cmp(&room(&gaps[b])))
+                        .filter(|&widest| room(&gaps[widest]) >= px(QUOTE_LEAST))
+                });
+            if let Some(index) = place_at {
+                let space = room(&gaps[index]);
+                let label = if whole.width > space {
+                    text(space)?
+                } else {
+                    whole
+                };
+                let end = edge(gaps[index].1);
+                let left = end - label.width;
+                place(&quote_layer.Children()?, &label, left, 0.0)?;
+                self.zones.push((left - reach, end + reach, Action::Quote));
+                gaps[index].1 = left;
+            }
+        }
         self.walk_span = gaps
             .into_iter()
             .map(|(from, to)| Span {
@@ -623,17 +691,38 @@ impl MenuBar {
                 Some(Island::Calendar) => super::calendar_card::CALENDAR_CARD_WIDTH,
                 _ => super::sound::SOUND_CARD_WIDTH,
             };
-            let span = card_span_under(center, card, width, look.scale);
-            let geometry = IslandGeometry::new(span, height + px(PANEL_GAP), look);
+            // Only the Sound card has the per-app mixer beside it.
+            let mixer_apps = if look.panel == Some(Island::Volume) {
+                look.app_sessions.len()
+            } else {
+                0
+            };
+            let layout = volume_mixer::vertical_volume_layout(
+                card_span_under(center, card, width, look.scale),
+                width,
+                look.scale,
+                mixer_apps,
+                look.volume_mixer_expanded,
+            );
+            let panel_top = height + px(PANEL_GAP);
+            let mixer_h = px(volume_mixer::VERTICAL_PANEL_HEIGHT);
+            // The card keeps its own height, however tall the mixer is.
+            let card_h = if look.panel == Some(Island::Volume) {
+                px(super::sound::sound_card_height(&look.sound))
+            } else {
+                px(look.panel_height())
+            };
             let theme = look.popup_theme();
             let panel_group = c.CreateContainerVisual()?;
             let panel_layers = panel_group.Children()?;
+
+            let geometry = IslandGeometry::new(layout.master, panel_top, look);
             let content = popup_surface(
                 gfx,
                 theme,
                 &panel_layers,
                 geometry,
-                px(look.panel_height()),
+                card_h,
                 px(PANEL_RADIUS),
             )?;
             // What it is drawn for is what the bar now holds.
@@ -647,25 +736,106 @@ impl MenuBar {
                 self.sound = look.sound.clone();
                 self.draw_sound_card(gfx, &content, geometry)?;
             }
-            layers.InsertAtTop(&panel_group)?;
+            let mut bounding_span = layout.master;
+
             let prev_panel = self.look.as_ref().and_then(|prev| prev.panel);
-            if prev_panel != look.panel && system::animations_enabled() {
-                let anchor_x = (span.left + span.right) * 0.5;
-                let _ = animate_island_enter(
+            let prev_volume = self
+                .look
+                .as_ref()
+                .filter(|prev| prev.panel == Some(Island::Volume));
+            let prev_had_apps = prev_volume.map(|prev| !prev.app_sessions.is_empty());
+            let prev_expanded = prev_volume.map(|prev| prev.volume_mixer_expanded);
+
+            // Detached side tab or expanded per-app mixer surface.
+            if mixer_apps > 0 {
+                let mixer_group = c.CreateContainerVisual()?;
+                let mixer_layers = mixer_group.Children()?;
+                if let Some(mixer_span) = layout.mixer {
+                    let mixer_geometry = IslandGeometry::new(mixer_span, panel_top, look);
+                    let mixer_radius = px(22.0);
+                    let mixer_content = popup_surface(
+                        gfx,
+                        theme,
+                        &mixer_layers,
+                        mixer_geometry,
+                        mixer_h,
+                        mixer_radius,
+                    )?;
+                    let animate_apps = prev_expanded == Some(false) && look.volume_mixer_expanded;
+                    self.draw_detached_app_mixer(
+                        gfx,
+                        &mixer_content,
+                        mixer_geometry,
+                        look,
+                        layout.side,
+                        animate_apps,
+                    )?;
+                    bounding_span.left = bounding_span.left.min(mixer_span.left);
+                    bounding_span.right = bounding_span.right.max(mixer_span.right);
+                    if system::animations_enabled()
+                        && prev_panel == look.panel
+                        && prev_expanded == Some(false)
+                    {
+                        let _ = volume_mixer::animate_detached_mixer_expand(
+                            gfx,
+                            &mixer_group,
+                            layout,
+                            panel_top,
+                            mixer_h,
+                            mixer_radius,
+                            look.scale,
+                        );
+                    }
+                } else {
+                    let tab_top = panel_top + layout.tab_top_offset;
+                    let tab_geometry = IslandGeometry::new(layout.tab, tab_top, look);
+                    let tab_content = popup_surface(
+                        gfx,
+                        theme,
+                        &mixer_layers,
+                        tab_geometry,
+                        layout.tab_height,
+                        layout.tab.width() / 2.0,
+                    )?;
+                    self.draw_detached_mixer_tab(gfx, &tab_content, tab_geometry, layout.side)?;
+                    bounding_span.left = bounding_span.left.min(layout.tab.left);
+                    bounding_span.right = bounding_span.right.max(layout.tab.right);
+                    if system::animations_enabled() && prev_panel == look.panel {
+                        if prev_had_apps == Some(false) {
+                            let _ = volume_mixer::animate_detached_tab_appear(
+                                gfx,
+                                &mixer_group,
+                                layout.side,
+                                px(6.0),
+                            );
+                        } else if prev_expanded == Some(true) {
+                            let _ = volume_mixer::animate_detached_tab_settle(gfx, &mixer_group);
+                        }
+                    }
+                }
+                panel_layers.InsertAtTop(&mixer_group)?;
+            }
+
+            layers.InsertAtTop(&panel_group)?;
+            if system::animations_enabled() && prev_panel != look.panel {
+                let anchor_x = center.clamp(
+                    bounding_span.left + px(16.0),
+                    bounding_span.right - px(16.0),
+                );
+                let _ = animate_volume_enter(
                     gfx,
                     &panel_group,
                     anchor_x,
                     height,
-                    px(12.0),
-                    prev_panel.is_some(),
-                    true,
+                    px(6.0),
+                    layout.mixer.is_none(),
                 );
             }
             self.panel_visual = Some(panel_group);
-            self.panel_span = span;
+            self.panel_span = bounding_span;
             self.icon_row_span = Span {
-                left: span.left.min(left),
-                right: span.right.max(right),
+                left: bounding_span.left.min(left),
+                right: bounding_span.right.max(right),
             };
         }
         // While the slider is open, a click on the speaker reaches the bar
@@ -679,6 +849,15 @@ impl MenuBar {
                 .any(|hit| matches!(hit.action, IslandAction::Volume(span) if span == drag));
             if !kept {
                 self.release_volume(None)?;
+            }
+        }
+        if let Some((drag_idx, drag_track)) = self.app_volume_drag {
+            let new_track = self.island_hits.iter().find_map(|hit| match hit.action {
+                IslandAction::AppVolume(idx, track) if idx == drag_idx => Some(track),
+                _ => None,
+            });
+            if new_track != Some(drag_track) {
+                self.release_app_volume(None);
             }
         }
         if let Some(gesture) = &self.seek_gesture
@@ -1100,23 +1279,43 @@ impl MenuBar {
             });
             if merged {
                 let height = px(look.panel_height());
-                self.panel_span = merged_span(row_span, desired, width, look.scale);
+                let notch_span = merged_span(row_span, desired, width, look.scale);
+                let inner = content_span(notch_span, look.scale);
+                let (notch_span, inner, volume_span) =
+                    if kind == Island::Music && !card && look.status.volume.is_some() {
+                        let (music_inner, volume) = volume_popover_layout(inner, width, look.scale);
+                        if music_inner == inner {
+                            (notch_span, inner, Some(volume))
+                        } else {
+                            let shoulder = (12.0 * look.scale).round();
+                            let adjusted = Span {
+                                left: (music_inner.left - shoulder).max(0.0),
+                                right: (music_inner.right + shoulder).min(width),
+                            };
+                            (adjusted, content_span(adjusted, look.scale), Some(volume))
+                        }
+                    } else {
+                        (notch_span, inner, None)
+                    };
+                self.panel_span = notch_span;
                 let panel_group = c.CreateContainerVisual()?;
+                let panel_layers = panel_group.Children()?;
                 let popup_light = look.island_popup_light();
+                let theme = look.island_popup_theme();
+                let tint = (look.widgets.island_cover_tint && kind == Island::Music)
+                    .then(|| track_cover_tint(look.track.as_ref(), popup_light));
                 let (content, group, clip) = merged_surface(
                     gfx,
                     look,
-                    look.island_popup_theme(),
-                    &panel_group.Children()?,
+                    theme,
+                    &panel_layers,
                     self.panel_span,
                     bar_height,
                     height,
                     // Only the player takes the cover's colour; the AI usage keeps
                     // the chosen theme.
-                    (look.widgets.island_cover_tint && kind == Island::Music)
-                        .then(|| track_cover_tint(look.track.as_ref(), popup_light)),
+                    tint,
                 )?;
-                let inner = content_span(self.panel_span, look.scale);
                 let geometry = IslandGeometry::for_island_popup(inner, bar_height, look);
                 match kind {
                     Island::Music => {
@@ -1143,6 +1342,62 @@ impl MenuBar {
                                     cover.as_ref(),
                                 )?;
                             }
+                        }
+                        if let Some(span) = volume_span {
+                            let volume_logical_h = 180.0 - PANEL_GAP;
+                            let volume_height = px(volume_logical_h).min(height);
+                            let volume_geometry = IslandGeometry::for_island_popup(
+                                span,
+                                bar_height + px(PANEL_GAP),
+                                look,
+                            );
+                            let volume_group = c.CreateContainerVisual()?;
+                            let volume_layers = volume_group.Children()?;
+                            let volume_content = popup_surface(
+                                gfx,
+                                theme,
+                                &volume_layers,
+                                volume_geometry,
+                                volume_height,
+                                span.width() / 2.0,
+                            )?;
+                            if let Some(tint) = tint {
+                                tint_panel(
+                                    gfx,
+                                    look,
+                                    volume_geometry.light,
+                                    &volume_content,
+                                    Vector2::new(volume_geometry.width, volume_height),
+                                    span.width() / 2.0,
+                                    tint,
+                                )?;
+                            }
+                            self.draw_volume_capsule(
+                                gfx,
+                                &volume_content,
+                                volume_geometry,
+                                volume_logical_h,
+                            )?;
+                            panel_layers.InsertAtTop(&volume_group)?;
+                            if system::animations_enabled()
+                                && self.look.as_ref().and_then(|prev| prev.panel) != look.panel
+                            {
+                                let side = if span.left >= inner.right {
+                                    volume_mixer::MixerSide::Right
+                                } else {
+                                    volume_mixer::MixerSide::Left
+                                };
+                                let _ = volume_mixer::animate_detached_tab_appear(
+                                    gfx,
+                                    &volume_group,
+                                    side,
+                                    px(6.0),
+                                );
+                            }
+                            // Keep the small bridge between the notch wall and the volume
+                            // capsule interactive so moving toward it does not dismiss it.
+                            self.panel_span.left = self.panel_span.left.min(span.left);
+                            self.panel_span.right = self.panel_span.right.max(span.right);
                         }
                     }
                     Island::Usage => {
@@ -1242,7 +1497,7 @@ impl MenuBar {
                             volume_height,
                             span.width() / 2.0,
                         )?;
-                        self.draw_volume_capsule(gfx, &volume_content, volume_geometry)?;
+                        self.draw_volume_capsule(gfx, &volume_content, volume_geometry, 180.0)?;
                         // Keep the small bridge between surfaces interactive,
                         // so moving towards the volume does not dismiss it.
                         self.panel_span.left = self.panel_span.left.min(span.left);
@@ -1414,6 +1669,48 @@ pub(super) fn animate_island_enter(
     fade.SetDuration(fade_duration)?;
     fade.InsertKeyFrame(0.0, 0.0)?;
     fade.InsertKeyFrameWithEasingFunction(1.0, 1.0, &ease_out)?;
+
+    visual.StartAnimation(h!("Scale"), &scale)?;
+    visual.StartAnimation(h!("Offset.Y"), &slide)?;
+    visual.StartAnimation(h!("Opacity"), &fade)?;
+    Ok(())
+}
+
+fn animate_volume_enter(
+    gfx: &Gfx,
+    visual: &ContainerVisual,
+    anchor_x: f32,
+    anchor_y: f32,
+    lift_px: f32,
+    vertical_only: bool,
+) -> Result<()> {
+    let c = &gfx.compositor;
+    visual.SetCenterPoint(Vector3::new(anchor_x, anchor_y, 0.0))?;
+    let ease =
+        c.CreateCubicBezierEasingFunction(Vector2::new(0.22, 1.0), Vector2::new(0.36, 1.0))?;
+
+    let motion = TimeSpan {
+        Duration: 210 * 10_000,
+    };
+    let scale = c.CreateVector3KeyFrameAnimation()?;
+    scale.SetDuration(motion)?;
+    scale.InsertKeyFrame(
+        0.0,
+        Vector3::new(if vertical_only { 1.0 } else { 0.92 }, 0.86, 1.0),
+    )?;
+    scale.InsertKeyFrameWithEasingFunction(1.0, Vector3::new(1.0, 1.0, 1.0), &ease)?;
+
+    let slide = c.CreateScalarKeyFrameAnimation()?;
+    slide.SetDuration(motion)?;
+    slide.InsertKeyFrame(0.0, -lift_px)?;
+    slide.InsertKeyFrameWithEasingFunction(1.0, 0.0, &ease)?;
+
+    let fade = c.CreateScalarKeyFrameAnimation()?;
+    fade.SetDuration(TimeSpan {
+        Duration: 130 * 10_000,
+    })?;
+    fade.InsertKeyFrame(0.0, 0.0)?;
+    fade.InsertKeyFrameWithEasingFunction(1.0, 1.0, &ease)?;
 
     visual.StartAnimation(h!("Scale"), &scale)?;
     visual.StartAnimation(h!("Offset.Y"), &slide)?;

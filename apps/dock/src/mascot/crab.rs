@@ -34,63 +34,61 @@ pub(super) const LEGS: [[&str; 3]; 2] = [
     ],
 ];
 
-impl Face {
-    /// (row, column, cell) drawn over the body.
-    pub(super) fn marks(self) -> &'static [(usize, usize, u8)] {
-        match self {
-            Self::Neutral => &[
-                (5, 7, b'e'),
-                (6, 7, b'e'),
-                (7, 7, b'e'),
-                (5, 14, b'e'),
-                (6, 14, b'e'),
-                (7, 14, b'e'),
-            ],
-            Self::Happy => &[
-                (6, 6, b'e'),
-                (5, 7, b'e'),
-                (6, 8, b'e'),
-                (6, 13, b'e'),
-                (5, 14, b'e'),
-                (6, 15, b'e'),
-                (7, 10, b'e'),
-                (7, 11, b'e'),
-                (8, 10, b'm'),
-                (8, 11, b'm'),
-            ],
-            Self::Love => &[
-                (5, 6, b'e'),
-                (6, 7, b'e'),
-                (7, 6, b'e'),
-                (5, 15, b'e'),
-                (6, 14, b'e'),
-                (7, 15, b'e'),
-                (7, 4, b'p'),
-                (7, 5, b'p'),
-                (7, 16, b'p'),
-                (7, 17, b'p'),
-            ],
-            Self::Sad => &[
-                (6, 6, b'e'),
-                (7, 7, b'e'),
-                (6, 8, b'e'),
-                (6, 13, b'e'),
-                (7, 14, b'e'),
-                (6, 15, b'e'),
-                (8, 15, b'b'),
-                (9, 15, b'b'),
-            ],
-            Self::Sleep => &[
-                (6, 6, b'e'),
-                (6, 7, b'e'),
-                (6, 8, b'e'),
-                (6, 13, b'e'),
-                (6, 14, b'e'),
-                (6, 15, b'e'),
-                (8, 10, b'm'),
-                (8, 11, b'm'),
-            ],
-        }
+/// (row, column, cell) drawn over the body.
+pub(super) fn crab_marks(face: Face) -> &'static [(usize, usize, u8)] {
+    match face {
+        Face::Neutral => &[
+            (5, 7, b'e'),
+            (6, 7, b'e'),
+            (7, 7, b'e'),
+            (5, 14, b'e'),
+            (6, 14, b'e'),
+            (7, 14, b'e'),
+        ],
+        Face::Happy => &[
+            (6, 6, b'e'),
+            (5, 7, b'e'),
+            (6, 8, b'e'),
+            (6, 13, b'e'),
+            (5, 14, b'e'),
+            (6, 15, b'e'),
+            (7, 10, b'e'),
+            (7, 11, b'e'),
+            (8, 10, b'm'),
+            (8, 11, b'm'),
+        ],
+        Face::Love => &[
+            (5, 6, b'e'),
+            (6, 7, b'e'),
+            (7, 6, b'e'),
+            (5, 15, b'e'),
+            (6, 14, b'e'),
+            (7, 15, b'e'),
+            (7, 4, b'p'),
+            (7, 5, b'p'),
+            (7, 16, b'p'),
+            (7, 17, b'p'),
+        ],
+        Face::Sad => &[
+            (6, 6, b'e'),
+            (7, 7, b'e'),
+            (6, 8, b'e'),
+            (6, 13, b'e'),
+            (7, 14, b'e'),
+            (6, 15, b'e'),
+            (8, 15, b'b'),
+            (9, 15, b'b'),
+        ],
+        Face::Sleep => &[
+            (6, 6, b'e'),
+            (6, 7, b'e'),
+            (6, 8, b'e'),
+            (6, 13, b'e'),
+            (6, 14, b'e'),
+            (6, 15, b'e'),
+            (8, 10, b'm'),
+            (8, 11, b'm'),
+        ],
     }
 }
 
@@ -109,7 +107,7 @@ pub(super) fn crab_grid(face: Face, step: bool) -> Vec<Vec<u8>> {
             row
         })
         .collect();
-    for &(row, column, cell) in face.marks() {
+    for &(row, column, cell) in crab_marks(face) {
         grid[row][column] = cell;
     }
     grid

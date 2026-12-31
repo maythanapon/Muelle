@@ -1,0 +1,209 @@
+---
+import Section from "@/components/layout/Section.astro";
+import SectionIntro from "@/components/showcase/SectionIntro.astro";
+import { demoIntro } from "@/data/showcase";
+import "@/styles/showcase.css";
+---
+
+<Section id="demo" class="demo-section">
+  <SectionIntro {...demoIntro} />
+
+  <div class="demo-stage" data-demo-reel data-r>
+    <div class="demo-aura" aria-hidden="true">
+      <div class="demo-aura-fallback"></div>
+      <canvas
+        class="demo-aura-canvas"
+        width="24"
+        height="14"
+        data-demo-aura
+      ></canvas>
+    </div>
+
+    <div class="demo-frame" data-demo-frame data-ready="false">
+      <picture class="demo-banner">
+        <source
+          media="(max-width: 639px)"
+          srcset="/muelle-demo-mobile-poster.webp"
+          type="image/webp"
+        />
+        <img
+          src="/muelle-demo-desktop-poster.webp"
+          alt="Muelle on Windows: Dock, menu bar, live cards, music island, search and mascots"
+          loading="lazy"
+          decoding="async"
+        />
+      </picture>
+
+      <video
+        class="demo-video"
+        data-demo-video
+        data-src-desktop="/muelle-demo-desktop.mp4"
+        data-src-mobile="/muelle-demo-mobile.mp4"
+        data-poster-desktop="/muelle-demo-desktop-poster.webp"
+        data-poster-mobile="/muelle-demo-mobile-poster.webp"
+        muted
+        autoplay
+        loop
+        playsinline
+        preload="none"
+        aria-label="Muelle product demo video"
+      ></video>
+    </div>
+  </div>
+</Section>
+
+<script>
+  import { initReveal } from "@/scripts/reveal";
+  import { prefersReducedMotion } from "@/lib/motion";
+
+  const stage = document.querySelector<HTMLElement>("[data-demo-reel]");
+  const frame = stage?.querySelector<HTMLElement>("[data-demo-frame]");
+  const video = stage?.querySelector<HTMLVideoElement>("[data-demo-video]");
+  const auraCanvas = stage?.querySelector<HTMLCanvasElement>("[data-demo-aura]");
+
+  if (stage && frame && video) {
+    initReveal(stage);
+
+    const mobileMq = window.matchMedia("(max-width: 639px)");
+    const reducedMq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const auraCtx = auraCanvas?.getContext("2d", { alpha: false }) ?? null;
+
+    let activeVariant: "mobile" | "desktop" | null = null;
+    let inView = false;
+    let failed = false;
+    let auraTimer: number | null = null;
+
+    const currentVariant = () => (mobileMq.matches ? "mobile" : "desktop");
+
+    const paintAura = () => {
+      if (!auraCanvas || !auraCtx || video.readyState < 2 || video.paused || failed) return;
+      try {
+        auraCtx.drawImage(video, 0, 0, auraCanvas.width, auraCanvas.height);
+        auraCanvas.dataset.active = "true";
+      } catch {
+        // Fallback CSS aura remains visible if canvas sampling is unavailable.
+      }
+    };
+
+    const stopAura = () => {
+      if (auraTimer !== null) {
+        window.clearInterval(auraTimer);
+        auraTimer = null;
+      }
+    };
+
+    const startAura = () => {
+      if (!auraCtx || reducedMq.matches || auraTimer !== null) return;
+      paintAura();
+      // ~8 fps on a 24x14 canvas: smooth ambient color shift with negligible GPU cost.
+      auraTimer = window.setInterval(paintAura, 125);
+    };
+
+    const tryPlay = async () => {
+      if (failed || document.hidden || reducedMq.matches) return;
+      loadSource();
+      video.muted = true;
+      try {
+        await video.play();
+      } catch {
+        // Keep the optimized WebP fallback banner visible if playback is blocked.
+      }
+    };
+
+    const loadSource = (force = false) => {
+      const variant = currentVariant();
+      if (!force && activeVariant === variant && video.getAttribute("src")) return;
+
+      const src = variant === "mobile" ? video.dataset.srcMobile : video.dataset.srcDesktop;
+      const poster =
+        variant === "mobile" ? video.dataset.posterMobile : video.dataset.posterDesktop;
+      if (!src) return;
+
+      const resumeAt = activeVariant && activeVariant !== variant ? video.currentTime : 0;
+
+      activeVariant = variant;
+      failed = false;
+      frame.dataset.ready = "false";
+      if (poster) video.poster = poster;
+      video.src = src;
+      video.load();
+
+      if (resumeAt > 0.2) {
+        const seek = () => {
+          if (Number.isFinite(video.duration) && resumeAt < video.duration) {
+            video.currentTime = resumeAt;
+          }
+        };
+        video.addEventListener("loadedmetadata", seek, { once: true });
+      }
+
+      if (inView && !reducedMq.matches) {
+        void tryPlay();
+      }
+    };
+
+    const syncPlayback = () => {
+      if (failed || reducedMq.matches) {
+        video.pause();
+        stopAura();
+        if (auraCanvas) delete auraCanvas.dataset.active;
+        return;
+      }
+      if (inView && !document.hidden) {
+        void tryPlay();
+      } else {
+        video.pause();
+        stopAura();
+      }
+    };
+
+    video.addEventListener("playing", () => {
+      failed = false;
+      frame.dataset.ready = "true";
+      startAura();
+    });
+
+    video.addEventListener("pause", stopAura);
+
+    video.addEventListener("error", () => {
+      failed = true;
+      frame.dataset.ready = "false";
+      if (auraCanvas) delete auraCanvas.dataset.active;
+      stopAura();
+    });
+
+    mobileMq.addEventListener("change", () => {
+      if (activeVariant !== null) {
+        loadSource(true);
+      }
+    });
+
+    reducedMq.addEventListener("change", syncPlayback);
+    document.addEventListener("visibilitychange", syncPlayback);
+
+    if ("IntersectionObserver" in window) {
+      const prewarm = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) {
+            if (!prefersReducedMotion()) loadSource();
+            prewarm.disconnect();
+          }
+        },
+        { rootMargin: "260px 0px" },
+      );
+      prewarm.observe(stage);
+
+      const playback = new IntersectionObserver(
+        (entries) => {
+          inView = entries.some((entry) => entry.isIntersecting);
+          syncPlayback();
+        },
+        { threshold: 0.2 },
+      );
+      playback.observe(frame);
+    } else {
+      inView = true;
+      syncPlayback();
+    }
+  }
+</script>

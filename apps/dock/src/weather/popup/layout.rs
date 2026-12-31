@@ -49,7 +49,11 @@ impl Layout {
         let (width, height) = (400.0_f32, if has_data { 496.0_f32 } else { 188.0 });
         // Fit into the space away from the Dock, not the whole screen.
         // Otherwise a short/high-DPI display clamps the panel over its card.
+        // From the menu bar, at the top, it hangs instead.
+        let below =
+            edge == DockEdge::Bottom && anchor.top - screen.top < screen.bottom - anchor.bottom;
         let (room_width, room_height) = match edge {
+            _ if below => (screen.right - screen.left, screen.bottom - anchor.bottom),
             DockEdge::Bottom => (screen.right - screen.left, anchor.top - screen.top),
             DockEdge::Left => (screen.right - anchor.right, screen.bottom - screen.top),
             DockEdge::Right => (anchor.left - screen.left, screen.bottom - screen.top),
@@ -66,6 +70,7 @@ impl Layout {
             (10.0 * scale).round() as i32,
         );
         let (x, y) = match edge {
+            _ if below => ((anchor.left + anchor.right - w) / 2, anchor.bottom + gap),
             DockEdge::Bottom => ((anchor.left + anchor.right - w) / 2, anchor.top - gap - h),
             DockEdge::Left => (anchor.right + gap, (anchor.top + anchor.bottom - h) / 2),
             DockEdge::Right => (anchor.left - gap - w, (anchor.top + anchor.bottom - h) / 2),
@@ -88,6 +93,29 @@ impl Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn forecast_hangs_below_the_menu_bar_inside_the_screen() -> Result<(), &'static str> {
+        let screen = RECT {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+        };
+        for left in [0, 900, 1860] {
+            let anchor = RECT {
+                left,
+                top: 0,
+                right: left + 60,
+                bottom: 35,
+            };
+            let layout = Layout::new(anchor, screen, DockEdge::Bottom, 1.25, true)
+                .ok_or("the forecast must fit")?;
+            assert!(layout.bounds.top > anchor.bottom && layout.bounds.bottom <= screen.bottom);
+            assert!(layout.bounds.left >= 0 && layout.bounds.right <= screen.right);
+        }
+        Ok(())
+    }
+
     #[test]
     fn forecast_panel_fits_negative_monitors_side_docks_and_scaling() -> Result<(), &'static str> {
         for (w, h) in [(800, 600), (1920, 1080), (3840, 2160)] {

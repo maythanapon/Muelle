@@ -20,6 +20,7 @@ use windows_collections::IIterable;
 const DATE_TEMPLATE: &str = "dayofweek.abbreviated month.abbreviated day";
 const DAY_TEMPLATE: &str = "dayofweek.abbreviated day";
 const LONG_TEMPLATE: &str = "dayofweek.full month.full day";
+const SHORT_TEMPLATE: &str = "month.abbreviated day";
 /// Seconds between the Windows FILETIME epoch (1601-01-01) and Unix epoch (1970-01-01).
 const WINDOWS_EPOCH_OFFSET_SECS: i64 = 11_644_473_600;
 const TICKS_PER_SECOND: i64 = 10_000_000;
@@ -38,19 +39,55 @@ thread_local! {
 
 /// Current date and time formatted for the user's Windows regional format,
 /// with seconds when `seconds`.
+fn vietnamese_weekday(day_of_week: u16) -> &'static str {
+    match day_of_week {
+        0 => "Chủ nhật",
+        1 => "Thứ 2",
+        2 => "Thứ 3",
+        3 => "Thứ 4",
+        4 => "Thứ 5",
+        5 => "Thứ 6",
+        6 => "Thứ 7",
+        _ => "",
+    }
+}
+
 pub(super) fn text(format: ClockFormat, seconds: bool) -> String {
     let time = system::clock_time(seconds);
-    let template = match format {
-        ClockFormat::Full => DATE_TEMPLATE,
-        ClockFormat::Day => DAY_TEMPLATE,
-        ClockFormat::Time if !time.is_empty() => return time,
-        ClockFormat::Time => return system::clock_text(),
-    };
+    if matches!(format, ClockFormat::Time) {
+        return if time.is_empty() {
+            system::clock_text()
+        } else {
+            time
+        };
+    }
     let locale = system::user_locale();
-    let date = local_date_text(locale.as_deref(), template);
-    match (date, time.is_empty()) {
-        (Some(date), false) if !date.is_empty() => format!("{date}  {time}"),
-        _ => system::clock_text(),
+    let is_vi = matches!(crate::strings::language(), muelle_config::Language::Vi);
+    let date = if is_vi {
+        // SAFETY: `GetLocalTime` returns the current local system time by value.
+        let now = unsafe { GetLocalTime() };
+        let weekday = vietnamese_weekday(now.wDayOfWeek);
+        match format {
+            ClockFormat::Full => {
+                format!("{weekday}, {:02}/{:02}/{}", now.wDay, now.wMonth, now.wYear)
+            }
+            ClockFormat::Day => format!("{weekday}, {:02}/{}", now.wDay, now.wMonth),
+            ClockFormat::Time => unreachable!(),
+        }
+    } else {
+        let template = match format {
+            ClockFormat::Full => DATE_TEMPLATE,
+            ClockFormat::Day => DAY_TEMPLATE,
+            ClockFormat::Time => unreachable!(),
+        };
+        local_date_text(locale.as_deref(), template).unwrap_or_default()
+    };
+    if time.is_empty() {
+        system::clock_text()
+    } else if date.is_empty() {
+        time
+    } else {
+        format!("{date}  {time}")
     }
 }
 
@@ -59,14 +96,28 @@ pub(super) fn long_date() -> String {
     local_date_text(system::user_locale().as_deref(), LONG_TEMPLATE).unwrap_or_default()
 }
 
+/// The day and month of a date, abbreviated, as on a postmark.
+pub(crate) fn short_date(date: (i32, u32, u32)) -> String {
+    date_text(system::user_locale().as_deref(), SHORT_TEMPLATE, date).unwrap_or_default()
+}
+
 fn local_date_text(locale: Option<&str>, template: &'static str) -> Option<String> {
     // SAFETY: `GetLocalTime` returns the current local system time by value.
     let now = unsafe { GetLocalTime() };
-    let stamp = civil_date_to_winrt(
+    let today = (
         i32::from(now.wYear),
         u32::from(now.wMonth),
         u32::from(now.wDay),
-    )?;
+    );
+    date_text(locale, template, today)
+}
+
+fn date_text(
+    locale: Option<&str>,
+    template: &'static str,
+    (year, month, day): (i32, u32, u32),
+) -> Option<String> {
+    let stamp = civil_date_to_winrt(year, month, day)?;
     DATE_FORMATTER.with(|slot| {
         let mut guard = slot.borrow_mut();
         let needs_rebuild = match guard.as_ref() {
@@ -122,7 +173,7 @@ fn civil_date_to_winrt(year: i32, month: u32, day: u32) -> Option<DateTime> {
 }
 
 /// Days since 1970-01-01 (Howard Hinnant's proleptic Gregorian algorithm).
-fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+pub(crate) fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     let y = year - i64::from(month <= 2);
     let era = y.div_euclid(400);
     let yoe = y - era * 400;

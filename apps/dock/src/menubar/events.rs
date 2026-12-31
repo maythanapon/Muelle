@@ -24,7 +24,7 @@ use crate::{
     gfx::Gfx,
     mascot,
     media::{self, Control as MediaControl, Track},
-    strings, tray,
+    strings,
     usage::{ActiveProviders, Monitor as UsageMonitor, Snapshot},
 };
 
@@ -137,7 +137,24 @@ impl MenuBar {
         {
             monitor.audio_changed();
         }
+        if route_changed && self.panel == Some(Island::Volume) {
+            self.request_app_sessions_refresh();
+        }
         self.apply_volume_reading(gfx, volume)
+    }
+
+    pub fn app_sessions_loaded(&mut self, gfx: &Gfx) -> Result<()> {
+        let Some(sessions) = self.app_volume_worker.take_ready() else {
+            return Ok(());
+        };
+        if self.panel != Some(Island::Volume) || self.app_volume_drag.is_some() {
+            return Ok(());
+        }
+        self.app_sessions = sessions;
+        if self.app_sessions.is_empty() {
+            self.volume_mixer_expanded = false;
+        }
+        self.refresh(gfx)
     }
 
     pub(super) fn apply_volume_reading(&mut self, gfx: &Gfx, volume: Option<Volume>) -> Result<()> {
@@ -278,26 +295,44 @@ impl MenuBar {
             return Ok(());
         }
         if let Some(mut look) = self.look.clone() {
-            look.tray = self
-                .tray
-                .as_ref()
-                .map_or_else(tray::Snapshot::default, tray::Watch::snapshot);
+            let snapshot = self.tray_snapshot();
+            if let Some(tip) = &mut self.status_tip
+                && let Some(status_tip::Tip::Tray(id)) = tip.showing()
+            {
+                let previous = look.tray.icons().iter().find(|icon| icon.id == id);
+                if let Some(icon) = snapshot.icons().iter().find(|icon| icon.id == id) {
+                    if previous.is_none_or(|old| old.name != icon.name) {
+                        tip.retell(self.bounds.bottom - self.bounds.top, icon.name.clone());
+                    }
+                } else {
+                    tip.cover_rect(None, String::new);
+                }
+            }
+            look.tray = snapshot;
             self.apply_look(gfx, look)?;
         }
         Ok(())
     }
 
     pub fn tray_context(&self, x: f32, y: f32) {
-        if y < 0.0 || y >= HEIGHT * self.look.as_ref().map_or(1.0, |look| look.scale) {
-            return;
-        }
-        if let Some((_, _, Action::TrayIcon(id))) = self
-            .zones
-            .iter()
-            .find(|(left, right, _)| x >= *left && x < *right)
-            && let Some(tray) = &self.tray
-        {
-            tray.invoke(*id, true);
+        match self.tray_action_at(x, y) {
+            Some(Action::TrayIcon(id)) => {
+                if let Some(tray) = &self.tray {
+                    tray.invoke(id, true);
+                }
+            }
+            // Where Windows chooses which icons stay out of the hidden ones.
+            Some(Action::HiddenIcons) => {
+                let _ = launcher::open_from(
+                    "ms-settings:taskbar",
+                    launcher::Origin {
+                        hwnd: self.hwnd.0 as isize,
+                        x: self.bounds.left + x as i32,
+                        y: self.bounds.bottom,
+                    },
+                );
+            }
+            _ => {}
         }
     }
 
@@ -312,7 +347,10 @@ impl MenuBar {
             .map(|hit| hit.action)
         {
             match action {
-                IslandAction::Notice(button) => return self.press_notice(gfx, button),
+                IslandAction::Notice(button) => {
+                    self.press_notice(gfx, button)?;
+                    return Ok(());
+                }
                 // The shelf tells the primary bar of the change, which
                 // redraws itself and its copies.
                 IslandAction::ShelfRemove(id) => {
@@ -340,8 +378,8 @@ impl MenuBar {
                     }
                     return Ok(());
                 }
-                IslandAction::Toggle(_) if self.holds_notice() => return Ok(()),
                 IslandAction::Toggle(island) => {
+                    self.yield_notice();
                     self.panel = toggle_panel(self.panel, island);
                     if self.panel == Some(Island::Music)
                         && self.local_music_enabled
@@ -370,7 +408,7 @@ impl MenuBar {
                     }
                 }
                 IslandAction::Refresh => {
-                    if let Some(usage) = &mut self.usage {
+                    if let Some(usage) = &self.usage {
                         usage.refresh(true);
                     }
                 }
@@ -394,7 +432,34 @@ impl MenuBar {
                     }
                     return Ok(());
                 }
-                IslandAction::Volume(_) | IslandAction::Seek(_) => return Ok(()), // Handled on press/drag.
+                IslandAction::Volume(_) | IslandAction::AppVolume(_, _) | IslandAction::Seek(_) => {
+                    return Ok(());
+                } // Handled on press/drag.
+                IslandAction::ToggleVerticalMixer => {
+                    if !self.volume_mixer_expanded {
+                        self.volume_mixer_expanded = !self.app_sessions.is_empty();
+                        if self.volume_mixer_expanded {
+                            self.request_app_sessions_refresh();
+                        }
+                    } else {
+                        self.volume_mixer_expanded = false;
+                    }
+                }
+                IslandAction::ToggleAppMute(idx) => {
+                    if let Some(entry) = self.app_sessions.get_mut(idx) {
+                        if entry.session.percent == 0 {
+                            entry.session.muted = false;
+                            entry.session.percent = 50;
+                            self.app_volume_worker
+                                .set_volume(entry.session.pids.clone(), 50);
+                        } else {
+                            let next = !entry.session.muted;
+                            self.app_volume_worker
+                                .set_mute(entry.session.pids.clone(), next);
+                            entry.session.muted = next;
+                        }
+                    }
+                }
                 IslandAction::Mute => {
                     if let Some(audio) = &mut self.audio {
                         audio.toggle_mute()?;
@@ -458,7 +523,7 @@ impl MenuBar {
                     let origin = self.clock_origin();
                     self.dismiss_island(gfx)?;
                     if crate::shell_work::dispatch(crate::shell_work::Action::Settings {
-                        page: crate::shell_work::SettingsPage::MenuBar,
+                        page: crate::shell_work::SettingsPage::Calendar,
                         point: (origin.x, origin.y),
                     })
                     .is_err()
@@ -519,8 +584,7 @@ impl MenuBar {
                     | IslandAction::ToggleLibrary
                     | IslandAction::FocusSearch
                     | IslandAction::ClearSearch
-            ) && self.mirror.is_none()
-            {
+            ) {
                 self.focus_music();
             }
             return Ok(());
@@ -627,7 +691,8 @@ impl MenuBar {
                 }
             }
             Some(Action::HiddenIcons) => launcher::toggle_hidden_icons(anchor),
-            Some(Action::InputLanguage) => {} // Opened outside the app borrow.
+            // Opened outside the app borrow.
+            Some(Action::InputLanguage | Action::Quote | Action::Weather) => {}
             // Windows' own pages list which apps use each device.
             Some(Action::Microphone) => {
                 let _ = launcher::open_from("ms-settings:privacy-microphone", origin);
@@ -679,21 +744,51 @@ impl MenuBar {
         self.hold(gfx, Action::SystemMenu, open)
     }
 
+    /// The weather, on screen, if `x`, `y` (window pixels) are on it.
+    pub fn weather_at(&self, x: f32, y: f32) -> Option<RECT> {
+        self.button_at(Action::Weather, x, y)
+    }
+
+    /// Where the weather is on screen, while the bar shows it; else the rain
+    /// badge, which opens the same forecast.
+    pub fn weather_button(&self) -> Option<RECT> {
+        [Action::Weather, Action::Rain]
+            .into_iter()
+            .find_map(|wanted| {
+                let (left, ..) = self.zones.iter().find(|(.., action)| *action == wanted)?;
+                self.button_at(wanted, *left, 0.0)
+            })
+    }
+
+    /// Keeps the bar on screen while the forecast hangs from it.
+    pub fn set_weather_open(&mut self, gfx: &Gfx, open: bool) -> Result<()> {
+        self.hold(gfx, Action::Weather, open)
+    }
+
     /// Whether `x`, `y` (window pixels) are on the notification bell button.
     pub fn notifications_at(&self, x: f32, y: f32) -> bool {
         self.button_at(Action::Notifications, x, y).is_some()
     }
 
-    /// Updates active Windows toast notifications and redraws only when the
-    /// bell's unread dot visibility changes.
-    pub fn set_notifications(&mut self, gfx: &Gfx, summary: ToastSummary) -> Result<()> {
+    /// Updates active Windows toast notifications and whether Windows holds
+    /// them back, and redraws only when the bell looks different.
+    pub fn set_notifications(
+        &mut self,
+        gfx: &Gfx,
+        summary: ToastSummary,
+        silenced: bool,
+    ) -> Result<()> {
         self.notifications = summary;
+        self.notifications_silenced = silenced;
         if summary.count == 0 {
             self.notifications_seen = 0;
         }
         let unread = has_unread_toasts(self.notifications, self.notifications_seen);
-        let shown = self.look.as_ref().map(|look| look.unread_notifications);
-        if self.widgets.notifications && shown != Some(unread) {
+        let shown = self
+            .look
+            .as_ref()
+            .map(|look| (look.unread_notifications, look.notifications_silenced));
+        if self.widgets.notifications && shown != Some((unread, silenced)) {
             self.refresh(gfx)?;
         }
         Ok(())
@@ -720,8 +815,8 @@ impl MenuBar {
     }
 
     /// Whether `x`, `y` (window pixels) are on the rain badge.
-    pub fn rain_at(&self, x: f32, y: f32) -> bool {
-        self.button_at(Action::Rain, x, y).is_some()
+    pub fn rain_at(&self, x: f32, y: f32) -> Option<RECT> {
+        self.button_at(Action::Rain, x, y)
     }
 
     fn button_at(&self, wanted: Action, x: f32, y: f32) -> Option<RECT> {
@@ -820,16 +915,7 @@ impl MenuBar {
         if let Some(mirror) = &self.mirror {
             return match mirror.source.clone() {
                 Some(mut look) => {
-                    look.panel = self.panel;
-                    // Its own Sound card, read through the lent watches.
-                    look.sound = self.sound.clone();
-                    // And its own System card, sampled on this copy.
-                    look.system = self.system.clone();
-                    // And its own Calendar card: month and day.
-                    look.calendar = self.calendar.clone();
-                    // And its own pressed button.
-                    look.held = self.held;
-                    look.shelf_dropping = self.shelf_dropping;
+                    self.keep_own(&mut look);
                     self.apply_look(gfx, look)
                 }
                 None => Ok(()),
@@ -842,7 +928,7 @@ impl MenuBar {
         // process and runs on a worker (see `UsageMonitor::active`).
         let active_providers = self
             .usage
-            .as_ref()
+            .as_deref()
             .map_or_else(ActiveProviders::default, UsageMonitor::active_providers);
         let track = self.current_track();
         self.panel = available_panel(
@@ -852,12 +938,12 @@ impl MenuBar {
             self.status.volume.is_some(),
         );
         if !active_providers.any() {
-            if let Some(usage) = &mut self.usage {
+            if let Some(usage) = &self.usage {
                 usage.mark_inactive();
             }
         } else if self.visible
             && (!self.auto_hide || self.revealed)
-            && let Some(usage) = &mut self.usage
+            && let Some(usage) = &self.usage
         {
             usage.refresh(false);
         }
@@ -867,10 +953,7 @@ impl MenuBar {
         let shown = self.visible && (!self.auto_hide || self.revealed);
         self.sync_input_timer(shown, input.is_some());
         let look = Look {
-            tray: self
-                .tray
-                .as_ref()
-                .map_or_else(tray::Snapshot::default, tray::Watch::snapshot),
+            tray: self.tray_snapshot(),
             accessories: self
                 .accessories
                 .as_ref()
@@ -878,6 +961,7 @@ impl MenuBar {
                     accessory_readings(&monitor.snapshot())
                 }),
             monitor: self.monitor_lines(),
+            weather: self.weather.as_ref().map(|(_, weather)| weather.clone()),
             language: strings::language(),
             screen: monitor.screen,
             scale: monitor.scale,
@@ -891,23 +975,30 @@ impl MenuBar {
                     .active_display
                     .is_some_and(|display| display != monitor.screen),
             clock: super::clock::text(self.widgets.clock_format, self.status.clock_seconds),
+            quote: self
+                .focus
+                .clone()
+                .or_else(|| self.quotes.text().map(str::to_owned)),
             input,
             battery: system::battery(),
             status: self.status,
             widgets: self.widgets,
             usage: self
                 .usage
-                .as_ref()
+                .as_deref()
                 .map_or_else(Snapshot::default, UsageMonitor::snapshot),
             usage_enabled: self.usage.is_some() && active_providers.any(),
             active_providers,
             panel: self.panel,
             notice: self.notice.clone(),
-            usage_refreshing: self.usage.as_ref().is_some_and(UsageMonitor::is_refreshing),
+            usage_refreshing: self
+                .usage
+                .as_deref()
+                .is_some_and(UsageMonitor::is_refreshing),
             track,
             library: self
                 .media
-                .as_ref()
+                .as_deref()
                 .map_or_else(media::LibrarySnapshot::default, media::Watch::library),
             library_open: self.library_open,
             sound: self.sound.clone(),
@@ -925,12 +1016,19 @@ impl MenuBar {
             held: self.held,
             picture: self.picture.as_ref().map(|(file, _)| file.clone()),
             unread_notifications: has_unread_toasts(self.notifications, self.notifications_seen),
+            notifications_silenced: self.notifications_silenced,
             shelf: if self.widgets.shelf {
                 crate::shelf::snapshot()
             } else {
                 crate::shelf::Snapshot::default()
             },
             shelf_dropping: self.shelf_dropping,
+            volume_mixer_expanded: self.volume_mixer_expanded && !self.app_sessions.is_empty(),
+            app_sessions: self
+                .app_sessions
+                .iter()
+                .map(super::volume_mixer::AppSessionView::from)
+                .collect(),
         };
         self.apply_look(gfx, look)
     }
@@ -1047,7 +1145,13 @@ impl MenuBar {
         let reading = self.monitor_reading;
         let comma = matches!(
             strings::language(),
-            Language::Es | Language::Fr | Language::De | Language::Pt | Language::Ru | Language::Tr
+            Language::Es
+                | Language::Fr
+                | Language::De
+                | Language::Pt
+                | Language::Ru
+                | Language::Tr
+                | Language::It
         );
         let share = |label: &str, value: Option<u8>| {
             value.map_or_else(|| format!("{label} —"), |value| format!("{label} {value}%"))
@@ -1081,7 +1185,7 @@ impl MenuBar {
         let track = self.current_track();
         let library = self
             .media
-            .as_ref()
+            .as_deref()
             .map_or_else(media::LibrarySnapshot::default, media::Watch::library);
         let timeline_only = look.library == library
             && look
@@ -1110,7 +1214,7 @@ impl MenuBar {
     /// The player's track, or the bar's last one while the player is between
     /// tracks for at most `TRACK_GAP`.
     fn current_track(&mut self) -> Option<Track> {
-        let track = self.media.as_ref().and_then(media::Watch::snapshot);
+        let track = self.media.as_deref().and_then(media::Watch::snapshot);
         let last = self.look.as_ref().and_then(|look| look.track.clone());
         if track.is_none()
             && self.media.is_some()
@@ -1141,6 +1245,7 @@ impl MenuBar {
     }
 
     pub(super) fn apply_look(&mut self, gfx: &Gfx, mut look: Look) -> Result<()> {
+        look.glass = super::effective_bar_glass(look.material, look.glass, self.backdrop_armed);
         look.active_providers = look.usage.visible_providers(look.active_providers);
         look.usage_enabled &= look.active_providers.any();
         self.panel = available_panel(
@@ -1150,7 +1255,7 @@ impl MenuBar {
             look.status.volume.is_some(),
         );
         // The notice takes the popup's place while it is up.
-        if self.notice.is_some() && self.mirror.is_none() {
+        if self.notice.is_some() {
             self.panel = Some(Island::Notice);
         }
         look.notice = self.notice.clone();
@@ -1208,7 +1313,15 @@ impl MenuBar {
             look.panel = None;
             self.build(gfx, &look)?;
         }
+        let closed = look.panel.is_none()
+            && (self.look.as_ref())
+                .and_then(|old| old.panel)
+                .is_some_and(|panel| panel != Island::Notice);
         self.look = Some(look);
+        if closed && self.widgets.claude_notices {
+            // One may have waited for the popup to close.
+            crate::claude::recheck();
+        }
         self.sync_mirrors(gfx);
         self.sync_music_meter();
         self.progress_tick(gfx)?;
