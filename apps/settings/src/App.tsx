@@ -113,6 +113,7 @@ import { SearchSection } from "./SearchSection";
 import { UpdateBanner } from "./UpdateBanner";
 import { WallpaperGallery } from "./WallpaperGallery";
 import { MascotMaker } from "./MascotMaker";
+import { ShelfAutoRows } from "./ShelfAutoRows";
 import { DockQuoteRows, QuotesCard } from "./QuotesCard";
 import { WeatherSettings } from "./WeatherSettings";
 import {
@@ -1916,6 +1917,16 @@ export function App() {
                     onChange={(dockShelf) => update({ dockShelf })}
                   />
                 </Row>
+                {/* Here only while the island's shelf, which shows them too, is off. */}
+                <ShelfAutoRows
+                  t={t}
+                  config={config}
+                  update={update}
+                  open={
+                    (config.dockShelf ?? false) &&
+                    !(config.menuBar && (config.menuBarShelf ?? false))
+                  }
+                />
                 <DockQuoteRows t={t} config={config} update={update} />
                 <Row
                   icon={<DockCardIcon widget="accessories" config={config} />}
@@ -2649,6 +2660,13 @@ export function App() {
                     onChange={(menuBarShelf) => update({ menuBarShelf })}
                   />
                 </SubRow>
+                {/* The shelf is shared with the Dock's card: these fill both. */}
+                <ShelfAutoRows
+                  t={t}
+                  config={config}
+                  update={update}
+                  open={config.menuBar && (config.menuBarShelf ?? false)}
+                />
                 <SubRow
                   label={t.menuBarUsageSeparate}
                   hint={t.menuBarUsageSeparateHint}
@@ -2740,17 +2758,6 @@ export function App() {
                       onChange={(menuBarIslandStyle) =>
                         update({ menuBarIslandStyle })
                       }
-                    />
-                  </SubRow>
-                  <SubRow
-                    label={t.menuBarIslandMerged}
-                    hint={t.menuBarIslandMergedHint}
-                    open={islandShown && config.menuBarIslandStyle !== "bubble"}
-                  >
-                    <Toggle
-                      label={t.menuBarIslandMerged}
-                      checked={config.menuBarIslandMerged ?? true}
-                      onChange={(menuBarIslandMerged) => update({ menuBarIslandMerged })}
                     />
                   </SubRow>
                   <SubRow

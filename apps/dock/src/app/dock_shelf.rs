@@ -48,6 +48,9 @@ pub(super) struct State {
     accepts: bool,
     /// A popup opened by a drag stays at least until then.
     stays_until: Option<Instant>,
+    /// The folders that fill the shelf by themselves, while chosen; shared
+    /// by the menu bar's shelf and this card's.
+    watch: Option<crate::shelf_watch::Watch>,
 }
 
 impl App {
@@ -69,6 +72,24 @@ impl App {
             self.close_dock_shelf_popup();
             self.suspend_dock_shelf();
         }
+    }
+
+    /// Follows the folders chosen in Settings, and only while the shelf
+    /// takes files; stops following them otherwise.
+    pub(super) fn sync_shelf_watch(&mut self) {
+        let folders = self.config.shelf_auto();
+        let current = self
+            .dock_shelf
+            .watch
+            .as_ref()
+            .map_or((false, false), crate::shelf_watch::Watch::folders);
+        if current == folders {
+            return;
+        }
+        // Stopped first: the old one keeps nothing from here on, so no file
+        // comes twice.
+        self.dock_shelf.watch = None;
+        self.dock_shelf.watch = crate::shelf_watch::Watch::start(folders.0, folders.1);
     }
 
     fn read_shelf(&mut self) {
@@ -452,6 +473,7 @@ impl App {
                 )?;
                 self.config.dock_shelf = false;
                 self.sync_shelf_listener();
+                self.sync_shelf_watch();
                 if !self.config.shelf() {
                     shelf::clear();
                 }

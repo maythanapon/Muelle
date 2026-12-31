@@ -431,8 +431,6 @@ export interface Config {
   menuBarUsageInnerSpacing?: number;
   /** The player's popup; "classic" unless chosen. */
   menuBarPlayerStyle?: PlayerStyle;
-  /** The notch grows as one piece with its panel; on by default. */
-  menuBarIslandMerged?: boolean;
   menuBarIslandCoverTint?: boolean;
   /** Media and AI usage popups use the island's deep dark surface; on by default. */
   menuBarIslandDarkPopups?: boolean;
@@ -442,6 +440,10 @@ export interface Config {
   menuBarIslandAiNoticesSound?: boolean;
   /** Files dropped on the island are kept as copies to drag elsewhere; off by default. */
   menuBarShelf?: boolean;
+  /** New captures in Pictures\Screenshots go to the shelf; off by default. */
+  shelfAutoScreenshots?: boolean;
+  /** New images in Downloads go to the shelf; off by default. */
+  shelfAutoDownloads?: boolean;
   showIndicators: boolean;
   showRecents: boolean;
   /** A divider between pinned apps and running apps that are not pinned. */

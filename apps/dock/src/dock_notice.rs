@@ -18,7 +18,7 @@ use crate::{
     gfx::Gfx,
     menubar::{
         IslandAction, NOTICE_HEIGHT, NOTICE_WIDTH,
-        notice::{BarNotice, draw_notice_content},
+        notice::{IslandNotice, draw_notice_content},
     },
 };
 
@@ -56,7 +56,7 @@ impl NoticePopup {
     }
 
     fn draw(&mut self, gfx: &Gfx) -> Result<()> {
-        let notice = &BarNotice::Claude(self.notice.clone());
+        let notice = &IslandNotice::Claude(self.notice.clone());
         self.popup.draw(
             gfx,
             self.context,

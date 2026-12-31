@@ -1178,6 +1178,8 @@ fn native_popup_overflow_and_layout_changes_keep_input_in_sync() -> Result<()> {
         look.widgets.island_style = style;
         for scale in [1.0, 1.5, 2.0] {
             look.scale = scale;
+            // Four fit a 768 px display at 100 %; the fifth already overflows it.
+            look.active_providers.0[Provider::Zai as usize] = scale > 1.0;
             for light in [false, true] {
                 look.light = light;
                 bar.usage_scroll = 0.0;
@@ -3743,7 +3745,7 @@ fn native_notice_opens_and_closes_on_every_visible_bar() -> Result<()> {
         "key": "demo", "session": "demo", "kind": "Done", "project": "demo",
         "fingerprint": 0, "window": 0, "created_ms": 0, "expires_ms": 0,
     }))?;
-    let notice = super::notice::BarNotice::Claude(notice);
+    let notice = super::notice::IslandNotice::Claude(notice);
     let up = |bar: &MenuBar| {
         let drawn = bar.look.as_ref().is_some_and(|look| look.notice.is_some());
         bar.holds_notice() && drawn && bar.panel == Some(Island::Notice)
@@ -3841,7 +3843,6 @@ fn native_merged_classic_music_popup_shows_volume_capsule_beside_notch() -> Resu
     };
     let gfx = Gfx::new()?;
     let widgets = MenuBarWidgets {
-        island_merged: true,
         island_style: IslandStyle::Notch,
         player_style: PlayerStyle::Classic,
         ..MenuBarWidgets::default()
@@ -3902,5 +3903,141 @@ fn native_merged_classic_music_popup_shows_volume_capsule_beside_notch() -> Resu
             .any(|hit| matches!(hit.action, IslandAction::Volume(t) if t.horizontal)),
         "card player keeps its built-in horizontal volume slider"
     );
+    Ok(())
+}
+
+/// Another app's window under the bar: on a thread of its own, as only there
+/// does Windows ignore the bar's `HTTRANSPARENT`.
+#[test]
+#[ignore = "Requires Windows desktop composition; own windows far off screen, no input"]
+fn native_clicks_beside_a_notice_reach_the_app_under_it() -> Result<()> {
+    use std::sync::mpsc;
+
+    use anyhow::Context;
+    use windows::{
+        Win32::{
+            System::WinRT::{
+                CreateDispatcherQueueController, DQTAT_COM_STA, DQTYPE_THREAD_CURRENT,
+                DispatcherQueueOptions,
+            },
+            UI::WindowsAndMessaging::{
+                CreateWindowExW, DestroyWindow, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW,
+                SetWindowPos, WINDOW_STYLE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+                WS_POPUP, WindowFromPoint,
+            },
+        },
+        core::w,
+    };
+
+    // SAFETY: All composition objects stay on this test's STA thread.
+    let _queue = unsafe {
+        CreateDispatcherQueueController(DispatcherQueueOptions {
+            dwSize: size_of::<DispatcherQueueOptions>() as u32,
+            threadType: DQTYPE_THREAD_CURRENT,
+            apartmentType: DQTAT_COM_STA,
+        })?
+    };
+    const LEFT: i32 = -32_000;
+    const TOP: i32 = -32_000;
+    let (ready, app_ready) = mpsc::channel();
+    let (ask, asked) = mpsc::channel::<POINT>();
+    let (answer, answers) = mpsc::channel();
+    let app = std::thread::spawn(move || -> windows::core::Result<()> {
+        // SAFETY: This thread owns its window and destroys it below.
+        unsafe {
+            let app = CreateWindowExW(
+                WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                w!("STATIC"),
+                w!(""),
+                // SS_NOTIFY: without it a STATIC lets the pointer through.
+                WS_POPUP | WINDOW_STYLE(0x100),
+                LEFT,
+                TOP,
+                1920,
+                600,
+                None,
+                None,
+                None,
+                None,
+            )?;
+            SetWindowPos(
+                app,
+                Some(HWND_TOPMOST),
+                LEFT,
+                TOP,
+                1920,
+                600,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            )?;
+            let _ = ready.send(());
+            while let Ok(point) = asked.recv() {
+                let _ = answer.send(WindowFromPoint(point) == app);
+            }
+            DestroyWindow(app)
+        }
+    });
+    app_ready.recv().context("the app's window")?;
+
+    let gfx = Gfx::new()?;
+    let mut bar = MenuBar::create(&gfx, false, true, MenuBarWidgets::default())?;
+    bar.audio = None;
+    bar.appbar = None;
+    bar.auto_hide = false;
+    bar.hide_setting = false;
+    bar.visible = true;
+    bar.placed_window = None;
+    let mut look = bar.look.clone().context("initial look")?;
+    look.screen = RECT {
+        left: LEFT,
+        top: TOP,
+        right: LEFT + 1920,
+        bottom: TOP + 1080,
+    };
+    look.scale = 1.0;
+    look.panel = Some(Island::Notice);
+    look.notice = Some(super::notice::IslandNotice::Claude(serde_json::from_value(
+        serde_json::json!({
+            "key": "demo", "session": "demo", "kind": "Done", "project": "demo",
+            "fingerprint": 0, "window": 0, "created_ms": 0, "expires_ms": 0,
+        }),
+    )?));
+    bar.build(&gfx, &look)?;
+    let reaches_app = |x: i32, y: i32| -> Result<bool> {
+        ask.send(POINT {
+            x: LEFT + x,
+            y: TOP + y,
+        })?;
+        Ok(answers.recv()?)
+    };
+    let panel = bar.panel_span;
+    let under = HEIGHT as i32 + 20;
+    // On the notice and on the bar the click is Muelle's.
+    assert!(!reaches_app(
+        (panel.left + panel.width() / 2.0) as i32,
+        under
+    )?);
+    assert!(!reaches_app(40, HEIGHT as i32 / 2)?);
+    // Everywhere else it is the app's, just below the bar included.
+    for (x, y) in [
+        (40, under),
+        (1880, under),
+        (40, HEIGHT as i32 + 1),
+        (panel.left as i32 - 40, under),
+        (panel.right as i32 + 40, under),
+    ] {
+        assert!(reaches_app(x, y)?, "the click at {x}, {y} was lost");
+    }
+    // Once it closes, the whole bar still takes the pointer.
+    look.panel = None;
+    look.notice = None;
+    bar.build(&gfx, &look)?;
+    bar.finish_window_shrink()?;
+    assert!(!reaches_app(40, HEIGHT as i32 / 2)? && !reaches_app(1880, HEIGHT as i32 / 2)?);
+    assert!(reaches_app(960, under)?);
+
+    drop(ask);
+    app.join()
+        .map_err(|_| anyhow::anyhow!("the app's thread"))??;
+    bar.set_visible(false)?;
     Ok(())
 }

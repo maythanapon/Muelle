@@ -179,6 +179,8 @@ const SYSTEM_TIMER: usize = 14;
 const SHUTDOWN_TIMER: usize = 15;
 /// Throttles per-app CoreAudio volume writes during mixer slider dragging.
 const APP_VOLUME_TIMER: usize = 16;
+/// Closes the notice of a file that came to the shelf by itself.
+const SHELF_NOTICE_TIMER: usize = 17;
 const PANEL_CLOSE_MS: u32 = 140;
 const PANEL_CLOSE_FALLBACK_MS: u32 = PANEL_CLOSE_MS + 140;
 const PANEL_CLOSE_DONE: u32 = WM_APP + 36;
@@ -222,6 +224,8 @@ pub(crate) const NOTICE_HEIGHT: f32 = 46.0;
 pub(crate) const PLAYER_SOURCE_HEIGHT: f32 = 28.0;
 pub(crate) const PANEL_RADIUS: f32 = 18.0;
 pub(crate) const PANEL_SHADOW_MARGIN: f32 = 20.0;
+/// The same at its sides, where the shadow does not reach as far.
+const PANEL_SHADOW_SIDE: f32 = 12.0;
 const WM_POWERBROADCAST: u32 = 0x0218;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 /// AppBar notifications need a message id; the bar ignores them.
@@ -366,7 +370,6 @@ pub struct MenuBarWidgets {
     pub clock_size: u8,
     /// Claude Code notices under the island.
     pub claude_notices: bool,
-    pub island_merged: bool,
     /// The grown notch in the cover's colour.
     pub island_cover_tint: bool,
     /// Media and AI usage popups use the same deep dark surface as the island.
@@ -404,7 +407,6 @@ impl Default for MenuBarWidgets {
             clock_format: ClockFormat::Full,
             clock_size: 13,
             claude_notices: false,
-            island_merged: false,
             island_cover_tint: false,
             island_dark_popups: false,
             shelf: false,
@@ -460,7 +462,7 @@ struct Look {
     usage_enabled: bool,
     active_providers: ActiveProviders,
     panel: Option<Island>,
-    notice: Option<notice::BarNotice>,
+    notice: Option<notice::IslandNotice>,
     usage_refreshing: bool,
     track: Option<Track>,
     library: media::LibrarySnapshot,
@@ -1264,19 +1266,27 @@ pub struct MenuBar {
     previous_reveal: Option<merged::Reveal>,
     /// When the grown notch last started opening, and from what.
     opening: Option<(Instant, merged::Reveal)>,
-    notice: Option<notice::BarNotice>,
-    /// The notice is on its way out.
-    notice_closing: bool,
     /// An event about to start, and when its notice goes; the time starts
     /// once it shows.
     reminder: Option<next_event::Reminder>,
     reminder_until: Option<std::time::Instant>,
     /// Read from the calendar each minute; the primary bar's only.
     next_event: Option<next_event::NextEvent>,
+    notice: Option<notice::IslandNotice>,
+    /// The notice is on its way out.
+    notice_closing: bool,
+    /// The last file that came to the shelf by itself and was told of.
+    shelf_told: u64,
+    /// The capsule's pulse for the file that came last (its serial), and
+    /// when it started.
+    shelf_pulse: Option<(u64, Instant)>,
     /// The island's own extent, where the grown notch closes to.
     closed_island: Span,
     /// Last window rectangle and visibility applied via `SetWindowPos`.
     placed_window: Option<(RECT, bool)>,
+    /// The popup's part of the window, in its own pixels, while the rest
+    /// beside it is cut off; `None` for a whole window (`sync_window_region`).
+    window_region: Option<RECT>,
     /// Whether `SHRINK_WINDOW` is queued to trim the HWND back to `visual_height`.
     pending_shrink: bool,
     panel_span: Span,

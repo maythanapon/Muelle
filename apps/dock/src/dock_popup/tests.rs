@@ -44,6 +44,7 @@ fn shelf(count: u64) -> Snapshot {
             })
             .collect(),
         skipped: None,
+        arrival: None,
     }
 }
 

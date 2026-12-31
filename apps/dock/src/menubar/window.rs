@@ -26,9 +26,9 @@ use super::{
     HIDE_ANIMATION_TIMER, INPUT_TIMER, ISLAND_HOVER_TIMER, MEDIA_CHANGED, MONITOR_TIMER,
     MUSIC_FOCUS_LOST, MUSIC_LEVELS_CHANGED, MirrorEvent, NOTICE_TIMER, PANEL_CLOSE_DONE,
     PANEL_CLOSE_TIMER, POINTER_TIMER, PROGRESS_TIMER, REGISTRY_CHANGED, SECONDS_TIMER, SHELF_DRAG,
-    SHRINK_WINDOW, SHUTDOWN_TIMER, SPI_SETWORKAREA, STATUS_CHANGED, SYSTEM_TIMER, TICK,
-    TICK_PENDING, TRACK_GAP_TIMER, TRAY_CHANGED, TRAY_REGISTRY_CHANGED, VOLUME_CAPTURE_LOST,
-    VOLUME_TIMER, WM_MOUSELEAVE, WM_POWERBROADCAST,
+    SHELF_NOTICE_TIMER, SHRINK_WINDOW, SHUTDOWN_TIMER, SPI_SETWORKAREA, STATUS_CHANGED,
+    SYSTEM_TIMER, TICK, TICK_PENDING, TRACK_GAP_TIMER, TRAY_CHANGED, TRAY_REGISTRY_CHANGED,
+    VOLUME_CAPTURE_LOST, VOLUME_TIMER, WM_MOUSELEAVE, WM_POWERBROADCAST,
 };
 
 /// Where a bar's window takes the pointer and where its popup's hook sees a
@@ -284,6 +284,7 @@ pub(super) unsafe extern "system" fn bar_proc(
         WM_TIMER if w.0 == INPUT_TIMER => app::menu_bar_input_tick(),
         WM_TIMER if w.0 == SECONDS_TIMER => app::menu_bar_seconds_tick(),
         WM_TIMER if w.0 == NOTICE_TIMER => app::menu_bar_claude_changed(),
+        WM_TIMER if w.0 == SHELF_NOTICE_TIMER => app::menu_bar_shelf_notice_tick(),
         WM_TIMER if w.0 == TRACK_GAP_TIMER => app::menu_bar_media_changed(),
         WM_CAPTURECHANGED => {
             // Avoid reentering the app borrow inside Set/ReleaseCapture.

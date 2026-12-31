@@ -58,6 +58,45 @@ fn island_shelf_defaults_to_off_and_explicit_on_is_preserved() -> Result<(), ser
 }
 
 #[test]
+fn the_shelf_fills_itself_only_when_asked_and_while_it_takes_files() -> Result<(), serde_json::Error>
+{
+    let missing: Config = serde_json::from_str("{}")?;
+    assert!(!missing.shelf_auto_screenshots);
+    assert!(!missing.shelf_auto_downloads);
+    assert_eq!(missing.shelf_auto(), (false, false));
+
+    let chosen: Config = serde_json::from_str(
+        r#"{"menuBar":true,"menuBarShelf":true,"shelfAutoScreenshots":true,"shelfAutoDownloads":true}"#,
+    )?;
+    assert_eq!(chosen.shelf_auto(), (true, true));
+    let saved = serde_json::to_value(&chosen)?;
+    assert_eq!(
+        saved.get("shelfAutoScreenshots"),
+        Some(&serde_json::json!(true))
+    );
+    assert_eq!(
+        saved.get("shelfAutoDownloads"),
+        Some(&serde_json::json!(true))
+    );
+
+    // Nothing takes files: nothing is watched, but the choice is kept.
+    let no_shelf = Config {
+        menu_bar_shelf: false,
+        ..chosen.clone()
+    };
+    assert_eq!(no_shelf.shelf_auto(), (false, false));
+    assert!(no_shelf.shelf_auto_screenshots);
+    // The Dock's card takes them as well.
+    let dock_only = Config {
+        dock_shelf: true,
+        shelf_auto_downloads: false,
+        ..no_shelf
+    };
+    assert_eq!(dock_only.shelf_auto(), (true, false));
+    Ok(())
+}
+
+#[test]
 fn dark_island_popups_default_to_on_and_explicit_off_is_preserved() -> Result<(), serde_json::Error>
 {
     let missing: Config = serde_json::from_str("{}")?;
@@ -936,12 +975,4 @@ fn the_dock_quote_is_opt_in_and_takes_no_room_without_phrases() {
     assert!(!shown.menu_bar_quote);
     assert_eq!(shown.dock_widgets()[0], Quote);
     assert!(shown.dock_widgets().contains(&Clock));
-}
-
-#[test]
-fn merged_island_is_enabled_by_default_and_can_be_disabled() {
-    let read = |json: &str| serde_json::from_str::<Config>(json).unwrap_or_default();
-    assert!(Config::default().menu_bar_island_merged);
-    assert!(read("{}").menu_bar_island_merged);
-    assert!(!read(r#"{"menuBarIslandMerged":false}"#).menu_bar_island_merged);
 }

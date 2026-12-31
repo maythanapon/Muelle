@@ -971,10 +971,19 @@ pub fn menu_bar_dismiss_island() {
     });
 }
 
-/// The island's shelf changed: the primary bar redraws, and its copies.
+/// The island's shelf changed: the primary bar redraws, and its copies,
+/// and tells of a file that came by itself.
 pub fn menu_bar_shelf_changed() {
     with_app("estantería de la isla", |app| match &mut app.menubar {
-        Some(bar) => bar.refresh(&app.gfx),
+        Some(bar) => bar.shelf_changed(&app.gfx),
+        None => Ok(()),
+    });
+}
+
+/// The notice of a file that came to the shelf has been up long enough.
+pub fn menu_bar_shelf_notice_tick() {
+    with_app("aviso de la estantería", |app| match &mut app.menubar {
+        Some(bar) => bar.shelf_notice_tick(&app.gfx),
         None => Ok(()),
     });
 }

@@ -30,7 +30,10 @@ use windows::{
         },
         UI::{
             HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
-            Shell::{FOLDERID_Downloads, KF_FLAG_DEFAULT, SHGetKnownFolderPath},
+            Shell::{
+                FOLDERID_Downloads, FOLDERID_Screenshots, KF_FLAG_CREATE, KF_FLAG_DEFAULT,
+                KNOWN_FOLDER_FLAG, SHGetKnownFolderPath,
+            },
             WindowsAndMessaging::{
                 GetShellWindow, GetSystemMetrics, SM_SHUTTINGDOWN, SPI_GETCLIENTAREAANIMATION,
                 SystemParametersInfoW,
@@ -742,9 +745,20 @@ fn monitor_info(handle: HMONITOR) -> Option<Monitor> {
 /// Path to the user's Downloads folder, which may be on another drive.
 #[must_use]
 pub fn downloads_folder() -> Option<String> {
+    known_folder(&FOLDERID_Downloads, KF_FLAG_DEFAULT)
+}
+
+/// Path to the folder Windows saves screenshots in (`Pictures\Screenshots`,
+/// or wherever it was moved), created if no capture made it yet.
+#[must_use]
+pub fn screenshots_folder() -> Option<String> {
+    known_folder(&FOLDERID_Screenshots, KF_FLAG_CREATE)
+}
+
+fn known_folder(id: &windows::core::GUID, flags: KNOWN_FOLDER_FLAG) -> Option<String> {
     // SAFETY: The returned string is copied and freed with the allocator that created it.
     unsafe {
-        let raw = SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DEFAULT, None).ok()?;
+        let raw = SHGetKnownFolderPath(id, flags, None).ok()?;
         let path = raw.to_string().ok();
         CoTaskMemFree(Some(raw.as_ptr().cast()));
         path

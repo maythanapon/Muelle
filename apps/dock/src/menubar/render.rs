@@ -1129,8 +1129,7 @@ impl MenuBar {
         };
         // An open popup the notch grows into: the row of figures goes in a
         // layer of its own, above the grown shape.
-        let merged = look.widgets.island_merged
-            && style == IslandStyle::Notch
+        let merged = style == IslandStyle::Notch
             && match look.panel {
                 Some(Island::Music) => music.is_some() && look.track.is_some(),
                 Some(Island::Usage) => usage.is_some(),

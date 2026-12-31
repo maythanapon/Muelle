@@ -3,9 +3,12 @@
 //! dragged onto the bar, and the drag that takes a copy out to another app.
 //! The copies themselves are kept by `crate::shelf`.
 
+use std::time::{Duration, Instant};
+
 use anyhow::Result;
 use windows::{
-    UI::Composition::VisualCollection,
+    Foundation::TimeSpan,
+    UI::Composition::{ContainerVisual, VisualCollection},
     Win32::{
         Foundation::{POINT, POINTL},
         System::{
@@ -18,8 +21,9 @@ use windows::{
             WindowsAndMessaging::{GetSystemMetrics, PostMessageW, SM_CXDRAG, SM_CYDRAG},
         },
     },
-    core::{Interface, Ref, implement},
+    core::{Interface, Ref, h, implement},
 };
+use windows_numerics::Vector3;
 
 use super::{
     Island, IslandAction, IslandHit, Look, MenuBar, PANEL_GAP, PANEL_RADIUS, SHELF_DRAG, Span,
@@ -48,6 +52,40 @@ const INSET: f32 = 12.0;
 /// The capsule on the bar: its thumbnail and the room around it.
 const BADGE_THUMB: f32 = 16.0;
 const BADGE_GAP: f32 = 6.0;
+/// The capsule swells this much, and back, when a file comes by itself.
+const PULSE: Duration = Duration::from_millis(560);
+const PULSE_GROWTH: f32 = 0.18;
+/// A file that came longer ago than this does not make it pulse: the bar
+/// was off, or the shelf hidden, when it came.
+const PULSE_FRESH: Duration = Duration::from_secs(3);
+/// Points of the swell given to the compositor.
+const PULSE_STEPS: usize = 8;
+
+/// The capsule's size `t` of the way through its pulse: up and back down.
+fn pulse_scale(t: f32) -> f32 {
+    1.0 + PULSE_GROWTH * (std::f32::consts::PI * t.clamp(0.0, 1.0)).sin()
+}
+
+/// Plays what is left of the pulse, from `from` (0 to 1) on: the bar is
+/// redrawn while it plays, and each new capsule takes it up where it was.
+fn animate_pulse(gfx: &Gfx, visual: &ContainerVisual, center: Vector3, from: f32) -> Result<()> {
+    let c = &gfx.compositor;
+    visual.SetCenterPoint(center)?;
+    let start = pulse_scale(from);
+    visual.SetScale(Vector3::new(start, start, 1.0))?;
+    let animation = c.CreateVector3KeyFrameAnimation()?;
+    for step in 0..=PULSE_STEPS {
+        let at = step as f32 / PULSE_STEPS as f32;
+        let scale = pulse_scale(from + (1.0 - from) * at);
+        animation.InsertKeyFrame(at, Vector3::new(scale, scale, 1.0))?;
+    }
+    let left = PULSE.mul_f32(1.0 - from).max(Duration::from_millis(1));
+    animation.SetDuration(TimeSpan {
+        Duration: (left.as_micros() * 10) as i64,
+    })?;
+    visual.StartAnimation(h!("Scale"), &animation)?;
+    Ok(())
+}
 
 /// A drag over a window that takes files for the shelf, from its drop target.
 pub enum ShelfDrag {
@@ -359,7 +397,21 @@ impl MenuBar {
         }
         let px = |logical: f32| (logical * look.scale).round();
         let c = &gfx.compositor;
-        if let Some(newest) = look.shelf.items.last() {
+        // A file that came by itself starts the pulse; it plays on through
+        // the redraws that follow (its notice opening is one).
+        if let Some(arrival) = look.shelf.arrival.as_ref()
+            && arrival.at.elapsed() < PULSE_FRESH
+            && self
+                .shelf_pulse
+                .is_none_or(|(serial, _)| serial != arrival.serial)
+        {
+            self.shelf_pulse = Some((arrival.serial, Instant::now()));
+        }
+        let pulse = self
+            .shelf_pulse
+            .map(|(_, started)| started.elapsed().as_secs_f32() / PULSE.as_secs_f32())
+            .filter(|&passed| passed < 1.0 && system::animations_enabled());
+        if let Some(newest) = look.shelf.items.first() {
             // The island's own material and ink, as its bubble style draws it.
             let ink = if look.light { Ink::Dark } else { Ink::Light };
             let count = gfx.text_brush_sized(
@@ -384,7 +436,18 @@ impl MenuBar {
                 px(BADGE_GAP),
             ) {
                 let geometry = IslandGeometry::new(span, 0.0, look);
-                let (content, pill) = bubble_surface(gfx, look, layers, geometry, bar_height)?;
+                // Its own layer, so it can swell around its centre.
+                let holder = c.CreateContainerVisual()?;
+                layers.InsertAtTop(&holder)?;
+                let (content, pill) =
+                    bubble_surface(gfx, look, &holder.Children()?, geometry, bar_height)?;
+                if let Some(passed) = pulse {
+                    let center =
+                        Vector3::new((span.left + span.right) / 2.0, bar_height / 2.0, 0.0);
+                    if let Err(error) = animate_pulse(gfx, &holder, center, passed) {
+                        muelle_shell::log::line(&format!("estantería: pulso: {error}"));
+                    }
+                }
                 let middle = pill / 2.0;
                 match newest.thumbnail.as_ref() {
                     Some(image) => {
@@ -745,6 +808,17 @@ mod tests {
     }
 
     #[test]
+    fn the_pulse_swells_the_capsule_and_brings_it_back() {
+        assert!((pulse_scale(0.0) - 1.0).abs() < 1e-6);
+        assert!((pulse_scale(1.0) - 1.0).abs() < 1e-6);
+        assert!((pulse_scale(0.5) - (1.0 + PULSE_GROWTH)).abs() < 1e-6);
+        assert!(pulse_scale(0.25) > 1.0 && pulse_scale(0.25) < pulse_scale(0.5));
+        // Out of range stays at rest.
+        assert!((pulse_scale(-1.0) - 1.0).abs() < 1e-6);
+        assert!((pulse_scale(2.0) - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
     fn the_capsule_sits_beside_the_island_and_clear_of_the_ai_capsules() {
         let room = span(200.0, 1700.0);
         let none = Span::default();
@@ -809,10 +883,12 @@ mod tests {
         let four = Snapshot {
             items: (0..4).map(item).collect(),
             skipped: None,
+            arrival: None,
         };
         let five = Snapshot {
             items: (0..5).map(item).collect(),
             skipped: Some(Skipped::TooLarge),
+            arrival: None,
         };
         assert_eq!(height(&four), HEADER + TILE_HEIGHT + INSET);
         assert_eq!(height(&five), HEADER + 2.0 * TILE_HEIGHT + NOTE + INSET);

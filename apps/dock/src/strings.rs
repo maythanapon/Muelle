@@ -135,6 +135,12 @@ pub struct Strings {
     pub shelf_folder: &'static str,
     /// A dropped file could not be copied.
     pub shelf_failed: &'static str,
+    /// The island's notice when a new capture reaches the shelf by itself.
+    pub shelf_added_screenshot: &'static str,
+    /// The same, for a newly downloaded image.
+    pub shelf_added_image: &'static str,
+    /// The notice's button that opens the shelf.
+    pub shelf_show: &'static str,
     /// A Dock item's tile (#195): the item that opens the colors, then the
     /// colors' menu.
     pub icon_color: &'static str,

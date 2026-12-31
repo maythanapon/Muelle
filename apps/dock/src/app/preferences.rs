@@ -435,7 +435,6 @@ impl App {
             clock_format: self.config.menu_bar_clock_format,
             clock_size: self.config.menu_bar_clock_size.clamp(11, 16),
             claude_notices: self.config.menu_bar_island_ai_notices,
-            island_merged: self.config.menu_bar_island_merged,
             island_cover_tint: self.config.menu_bar_island_cover_tint,
             island_dark_popups: self.config.menu_bar_island_dark_popups,
             shelf: self.config.menu_bar_shelf,
@@ -454,6 +453,8 @@ impl App {
             usage_weekly: self.config.menu_bar_usage_weekly,
             usage_percent: self.config.menu_bar_usage_percent,
         };
+        // First, so nothing found meanwhile reaches a shelf already emptied.
+        self.sync_shelf_watch();
         // With nowhere left to drop files on, the shelf's copies go.
         if !self.config.shelf() {
             crate::shelf::clear();

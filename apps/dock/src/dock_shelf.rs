@@ -87,7 +87,7 @@ impl Paint for ShelfFace<'_> {
                 width - text_x - px(6.0),
             )
         };
-        let thumbnail = shelf.items.last().and_then(|item| item.thumbnail.as_ref());
+        let thumbnail = shelf.items.first().and_then(|item| item.thumbnail.as_ref());
         if let Some(image) = thumbnail {
             let brush = gfx.icon_brush(&image.0, side as u32)?;
             add_visual(c, &layers, &brush.cast()?, pic_x, pic_y, side, side)?;

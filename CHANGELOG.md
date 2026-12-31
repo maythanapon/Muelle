@@ -13,6 +13,18 @@ copia la sección de la versión que se publica a la release de GitHub.
 - On Windows 10, the menu bar's arrow opens the hidden tray icons at once and under the
   arrow again. Since 0.1.56 they could take seconds, open in the top-left corner, or not
   open at all (#463).
+- While a Claude Code notice or a menu bar popup is open, the apps beside it take clicks
+  again. Those next to it, up to its height and across the whole screen, were lost.
+- The island always grows into its popup as one piece; the option to turn that off is
+  gone from Settings.
+- **The shelf fills itself**: two new options under the shelf in Settings add new
+  screenshots (saved in `Pictures\Screenshots`, as Win+PrtScn and Snipping Tool do)
+  and new images saved in Downloads to the shelf by themselves, so they can be dragged
+  into another app without looking for them in Explorer. Both are off by default.
+  When one arrives the island tells of it for a moment, with a button that opens the
+  shelf, and the shelf's capsule pulses. On a full shelf the oldest image added this way
+  makes room, never a file you dropped (#483).
+- The shelf now shows the newest file first.
 
 - With the menu bar on every display, the system monitor keeps updating on
   the other displays while a full-screen game hides the main one's bar. GPU
@@ -34,6 +46,19 @@ copia la sección de la versión que se publica a la release de GitHub.
 - En Windows 10, la flecha de la barra superior vuelve a abrir los iconos ocultos de la
   bandeja al instante y debajo de ella. Desde la 0.1.56 podían tardar segundos, abrirse en
   la esquina superior izquierda o no abrirse (#463).
+- Con un aviso de Claude Code o un popup de la barra superior abierto, las apps de al lado
+  vuelven a recibir los clics. Se perdían los que caían junto a él, hasta su altura y a
+  todo el ancho de la pantalla.
+- La isla crece siempre con su popup en una sola pieza; la opción de desactivarlo
+  desaparece de Ajustes.
+- **La estantería se llena sola**: dos opciones nuevas bajo la estantería en Ajustes
+  añaden a la estantería las capturas nuevas (guardadas en `Imágenes\Capturas de
+  pantalla`, como hacen Win+ImpPnt y Recortes) y las imágenes nuevas guardadas en
+  Descargas, para arrastrarlas a otra app sin buscarlas en el Explorador. Las dos vienen
+  desactivadas. Cuando llega una, la isla lo avisa un momento, con un botón que abre la
+  estantería, y la cápsula de la estantería late. Con la estantería llena, deja sitio la
+  imagen más antigua añadida así, nunca un archivo que hayas soltado tú (#483).
+- La estantería muestra ahora primero el archivo más nuevo.
 
 - Con la barra superior en todas las pantallas, el monitor del sistema sigue
   actualizándose en las demás mientras un juego a pantalla completa oculta la

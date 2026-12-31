@@ -56,6 +56,7 @@ mod recovery;
 mod scene;
 mod search_worker;
 mod shelf;
+mod shelf_watch;
 mod shell_work;
 mod shutdown_later;
 mod strings;

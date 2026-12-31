@@ -1082,7 +1082,6 @@ test("retired Windows status-item overrides expose no controls and create no sav
             texts[language].menuBarUsageSeparate,
             texts[language].islandHoverExpand,
             texts[language].musicVisualizer,
-            texts[language].menuBarIslandMerged,
             texts[language].menuBarIslandCoverTint,
             texts[language].menuBarIslandDarkPopups,
             texts[language].menuBarUsagePercent,
@@ -1502,11 +1501,6 @@ test("the player design and the merged island show only where they apply, and ea
                 state,
               );
               assert.equal(
-                Boolean(row(view, t.menuBarIslandMerged)?.props.open),
-                islandShown && menuBarIslandStyle !== "bubble",
-                state,
-              );
-              assert.equal(
                 Boolean(row(view, t.menuBarIslandDarkPopups)?.props.open),
                 islandShown || usageSeparate,
                 state,
@@ -1523,13 +1517,11 @@ test("the player design and the merged island show only where they apply, and ea
       );
     assert.equal(control(t.menuBarPlayerStyle).props.value, "classic");
     assert.deepEqual(control(t.menuBarPlayerStyle).props.options.map((option) => option.value), ["classic", "card"]);
-    assert.equal(control(t.menuBarIslandMerged).props.checked, true);
     assert.equal(control(t.menuBarIslandDarkPopups).props.checked, true);
     assert.equal(control(t.menuBarIslandAiNotices).props.checked, true);
     assert.equal(control(t.menuBarShelf).props.checked, false);
     for (const [label, value, patch] of [
       [t.menuBarPlayerStyle, "card", { menuBarPlayerStyle: "card" }],
-      [t.menuBarIslandMerged, false, { menuBarIslandMerged: false }],
       [t.menuBarIslandDarkPopups, false, { menuBarIslandDarkPopups: false }],
       [t.menuBarIslandAiNotices, true, { menuBarIslandAiNotices: true }],
       [t.menuBarShelf, true, { menuBarShelf: true }],
