@@ -27,6 +27,13 @@ copia la sección de la versión que se publica a la release de GitHub.
   previews on the other displays too, and a click on an app with several
   windows offers them there. Only the main display's Dock did.
 
+- A calendar with an impossibly long event no longer closes the Dock, and a
+  calendar list that cannot be read for a moment no longer loses the events
+  already downloaded.
+
+- Opening the System card no longer freezes the Dock while a sleeping hard
+  disk spins up.
+
 ### Español
 
 - La mascota tiene una acción nueva en el Dock: se pone unas gafas de sol
@@ -48,6 +55,13 @@ copia la sección de la versión que se publica a la release de GitHub.
   app abre las vistas previas de sus ventanas también en las demás, y un clic
   en una app con varias ventanas las ofrece allí. Solo lo hacía el Dock de la
   pantalla principal.
+
+- Un calendario con un evento de duración imposible ya no cierra el Dock, y una
+  lista de calendarios que no se puede leer por un momento ya no pierde los
+  eventos descargados.
+
+- Abrir la tarjeta Sistema ya no congela el Dock mientras un disco duro en
+  reposo arranca.
 
 ## [0.1.48]
 

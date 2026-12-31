@@ -1,7 +1,12 @@
 //! The System card under the menu bar's monitor readout: CPU, GPU, memory,
 //! drives and the active network adapter, sampled once a second while open.
 
-use std::{collections::VecDeque, time::Instant};
+use std::{
+    collections::VecDeque,
+    sync::mpsc::{Receiver, TryRecvError, channel},
+    thread,
+    time::{Duration, Instant},
+};
 
 use anyhow::Result;
 use muelle_config::Language;
@@ -70,6 +75,7 @@ pub(super) struct SystemSampler {
     /// `None` without an NVIDIA driver: the card has no GPU section.
     nvidia: Option<Nvidia>,
     last: Option<Counters>,
+    drives: DriveReader,
     /// Samples taken since the card opened.
     samples: u32,
 }
@@ -80,12 +86,56 @@ pub(super) fn drives_due(sample: u32) -> bool {
     sample.is_multiple_of(10)
 }
 
+/// How long opening the card waits for the drives.
+const DRIVES_PATIENCE: Duration = Duration::from_millis(50);
+
+/// Reads the drives on a thread of its own: Windows answers for a sleeping
+/// hard disk only once it has spun up, and the Dock froze meanwhile. One
+/// thread at a time, however long it takes.
+#[derive(Default)]
+struct DriveReader(Option<Receiver<Vec<Drive>>>);
+
+impl DriveReader {
+    fn ask(&mut self, read: impl FnOnce() -> Vec<Drive> + Send + 'static) {
+        if self.0.is_some() {
+            return;
+        }
+        let (sender, receiver) = channel();
+        let reading = thread::Builder::new()
+            .name("muelle-drives".into())
+            .spawn(move || {
+                let _ = sender.send(read());
+            });
+        self.0 = reading.is_ok().then_some(receiver);
+    }
+
+    /// The drives, once they have been read.
+    fn answer(&mut self, patience: Duration) -> Option<Vec<Drive>> {
+        let receiver = self.0.as_ref()?;
+        let answer = if patience.is_zero() {
+            receiver.try_recv()
+        } else {
+            receiver
+                .recv_timeout(patience)
+                .map_err(|error| match error {
+                    std::sync::mpsc::RecvTimeoutError::Timeout => TryRecvError::Empty,
+                    std::sync::mpsc::RecvTimeoutError::Disconnected => TryRecvError::Disconnected,
+                })
+        };
+        if !matches!(answer, Err(TryRecvError::Empty)) {
+            self.0 = None;
+        }
+        answer.ok()
+    }
+}
+
 impl SystemSampler {
     pub fn new() -> Self {
         Self {
             monitor: muelle_shell::monitor::Sampler::default(),
             nvidia: Nvidia::load(),
             last: None,
+            drives: DriveReader::default(),
             samples: 0,
         }
     }
@@ -96,7 +146,16 @@ impl SystemSampler {
         state.gpu = self.nvidia.as_ref().and_then(Nvidia::read);
         state.memory = hardware::memory();
         if drives_due(self.samples) {
-            state.drives = hardware::drives();
+            self.drives.ask(hardware::drives);
+        }
+        // Awake disks answer at once, and the card opens at its full height.
+        let patience = if self.samples == 0 {
+            DRIVES_PATIENCE
+        } else {
+            Duration::ZERO
+        };
+        if let Some(drives) = self.drives.answer(patience) {
+            state.drives = drives;
         }
         self.samples = self.samples.wrapping_add(1);
         state.adapter = hardware::active_adapter();
@@ -891,5 +950,27 @@ mod tests {
             None
         );
         assert_eq!(adapter_rates(None, &next("Ethernet", 3_000, 1_500)), None);
+    }
+
+    #[test]
+    fn a_sleeping_disk_is_waited_for_off_the_ui_thread() {
+        let drive = Drive {
+            letter: "D:".into(),
+            label: None,
+            total: 2,
+            free: 1,
+        };
+        let (wake, asleep) = channel::<()>();
+        let mut reader = DriveReader::default();
+        let read = vec![drive.clone()];
+        reader.ask(move || {
+            let _ = asleep.recv();
+            read
+        });
+        assert!(reader.answer(Duration::ZERO).is_none());
+        reader.ask(|| panic!("one reading at a time"));
+        assert!(wake.send(()).is_ok());
+        assert_eq!(reader.answer(Duration::from_secs(5)), Some(vec![drive]));
+        assert!(reader.0.is_none(), "ready to ask again");
     }
 }

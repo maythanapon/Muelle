@@ -14,7 +14,10 @@ use muelle_shell::{power, status};
 use muelle_weather::{Coordinates, Demand, Forecast, Refresh, Ticket};
 use std::{
     cell::Cell,
-    sync::{Arc, Mutex, atomic::Ordering},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -697,6 +700,10 @@ impl App {
     /// the connection profile took 1.5 s on the UI thread at startup.
     pub(super) fn weather_network(&mut self) -> Result<()> {
         if self.config.weather && self.config.weather_coordinates().is_some() {
+            /// The latest query. An older one still running says nothing:
+            /// its answer could come last and leave the weather offline.
+            static LATEST: AtomicUsize = AtomicUsize::new(0);
+            let turn = LATEST.fetch_add(1, Ordering::Relaxed) + 1;
             let window = self.input.0 as isize;
             let _ = thread::Builder::new()
                 .name("muelle-network".into())
@@ -709,6 +716,9 @@ impl App {
                                 ..
                             }
                     );
+                    if LATEST.load(Ordering::Relaxed) != turn {
+                        return;
+                    }
                     let state = if online {
                         NETWORK_ONLINE
                     } else {

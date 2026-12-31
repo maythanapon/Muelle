@@ -61,7 +61,8 @@ export function CalendarSettings({ t }: { t: Texts }) {
   }[status];
 
   return (
-    <div className="calendar-feeds">
+    // Locked while saving: the answer replaces the drafts, and would drop newer edits.
+    <fieldset className="calendar-feeds" disabled={status === "saving"}>
       {drafts.length === 0 ? <p className="row-hint">{t.calendarNone}</p> : null}
       {drafts.map((draft, index) => (
         <div className="calendar-feed" key={draft.id || `new-${index}`}>
@@ -105,9 +106,9 @@ export function CalendarSettings({ t }: { t: Texts }) {
       ))}
       <div className="calendar-actions">
         <button type="button" className="push" onClick={add}>{t.calendarAdd}</button>
-        <button type="button" className="push" disabled={status === "saving"} onClick={save}>{t.calendarSave}</button>
+        <button type="button" className="push" onClick={save}>{t.calendarSave}</button>
         {message ? <span className="row-hint" role="status">{message}</span> : null}
       </div>
-    </div>
+    </fieldset>
   );
 }

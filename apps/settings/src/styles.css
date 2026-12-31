@@ -3014,7 +3014,7 @@ input.tint-swatch::-webkit-color-swatch {
 }
 
 /* Calendars of the menu bar's Calendar card. */
-.calendar-feeds { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.calendar-feeds { min-width: 0; margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: 8px; width: 100%; }
 .calendar-feed { display: flex; align-items: center; gap: 8px; }
 .calendar-feed .text-input:first-of-type { flex: 0 0 130px; }
 .calendar-color { flex: 0 0 26px; width: 26px; height: 26px; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: none; overflow: hidden; }

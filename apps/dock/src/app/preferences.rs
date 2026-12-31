@@ -178,6 +178,8 @@ struct StartupChecks {
 }
 
 static STARTUP_CHECKS: std::sync::Mutex<Option<StartupChecks>> = std::sync::Mutex::new(None);
+/// Set once a pin change was synced: what startup read before it is stale.
+static PINS_SYNCED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Checks, on a background thread, which saved apps were uninstalled and what
 /// is pinned on the Windows taskbar, then posts `message` to `window`. Both
@@ -441,6 +443,7 @@ impl App {
     /// unpinned there is unpinned here. Apps pinned only in the dock stay.
     /// Windows offers no way to do the reverse (pin to the taskbar).
     pub(super) fn sync_taskbar_pins(&mut self) -> Result<()> {
+        PINS_SYNCED.store(true, std::sync::atomic::Ordering::Relaxed);
         let pruned = self.prune_missing_apps();
         self.apply_taskbar_pins(pruned)
     }
@@ -548,7 +551,11 @@ impl App {
         };
         super::lifecycle::probe("startup checks arrived");
         let pruned = self.forget_missing(&checks.missing);
-        let applied = self.apply_read_taskbar_pins(pruned, checks.taskbar_pins);
+        // A change synced meanwhile is newer: the older list would undo it.
+        let pins = checks
+            .taskbar_pins
+            .filter(|_| !PINS_SYNCED.load(std::sync::atomic::Ordering::Relaxed));
+        let applied = self.apply_read_taskbar_pins(pruned, pins);
         super::lifecycle::probe("startup checks applied");
         applied
     }
