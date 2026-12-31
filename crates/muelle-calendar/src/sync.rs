@@ -33,11 +33,11 @@ pub fn sync_all(
     today: NaiveDate,
     local: &dyn Fn(NaiveDateTime) -> DateTime<Utc>,
 ) -> Snapshot {
-    let feeds = store::load_feeds(dir)
-        .ok()
-        .flatten()
-        .unwrap_or_default()
-        .feeds;
+    // Unreadable is not empty: the caches stay for when it can be read again.
+    let Ok(feeds) = store::load_feeds(dir) else {
+        return Snapshot::default();
+    };
+    let feeds = feeds.unwrap_or_default().feeds;
     let window = Window::around(today);
     for feed in feeds.iter().filter(|f| f.enabled) {
         let mut cache = store::load_cache(dir, feed).unwrap_or_else(|| FeedCache {
@@ -284,6 +284,20 @@ mod tests {
         store::save_feeds(&dir, &Feeds::default()).unwrap();
         sync(&dir, &fake);
         assert!(!dir.join("calendar").join("a.json").exists());
+    }
+
+    #[test]
+    fn an_unreadable_feed_file_keeps_the_caches() {
+        let dir = setup("unreadable", vec![feed("a", true)]);
+        let fake = Fake::new();
+        fake.serve("https://example.invalid/a.ics", Ok(&ics("kept")));
+        sync(&dir, &fake);
+        let file = dir.join("calendar.json");
+        let good = std::fs::read(&file).unwrap();
+        std::fs::write(&file, b"{ half a fi").unwrap();
+        sync(&dir, &fake);
+        std::fs::write(&file, good).unwrap();
+        assert_eq!(titles(&cached(&dir, &bangkok)), ["kept"]);
     }
 
     #[test]

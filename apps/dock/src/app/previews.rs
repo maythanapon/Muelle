@@ -112,12 +112,7 @@ impl App {
         let shown = match self.config.window_previews {
             WindowPreviews::Always => true,
             // A minimized window's own tile has just the one.
-            WindowPreviews::Multiple => self
-                .windows
-                .iter()
-                .filter(|w| w.app_id == id)
-                .nth(1)
-                .is_some(),
+            WindowPreviews::Multiple => self.windows_of_on(id, self.app_display_on(on)).len() > 1,
             WindowPreviews::Never => false,
         };
         shown.then_some((id, index))
@@ -573,7 +568,7 @@ mod preview_order_tests {
             mirrors::DockMirror,
             visibility::tests::{Fixture, queue},
         };
-        use muelle_config::WindowPreviews;
+        use muelle_config::{DockApps, WindowPreviews};
         use muelle_core::{layout::ItemKind, magnify::magnify};
         use muelle_shell::system::Monitor;
         use windows::Win32::Foundation::{POINT, RECT};
@@ -645,6 +640,16 @@ mod preview_order_tests {
         assert_eq!(app.preview_target(on), Some(("browser", 0)));
         assert_eq!(app.preview_target(Surface::Main), None);
         assert_eq!(app.preview_windows(on, "browser").len(), 2);
+        // Set to show each display's apps, one window here is no choice.
+        app.config.window_previews = WindowPreviews::Multiple;
+        assert!(app.hover_target(on).is_some());
+        app.config.dock_apps = DockApps::Display;
+        let elsewhere = app.windows[1].hwnd;
+        app.display_apps
+            .screens
+            .insert(elsewhere, RECT { left: 0, ..screen });
+        assert!(app.hover_target(on).is_none());
+        app.config.dock_apps = DockApps::All;
 
         // That display's Dock goes away, and what it was about to open with it.
         assert!(app.preview_candidate.is_some());

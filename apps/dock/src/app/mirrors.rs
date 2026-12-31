@@ -143,7 +143,10 @@ impl DockMirror {
                 None,
                 Some(instance.into()),
                 None,
-            )?;
+            )
+            .inspect_err(|_| {
+                let _ = DestroyWindow(visual);
+            })?;
             let _ = windows::Win32::UI::WindowsAndMessaging::SetLayeredWindowAttributes(
                 input,
                 windows::Win32::Foundation::COLORREF(0),
@@ -161,11 +164,16 @@ impl DockMirror {
             }
             (visual, input)
         };
-        let target = unsafe {
-            gfx.compositor
-                .cast::<ICompositorDesktopInterop>()?
-                .CreateDesktopWindowTarget(visual, true)?
-        };
+        // No mirror owns the windows yet, and every refresh tries again.
+        let target = gfx
+            .compositor
+            .cast::<ICompositorDesktopInterop>()
+            .and_then(|interop| unsafe { interop.CreateDesktopWindowTarget(visual, true) })
+            .inspect_err(|_| unsafe {
+                let _ = RevokeDragDrop(input);
+                let _ = DestroyWindow(input);
+                let _ = DestroyWindow(visual);
+            })?;
         super::lifecycle::probe("create: CreateDesktopWindowTarget done");
         system::set_window_transitions(visual.0 as isize, false);
         super::lifecycle::probe("create: set_window_transitions done");

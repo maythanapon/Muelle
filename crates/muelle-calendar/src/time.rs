@@ -88,6 +88,8 @@ pub fn duration(text: &str) -> Result<Duration, Error> {
         _ => (false, text),
     };
     let rest = rest.strip_prefix(['P', 'p']).ok_or(BAD)?;
+    // Far beyond any event, and safe to add to any date that parses.
+    let longest = Duration::days(36_525);
     let mut total = Duration::zero();
     let mut number = String::new();
     let mut in_time = false;
@@ -99,14 +101,17 @@ pub fn duration(text: &str) -> Result<Duration, Error> {
             unit => {
                 let n: i64 = number.parse().map_err(|_| BAD)?;
                 number.clear();
-                total += match (unit, in_time) {
-                    ('W', false) => Duration::weeks(n),
-                    ('D', false) => Duration::days(n),
-                    ('H', true) => Duration::hours(n),
-                    ('M', true) => Duration::minutes(n),
-                    ('S', true) => Duration::seconds(n),
-                    _ => return Err(BAD),
-                };
+                total = match (unit, in_time) {
+                    ('W', false) => Duration::try_weeks(n),
+                    ('D', false) => Duration::try_days(n),
+                    ('H', true) => Duration::try_hours(n),
+                    ('M', true) => Duration::try_minutes(n),
+                    ('S', true) => Duration::try_seconds(n),
+                    _ => None,
+                }
+                .and_then(|part| total.checked_add(&part))
+                .filter(|total| *total <= longest)
+                .ok_or(BAD)?;
                 parts += 1;
             }
         }
@@ -186,5 +191,20 @@ mod tests {
         assert_eq!(duration("+P2D").unwrap(), Duration::days(2));
         assert!(duration("1H").is_err());
         assert!(duration("P").is_err());
+    }
+
+    /// A panic would close the whole Dock: release builds abort on one.
+    #[test]
+    fn a_duration_too_long_to_add_to_a_date_is_a_syntax_error() {
+        for text in [
+            "P9223372036854775807W",
+            "-P9223372036854775807D",
+            "PT9223372036854775807S",
+            "P36500DT9223372036854775807S",
+            "P99999999W",
+        ] {
+            assert!(matches!(duration(text), Err(Error::Syntax(_))), "{text}");
+        }
+        assert_eq!(duration("P52W").unwrap(), Duration::weeks(52));
     }
 }

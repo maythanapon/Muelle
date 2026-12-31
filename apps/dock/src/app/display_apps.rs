@@ -26,7 +26,7 @@ pub(super) fn defer_display_app(hwnd: isize) {
 
 #[derive(Default)]
 pub(super) struct DisplayApps {
-    screens: HashMap<isize, RECT>,
+    pub(super) screens: HashMap<isize, RECT>,
     pending: HashSet<isize>,
 }
 

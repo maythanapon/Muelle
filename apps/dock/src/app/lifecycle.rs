@@ -244,22 +244,28 @@ fn release_screen_edges() {
     }
 }
 
+/// Waits for `worker` without ever leaving Explorer unanswered: a plain join
+/// after the deadline would hold up the very call the worker is waiting on.
+fn finish<T>(worker: thread::JoinHandle<T>, name: &str, wait: std::time::Duration) {
+    if !answer_sent_messages(|| worker.is_finished(), Instant::now() + wait) {
+        muelle_shell::log::line(&format!("cierre: {name} sigue tras {} s", wait.as_secs()));
+        while !answer_sent_messages(|| worker.is_finished(), Instant::now() + wait) {}
+    }
+    let _ = worker.join();
+}
+
 /// Lets the taskbar takeover finish, then gives the taskbar back, on another
 /// thread while this one answers Explorer.
 fn give_back_taskbar() {
     let worker = APP.with_borrow_mut(|app| app.as_mut().and_then(|app| app.taskbar_worker.take()));
     if let Some(worker) = worker {
-        answer_sent_messages(|| worker.is_finished(), Instant::now() + RELEASE_WAIT);
-        let _ = worker.join();
+        finish(worker, "toma de la barra de tareas", RELEASE_WAIT);
     }
     let giving = thread::Builder::new()
         .name("muelle-taskbar-exit".into())
         .spawn(muelle_shell::taskbar::give_back_on_exit);
     match giving {
-        Ok(giving) => {
-            answer_sent_messages(|| giving.is_finished(), Instant::now() + GIVE_BACK_WAIT);
-            let _ = giving.join();
-        }
+        Ok(giving) => finish(giving, "devolución de la barra de tareas", GIVE_BACK_WAIT),
         Err(_) => muelle_shell::taskbar::give_back_on_exit(),
     }
     TASKBAR_GIVEN_BACK.store(true, Ordering::Release);
